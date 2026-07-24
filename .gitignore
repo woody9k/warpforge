@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+forge.db
+*.db
+experiments/*
+!experiments/.gitkeep
+!experiments/sample-*/
+.pytest_cache/
+dist/
+build/

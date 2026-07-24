@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metric Forge</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Metric Forge <span class="version">v0.1</span></h1>
+  <nav>
+    <button data-view="dashboard" class="active">Dashboard</button>
+    <button data-view="metrics">Metric Library</button>
+    <button data-view="builder">Experiment Builder</button>
+    <button data-view="results">Results Explorer</button>
+  </nav>
+</header>
+
+<main>
+  <section id="view-dashboard" class="view">
+    <h2>Dashboard</h2>
+    <div class="cards">
+      <div class="card"><h3>Health</h3><pre id="health">…</pre></div>
+      <div class="card"><h3>Workers</h3><pre id="workers">…</pre></div>
+    </div>
+    <h3>Recent experiments</h3>
+    <table id="dash-experiments"><thead>
+      <tr><th>id</th><th>metric</th><th>status</th><th>created</th></tr>
+    </thead><tbody></tbody></table>
+  </section>
+
+  <section id="view-metrics" class="view hidden">
+    <h2>Metric Library</h2>
+    <div id="metric-list"></div>
+  </section>
+
+  <section id="view-builder" class="view hidden">
+    <h2>Experiment Builder</h2>
+    <form id="exp-form">
+      <label>Metric
+        <select id="b-metric"></select>
+      </label>
+      <fieldset id="b-params"><legend>Parameters</legend></fieldset>
+      <fieldset><legend>Grid (2-D slice)</legend>
+        <div id="b-grid"></div>
+        <label>Resolution <input id="b-res" type="number" value="32" min="4" max="256"></label>
+      </fieldset>
+      <fieldset><legend>Energy conditions</legend>
+        <label><input type="checkbox" id="b-nec" checked> NEC</label>
+        <label><input type="checkbox" id="b-wec" checked> WEC</label>
+        <label><input type="checkbox" id="b-sec" checked> SEC</label>
+        <label><input type="checkbox" id="b-dec" checked> DEC</label>
+      </fieldset>
+      <button type="submit">Submit experiment</button>
+      <span id="b-status"></span>
+    </form>
+  </section>
+
+  <section id="view-results" class="view hidden">
+    <h2>Results Explorer</h2>
+    <label>Experiment <select id="r-select"></select></label>
+    <button id="r-refresh">Refresh</button>
+    <a id="r-export" href="#" download>Download bundle</a>
+    <div id="r-meta"></div>
+    <h3>Validations</h3>
+    <table id="r-validations"><thead>
+      <tr><th>check</th><th>status</th><th>residual</th><th>tolerance</th><th>evidence</th></tr>
+    </thead><tbody></tbody></table>
+    <h3>Energy conditions</h3>
+    <table id="r-ec"><thead>
+      <tr><th>condition</th><th>status</th><th>min value</th><th>violating samples</th><th>tolerance</th></tr>
+    </thead><tbody></tbody></table>
+    <h3>Eulerian energy density</h3>
+    <div id="r-viz-meta" class="viz-meta"></div>
+    <canvas id="r-heatmap" width="560" height="480"></canvas>
+    <div id="r-warnings"></div>
+  </section>
+</main>
+<footer>
+  Geometrized units (G = c = 1) unless stated otherwise. Every number on this
+  page traces to an experiment bundle with checksums and provenance.
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

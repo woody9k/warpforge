@@ -1,0 +1,90 @@
+name: metric-forge
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/app.Dockerfile
+  environment: &app-env
+    DATABASE_URL: postgresql+psycopg2://forge:forge@postgres:5432/forge
+    REDIS_URL: redis://redis:6379/0
+    EXPERIMENTS_DIR: /data/experiments
+    METRICS_DIR: /app/metrics
+  volumes:
+    - experiments:/data/experiments
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_started
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: forge
+      POSTGRES_PASSWORD: forge
+      POSTGRES_DB: forge
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U forge"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+
+  migrate:
+    <<: *app
+    command: alembic upgrade head
+    restart: "no"
+
+  api:
+    <<: *app
+    command: uvicorn apps.api.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+
+  worker-symbolic:
+    <<: *app
+    command: celery -A apps.worker_symbolic worker -Q symbolic
+      --concurrency=1 --hostname=symbolic@%h
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          memory: 4g
+
+  worker-numerical:
+    <<: *app
+    command: celery -A apps.worker_numerical worker -Q numerical
+      --concurrency=2 --hostname=numerical@%h
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          memory: 4g
+
+volumes:
+  pgdata:
+  experiments:

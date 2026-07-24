@@ -1,0 +1,212 @@
+"use strict";
+const api = (p) => fetch(`/api/v1${p}`).then(r => r.json());
+
+// ------------------------------------------------------------- navigation
+document.querySelectorAll("nav button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("nav button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
+    document.getElementById(`view-${btn.dataset.view}`).classList.remove("hidden");
+    load(btn.dataset.view);
+  });
+});
+
+function statusCell(s) { return `<td class="status-${s}">${s}</td>`; }
+
+// -------------------------------------------------------------- dashboard
+async function loadDashboard() {
+  const [health, workers, exps] = await Promise.all([
+    api("/health"), api("/workers"), api("/experiments?limit=15"),
+  ]);
+  document.getElementById("health").textContent = JSON.stringify(health, null, 1);
+  document.getElementById("workers").textContent = workers.length
+    ? workers.map(w => `${w.kind}  ${w.id}  last seen ${w.last_seen}`).join("\n")
+    : "no workers registered (eager mode or workers offline)";
+  document.querySelector("#dash-experiments tbody").innerHTML = exps.map(e =>
+    `<tr><td><code>${e.id.slice(0, 12)}</code></td><td>${e.metric_name}</td>` +
+    statusCell(e.status) + `<td>${e.created_at}</td></tr>`).join("");
+}
+
+// ---------------------------------------------------------------- metrics
+async function loadMetrics() {
+  const metrics = await api("/metrics");
+  document.getElementById("metric-list").innerHTML = metrics.map(m => m.error
+    ? `<div class="metric-card"><h3>${m.name}</h3><p class="status-failed">${m.error}</p></div>`
+    : `<div class="metric-card">
+        <h3>${m.name} <span class="version">v${m.version}</span></h3>
+        <p>${m.description || ""}</p>
+        <p><b>Coordinates</b> (${m.coordinates.join(", ")}) · signature ${m.signature}
+           · ${m.units_mode} units · hash <code>${m.hash.slice(0, 12)}</code></p>
+        <p><b>Parameters</b> ${Object.entries(m.parameters).map(([k, p]) =>
+            `${k} (${p.symbol}=${p.default})`).join(", ") || "none"}</p>
+        <p class="cite">${m.source_citation}</p>
+       </div>`).join("");
+}
+
+// ---------------------------------------------------------------- builder
+let metricCache = [];
+async function loadBuilder() {
+  metricCache = await api("/metrics");
+  const sel = document.getElementById("b-metric");
+  sel.innerHTML = metricCache.filter(m => !m.error)
+    .map(m => `<option value="${m.name}">${m.name}</option>`).join("");
+  sel.onchange = renderBuilderFields;
+  renderBuilderFields();
+}
+
+function renderBuilderFields() {
+  const m = metricCache.find(x => x.name === document.getElementById("b-metric").value);
+  if (!m) return;
+  document.getElementById("b-params").innerHTML = "<legend>Parameters</legend>" +
+    (Object.entries(m.parameters).map(([k, p]) =>
+      `<label>${k} (${p.symbol}) <input type="number" step="any" data-param="${k}"
+        value="${p.default}"></label>`).join("") || "<em>none</em>");
+  const defaults = { t: "0", z: "0", phi: "0", theta: "1.5708" };
+  document.getElementById("b-grid").innerHTML = m.coordinates.map((c, i) => {
+    const varying = i === 1 || i === 2;   // default: vary 2nd and 3rd coordinates
+    return `<label>${c}
+      <select data-coord="${c}" class="grid-mode">
+        <option value="vary" ${varying ? "selected" : ""}>vary</option>
+        <option value="fix" ${varying ? "" : "selected"}>fix</option>
+      </select>
+      <input type="text" data-range="${c}" value="${varying ? "-2:2" : (defaults[c] ?? "0")}" size="8">
+    </label>`;
+  }).join("");
+}
+
+document.getElementById("exp-form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const name = document.getElementById("b-metric").value;
+  const params = {};
+  document.querySelectorAll("#b-params [data-param]").forEach(i =>
+    params[i.dataset.param] = parseFloat(i.value));
+  const bounds = {}, slices = {};
+  document.querySelectorAll("#b-grid [data-coord]").forEach(sel => {
+    const c = sel.dataset.coord;
+    const val = document.querySelector(`#b-grid [data-range="${c}"]`).value;
+    if (sel.value === "vary") {
+      const [lo, hi] = val.split(":").map(Number);
+      bounds[c] = [lo, hi];
+    } else {
+      slices[c] = parseFloat(val);
+    }
+  });
+  const res = parseInt(document.getElementById("b-res").value, 10);
+  const conditions = ["nec", "wec", "sec", "dec"]
+    .filter(c => document.getElementById(`b-${c}`).checked)
+    .map(c => c.toUpperCase());
+  const body = {
+    metric_name: name, parameter_values: params,
+    grid: {
+      bounds,
+      resolution: Object.fromEntries(Object.keys(bounds).map(k => [k, res])),
+      slice_values: slices,
+    },
+    energy_conditions: conditions.length ? { conditions } : null,
+  };
+  const st = document.getElementById("b-status");
+  st.textContent = "submitting…";
+  const r = await fetch("/api/v1/experiments", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json();
+  st.textContent = r.ok ? `submitted ${j.id.slice(0, 12)} (${j.status})`
+                        : `error: ${JSON.stringify(j.detail)}`;
+});
+
+// ---------------------------------------------------------------- results
+async function loadResults() {
+  const exps = await api("/experiments?limit=50");
+  const sel = document.getElementById("r-select");
+  sel.innerHTML = exps.map(e =>
+    `<option value="${e.id}">${e.metric_name} · ${e.id.slice(0, 12)} · ${e.status}</option>`).join("");
+  sel.onchange = renderResult;
+  document.getElementById("r-refresh").onclick = renderResult;
+  if (exps.length) renderResult();
+}
+
+async function renderResult() {
+  const id = document.getElementById("r-select").value;
+  if (!id) return;
+  document.getElementById("r-export").href = `/api/v1/experiments/${id}/export`;
+  const [exp, validations] = await Promise.all([
+    api(`/experiments/${id}`), api(`/experiments/${id}/validations`),
+  ]);
+  document.getElementById("r-meta").innerHTML =
+    `<p><b>${exp.metric_name}</b> v${exp.metric_version} ·
+     status <span class="status-${exp.status}">${exp.status}</span> ·
+     params <code>${JSON.stringify(exp.parameter_values)}</code> ·
+     seed ${exp.random_seed} · metric hash <code>${exp.metric_hash.slice(0, 12)}</code>
+     ${exp.error ? `<br><span class="status-failed">error: ${exp.error}</span>` : ""}</p>`;
+  document.querySelector("#r-validations tbody").innerHTML = validations.map(v =>
+    `<tr><td>${v.validation_type}</td>` + statusCell(v.status) +
+    `<td>${v.residual ?? "—"}</td><td>${v.tolerance}</td><td>${v.evidence}</td></tr>`
+  ).join("") || `<tr><td colspan="5">no validations recorded</td></tr>`;
+
+  let viz = { fields: {}, warnings: [] };
+  try { viz = await api(`/experiments/${id}/visualizations`); } catch (e) { /* no bundle */ }
+  document.getElementById("r-warnings").innerHTML =
+    (viz.warnings || []).map(w => `<p>⚠ ${w}</p>`).join("");
+
+  const ec = viz.energy_conditions;
+  document.querySelector("#r-ec tbody").innerHTML = ec
+    ? Object.values(ec).map(c =>
+        `<tr><td>${c.condition}</td>` + statusCell(c.status) +
+        `<td>${c.min_value !== null ? Number(c.min_value).toExponential(3) : "—"}</td>` +
+        `<td>${c.violation_fraction !== null
+              ? (100 * c.violation_fraction).toFixed(1) + "%" : "—"}</td>` +
+        `<td>${c.tolerance}</td></tr>`).join("")
+    : `<tr><td colspan="5">no energy-condition analysis for this experiment</td></tr>`;
+
+  drawHeatmap(viz.fields && viz.fields.eulerian_energy_density);
+}
+
+function drawHeatmap(field) {
+  const canvas = document.getElementById("r-heatmap");
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const meta = document.getElementById("r-viz-meta");
+  if (!field) {
+    meta.textContent = "no 2-D energy-density field available for this experiment";
+    return;
+  }
+  const vals = field.values, ny = vals.length, nx = vals[0].length;
+  let lo = Infinity, hi = -Infinity;
+  for (const row of vals) for (const v of row) if (v !== null) {
+    lo = Math.min(lo, v); hi = Math.max(hi, v);
+  }
+  const amax = Math.max(Math.abs(lo), Math.abs(hi), 1e-300);
+  const axesNames = Object.keys(field.axes);
+  meta.textContent =
+    `axes: ${axesNames.join(" × ")} · resolution ${field.resolution.join("×")} · ` +
+    `range [${lo.toExponential(3)}, ${hi.toExponential(3)}] · ${field.units} · ` +
+    `solver ${field.solver_backend} · params ${JSON.stringify(field.parameter_values)} · ` +
+    `blue < 0 ≤ red, gray = non-finite`;
+  const img = ctx.createImageData(nx, ny);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const v = vals[j][i], k = 4 * (j * nx + i);
+    if (v === null) { img.data[k] = img.data[k+1] = img.data[k+2] = 128; }
+    else {
+      const t = Math.max(-1, Math.min(1, v / amax));  // diverging map
+      img.data[k]   = t > 0 ? 200 : 255 + t * 175;
+      img.data[k+1] = 235 - Math.abs(t) * 160;
+      img.data[k+2] = t < 0 ? 200 : 255 - t * 175;
+    }
+    img.data[k+3] = 255;
+  }
+  const off = new OffscreenCanvas(nx, ny);
+  off.getContext("2d").putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+}
+
+// ------------------------------------------------------------------- init
+const loaders = { dashboard: loadDashboard, metrics: loadMetrics,
+                  builder: loadBuilder, results: loadResults };
+function load(view) { (loaders[view] || (() => {}))(); }
+load("dashboard");
+setInterval(() => {
+  if (!document.getElementById("view-dashboard").classList.contains("hidden")) loadDashboard();
+}, 5000);
