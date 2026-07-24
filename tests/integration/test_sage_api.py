@@ -117,6 +117,37 @@ def test_duplicate_proposal_key_replays_without_new_model_run(env):
     assert len(runs) == 1  # replay burned no model budget
 
 
+def test_idempotency_key_is_reserved_before_model_spend(env):
+    """The ledger row exists before the model is invoked (crash-safe order)."""
+    client, _ = env
+    prog = _create_program(client)
+    client.post(f"/api/v1/sage/programs/{prog['id']}/propose-hypothesis",
+                headers={"x-idempotency-key": "k-res"})
+    from apps.coordinator import store
+    reserved = store.idempotent_object_id(prog["id"], "k-res")
+    # The reserved id IS the created hypothesis's id — one object per key.
+    hyps = store.hypotheses_for_program(prog["id"])
+    assert [h["id"] for h in hyps] == [reserved]
+
+
+def test_crashed_attempt_completes_under_reserved_id(env):
+    """A key reserved by a crashed attempt (no hypothesis) is completed, not
+    orphaned: the retry creates the hypothesis under the same reserved id."""
+    client, _ = env
+    prog = _create_program(client)
+    from apps.coordinator import store
+    from forge_domain.entities import new_id
+    orphan_id = new_id()
+    # Simulate the crash: ledger row written, model/hypothesis never happened.
+    store.record_idempotent(prog["id"], "k-crash", "hypothesis", orphan_id)
+    r = client.post(f"/api/v1/sage/programs/{prog['id']}/propose-hypothesis",
+                    headers={"x-idempotency-key": "k-crash"})
+    assert r.status_code == 201
+    assert r.json()["replayed"] is False
+    assert r.json()["hypothesis"]["id"] == orphan_id  # completed, not duplicated
+    assert len(store.hypotheses_for_program(prog["id"])) == 1
+
+
 def test_budget_exhaustion_returns_429_and_charges_nothing(env):
     client, _ = env
     prog = _create_program(client, key="k-tiny",

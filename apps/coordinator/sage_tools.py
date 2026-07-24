@@ -16,7 +16,7 @@ roam or secrets.  The only write tool in this phase is ``create_hypothesis``
 from __future__ import annotations
 
 import json
-from pathlib import Path
+import re
 
 from apps.coordinator import store
 from apps.coordinator.runner import experiments_dir
@@ -30,6 +30,21 @@ from forge_sage.schemas import PlannerOutput
 
 class ToolExecutionError(RuntimeError):
     """A permitted tool failed while executing (bad reference, missing data)."""
+
+
+#: Entity ids are uuid4 hex (see forge_domain.new_id); accept only that shape.
+#: This is the first line of defense against path traversal via id arguments —
+#: the same bug class the fabric artifact endpoints hit (CLAUDE.md §7).
+_SAFE_ID = re.compile(r"^[a-f0-9]{32}$")
+
+
+def _safe_id(value: object) -> str:
+    """Return ``value`` as a validated entity id or fail loud."""
+
+    text = str(value)
+    if not _SAFE_ID.fullmatch(text):
+        raise ToolExecutionError(f"invalid id {text!r}")
+    return text
 
 
 # ------------------------------------------------------------------ read impls
@@ -118,8 +133,13 @@ def _get_experiment_validations(program, args):
 
 
 def _get_bundle_manifest(program, args):
-    exp_id = args["experiment_id"]
-    manifest_path = experiments_dir() / exp_id / "manifest.json"
+    # Defense in depth: id-shape validation *and* containment after resolving,
+    # so neither a crafted id nor a symlinked bundle dir can escape the store.
+    exp_id = _safe_id(args["experiment_id"])
+    root = experiments_dir().resolve()
+    manifest_path = (root / exp_id / "manifest.json").resolve()
+    if not manifest_path.is_relative_to(root):
+        raise ToolExecutionError(f"invalid id {exp_id!r}")
     if not manifest_path.is_file():
         raise ToolExecutionError(f"no bundle manifest for experiment {exp_id!r}")
     return json.loads(manifest_path.read_text())
@@ -156,9 +176,19 @@ def _get_policy(program, args):
 # ----------------------------------------------------------------- write impls
 
 def _create_hypothesis(program, args):
-    """Materialize a schema-valid PlannerOutput as a persisted Hypothesis."""
+    """Materialize a schema-valid PlannerOutput as a persisted Hypothesis.
+
+    ``hypothesis_id``, when given, is an id the caller reserved in the
+    idempotency ledger *before* invoking the model — creating under the
+    reserved id is what makes crash recovery and duplicate submission
+    converge on exactly one hypothesis.
+    """
     output = PlannerOutput.model_validate(args["planner_output"])
+    id_kwargs = (
+        {"id": _safe_id(args["hypothesis_id"])} if args.get("hypothesis_id") else {}
+    )
     hyp = Hypothesis(
+        **id_kwargs,
         program_id=program.id,
         statement=output.statement,
         rationale=output.rationale,
@@ -216,6 +246,11 @@ def call_tool(program: ResearchProgram, role: Role, tool_name: str,
     }
 
     if not decision.allowed or decision.requires_approval:
+        # Distinct audit outcomes: a hard denial is not the same thing as an
+        # action parked for human approval (S-3 consumes this distinction).
+        audit_payload["outcome"] = (
+            "awaiting_approval" if decision.allowed and decision.requires_approval
+            else "denied")
         store.save_tool_call(
             program_id=program.id, role=role.value, tool_name=tool_name,
             allowed=False, model_run_id=model_run_id, payload=audit_payload)
@@ -224,6 +259,7 @@ def call_tool(program: ResearchProgram, role: Role, tool_name: str,
     impl = _IMPLS.get(tool_name)
     if impl is None:
         # In the registry but not yet wired (later phase) — honest failure.
+        audit_payload["outcome"] = "unavailable"
         audit_payload["error"] = "tool not implemented in this phase"
         store.save_tool_call(
             program_id=program.id, role=role.value, tool_name=tool_name,
@@ -234,12 +270,14 @@ def call_tool(program: ResearchProgram, role: Role, tool_name: str,
     try:
         result = impl(program, args)
     except ToolExecutionError as exc:
+        audit_payload["outcome"] = "error"
         audit_payload["error"] = str(exc)
         store.save_tool_call(
             program_id=program.id, role=role.value, tool_name=tool_name,
             allowed=True, model_run_id=model_run_id, payload=audit_payload)
         raise
 
+    audit_payload["outcome"] = "ok"
     audit_payload["output_keys"] = sorted(result) if isinstance(result, dict) else []
     store.save_tool_call(
         program_id=program.id, role=role.value, tool_name=tool_name,

@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from apps.coordinator import sage_gateway, store
 from apps.coordinator.sage_policy import PolicyDenied, authorize
 from apps.coordinator.sage_tools import ToolExecutionError, call_tool
+from forge_domain.entities import new_id
 from forge_sage import (
     AutonomyLevel,
     AutonomyPolicy,
@@ -126,9 +127,18 @@ def propose_hypothesis(program_id: str,
     key = _require_key(x_idempotency_key)
     program = _load_program(program_id)
 
-    existing = store.idempotent_object_id(program.id, key)
-    if existing is not None:
-        return {"hypothesis": store.load_hypothesis(existing), "replayed": True}
+    # Reserve the idempotency key *before* any model budget is spent.  The
+    # ledger maps the key to the hypothesis id that this request will create;
+    # a duplicate key either replays the finished hypothesis or — if a prior
+    # attempt crashed between reserving and creating — completes it under the
+    # same reserved id, so duplicates can never double-spend into two objects.
+    reserved_id = new_id()
+    effective_id = store.record_idempotent(program.id, key, "hypothesis", reserved_id)
+    if effective_id != reserved_id:
+        finished = store.load_hypothesis(effective_id)
+        if finished is not None:
+            return {"hypothesis": finished, "replayed": True}
+        reserved_id = effective_id  # crashed attempt — complete it idempotently
 
     # Authorize the eventual write before invoking the model at all.
     decision = authorize(program, Role.PLANNER, "create_hypothesis")
@@ -160,7 +170,8 @@ def propose_hypothesis(program_id: str,
     try:
         result = call_tool(program, Role.PLANNER, "create_hypothesis",
                            {"planner_output": run.structured_output,
-                            "model_run_id": run.id},
+                            "model_run_id": run.id,
+                            "hypothesis_id": reserved_id},
                            model_run_id=run.id, idempotency_key=key)
     except PolicyDenied as exc:
         raise HTTPException(403, exc.decision.to_payload()) from exc
@@ -168,7 +179,6 @@ def propose_hypothesis(program_id: str,
         raise HTTPException(502, str(exc)) from exc
 
     hyp_id = result["hypothesis_id"]
-    store.record_idempotent(program.id, key, "hypothesis", hyp_id)
 
     decision_record = DecisionRecord(
         program_id=program.id,

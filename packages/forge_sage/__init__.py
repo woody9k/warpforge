@@ -65,6 +65,7 @@ from forge_sage.schemas import (
     AnalystOutput,
     ArchivistOutput,
     DesignerOutput,
+    ManagerOutput,
     PlannerOutput,
     ROLE_OUTPUT_SCHEMAS,
     SkepticOutput,
@@ -119,8 +120,8 @@ __all__ = [
     # prompts
     "ROLE_PROMPT_PATHS", "PromptTemplate", "build_prompt_template",
     # schemas
-    "AnalystOutput", "ArchivistOutput", "DesignerOutput", "PlannerOutput",
-    "ROLE_OUTPUT_SCHEMAS", "SkepticOutput",
+    "AnalystOutput", "ArchivistOutput", "DesignerOutput", "ManagerOutput",
+    "PlannerOutput", "ROLE_OUTPUT_SCHEMAS", "SkepticOutput",
     # statemachine
     "IllegalTransition", "is_terminal", "terminal_values", "transition",
     # states

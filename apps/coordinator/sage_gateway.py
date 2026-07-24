@@ -48,6 +48,7 @@ from forge_sage import (
     build_prompt_template,
     can_afford,
     charge,
+    transition,
 )
 from forge_sage.states import ModelRunStatus
 
@@ -260,7 +261,9 @@ def reset_circuit(provider_name: str | None = None) -> None:
 
 def _finalize(run: ModelRun, status: ModelRunStatus, *, error: str | None = None,
               started: float | None = None) -> ModelRun:
-    run.status = status
+    # transition() keeps the runtime honest against the domain state machine —
+    # finalizing an already-terminal run is a coordinator bug and fails loud.
+    run.status = transition(run.status, status)
     run.error = error
     if started is not None:
         run.latency_ms = int((time.monotonic() - started) * 1000)
@@ -345,13 +348,12 @@ def invoke_role(program: ResearchProgram, role: Role, context: dict,
         return run, _charge_usage(program, run)
 
     # Structured output or a failed run — malformed prose is never salvaged.
+    # Every role has a schema (spec §15); a missing entry is a KeyError, i.e.
+    # a coordinator bug that fails loud rather than skipping validation.
     try:
         parsed = json.loads(response.raw_text)
-        schema = ROLE_OUTPUT_SCHEMAS.get(role.value)
-        if schema is not None:
-            parsed = schema.model_validate(parsed).model_dump(mode="json")
-        elif not isinstance(parsed, dict):
-            raise ValueError("output must be a JSON object")
+        schema = ROLE_OUTPUT_SCHEMAS[role.value]
+        parsed = schema.model_validate(parsed).model_dump(mode="json")
     except (json.JSONDecodeError, ValidationError, ValueError) as exc:
         _finalize(run, ModelRunStatus.FAILED,
                   error=f"schema validation failed: {exc}", started=started)

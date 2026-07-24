@@ -230,6 +230,48 @@ def test_registry_tool_without_impl_fails_honest(env):
     assert store.tool_calls_for_program(prog.id)[0]["allowed"] is False
 
 
+def test_bundle_manifest_rejects_path_traversal(env, monkeypatch):
+    """Regression: experiment_id must not escape the experiment store."""
+    store, _, _, tools, tmp_path = env
+    from forge_sage import Role
+    # A manifest OUTSIDE the store that traversal previously reached.
+    exp_root = tmp_path / "experiments"
+    exp_root.mkdir()
+    (tmp_path / "manifest.json").write_text('{"secret": "outside"}')
+    monkeypatch.setenv("EXPERIMENTS_DIR", str(exp_root))
+    prog = _program()
+    store.save_program(prog)
+    for hostile in ("..", "../", "a/../..", "../../etc", "x" * 64 + "/..",
+                    "ABCDEF"):  # last: wrong shape (uppercase)
+        with pytest.raises(tools.ToolExecutionError, match="invalid id|no bundle"):
+            tools.call_tool(prog, Role.ANALYST, "get_bundle_manifest",
+                            {"experiment_id": hostile})
+    # A well-formed id inside the store still works.
+    good_id = "a" * 32
+    (exp_root / good_id).mkdir()
+    (exp_root / good_id / "manifest.json").write_text('{"ok": true}')
+    out = tools.call_tool(prog, Role.ANALYST, "get_bundle_manifest",
+                          {"experiment_id": good_id})
+    assert out == {"ok": True}
+
+
+def test_manager_output_is_schema_validated(env, tmp_path, monkeypatch):
+    store, gateway, _, _, _ = env
+    from forge_sage import Role
+    prog = _program()
+    store.save_program(prog)
+    # Canned manager output validates against ManagerOutput.
+    run, _ = gateway.invoke_role(prog, Role.MANAGER, {})
+    assert run.status.value == "succeeded"
+    assert run.structured_output["action"] == "continue"
+    # An out-of-vocabulary action fails, not free-form "is a dict".
+    _script(tmp_path, monkeypatch, gateway,
+            {"manager": [{"output": {"action": "escalate_to_admin",
+                                     "reason": "x"}}]})
+    run, _ = gateway.invoke_role(prog, Role.MANAGER, {})
+    assert run.status.value == "failed"
+
+
 def test_read_tools_execute_and_audit(env):
     store, _, _, tools, _ = env
     from forge_sage import Role
