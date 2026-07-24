@@ -103,6 +103,7 @@ Key documents:
 
 * [docs/metric-definition-spec.md](docs/metric-definition-spec.md) — metric file format
 * [docs/matter-forge-design.md](docs/matter-forge-design.md) — Matter Forge subsystem design (genome/phenotype, Casimir scope, solver funnel, search gating)
+* [docs/matter-configuration-spec.md](docs/matter-configuration-spec.md) — matter configuration file format
 * [docs/validation-report.md](docs/validation-report.md) — scientific validation report
 * [docs/threat-model.md](docs/threat-model.md) — security analysis
 * [docs/backlog.md](docs/backlog.md) — v0.2 backlog and open questions
