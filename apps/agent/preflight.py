@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import platform
 import shutil
 import sys
 
@@ -19,7 +20,7 @@ MINIMUMS = {
     "memory_gb": 2.0,
     "scratch_free_gb": 5.0,
 }
-SUPPORTED_ARCHES = {"linux-x86_64", "linux-arm64", "darwin-arm64"}
+SUPPORTED_ARCHES = {"linux-x86_64", "linux-arm64", "darwin-arm64", "windows-x86_64"}
 
 
 def run_preflight(coordinator: str | None, scratch: str = "/tmp") -> tuple[bool, list[dict]]:
@@ -54,10 +55,13 @@ def run_preflight(coordinator: str | None, scratch: str = "/tmp") -> tuple[bool,
     check("gpu", True,
           ", ".join(f"{g['model']} ({g['vram_total_gb']} GB)" for g in gpus)
           or "none detected (CPU worker; CUDA capability requires F-5)", hard=False)
-    for tool, why in (("tar", "bundle extraction"), ("systemctl", "daemonization")):
+    daemon_tool = {"Windows": ("schtasks", "Scheduled Task daemonization"),
+                   "Darwin": ("launchctl", "launchd daemonization")}.get(
+        platform.system(), ("systemctl", "systemd daemonization"))
+    for tool, why, hard in (("tar", "bundle extraction", True),
+                            (daemon_tool[0], daemon_tool[1], False)):
         present = shutil.which(tool) is not None
-        check(tool, present, "available" if present else f"missing ({why})",
-              hard=(tool == "tar"))
+        check(tool, present, "available" if present else f"missing ({why})", hard=hard)
 
     if coordinator:
         try:

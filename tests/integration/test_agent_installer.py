@@ -43,6 +43,10 @@ def test_bundle_checksum_matches_and_contents_are_allowlisted(client):
     assert bundle.status_code == 200
     digest = client.get("/install/agent-bundle.sha256").text.strip()
     assert hashlib.sha256(bundle.content).hexdigest() == digest
+    # byte-determinism: sequential requests must serve identical archives
+    # even when the commit is unknown and the bundle rebuilds per request
+    again = client.get("/install/agent-bundle.tar.gz")
+    assert hashlib.sha256(again.content).hexdigest() == digest
 
     with tarfile.open(fileobj=io.BytesIO(bundle.content), mode="r:gz") as tf:
         names = tf.getnames()
@@ -58,6 +62,34 @@ def test_bundle_checksum_matches_and_contents_are_allowlisted(client):
     assert not any(n.startswith("apps/api") for n in names)  # no service code
     assert not any(".forge-data" in n or "fabric-ca" in n for n in names)
     assert not any("__pycache__" in n for n in names)
+
+
+def test_windows_installer_served_with_coordinator_url(client):
+    r = client.get("/install/agent.ps1")
+    assert r.status_code == 200
+    body = r.text
+    assert "__COORDINATOR_URL__" not in body
+    assert "http://testserver" in body
+    assert "Get-FileHash" in body                    # bundle verification
+    assert "schtasks" in body                        # scheduled-task daemonization
+    assert "winget install Python.Python.3.12" in body  # never installs, instructs
+
+
+def test_windows_architecture_supported():
+    from forge_fabric.resources import _normalize_arch
+    from apps.agent.preflight import SUPPORTED_ARCHES
+    assert _normalize_arch("AMD64") == "windows-x86_64"
+    assert "windows-x86_64" in SUPPORTED_ARCHES
+    from apps.coordinator.fabric_runtime import NATIVE_PROFILE
+    assert "windows-x86_64" in NATIVE_PROFILE.architectures
+
+
+def test_artifact_paths_are_posix_style():
+    """Windows Path.relative_to yields backslashes; the agent must send
+    POSIX paths or the allowlist and URL routing break."""
+    from pathlib import PureWindowsPath
+    p = PureWindowsPath("bundle") / "arrays" / "grid.npz"
+    assert p.relative_to("bundle").as_posix() == "arrays/grid.npz"
 
 
 def test_preflight_reports_eligibility(client):

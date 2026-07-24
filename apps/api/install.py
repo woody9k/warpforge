@@ -40,13 +40,24 @@ BUNDLE_PATHS = [
 
 
 def _build_bundle() -> Path:
-    """Build (and cache per source commit) the agent source tarball."""
+    """Build (and cache per source commit) the agent source tarball.
+
+    The archive is byte-deterministic (gzip mtime=0, zeroed entry mtimes,
+    sorted directory walk) so repeated builds — including every request when
+    the commit is unknown — always hash identically. A time-stamped gzip
+    header once made the .sha256 endpoint disagree with the bundle it was
+    describing; determinism is the fix, not caching.
+    """
+    import gzip
+
     commit = source_commit()
     cache = data_dir() / f"agent-bundle-{commit[:12]}.tar.gz"
     if cache.exists() and commit != "unknown":
         return cache
     tmp = cache.with_suffix(".tmp")
-    with tarfile.open(tmp, "w:gz") as tf:
+    with open(tmp, "wb") as raw, \
+            gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as gz, \
+            tarfile.open(fileobj=gz, mode="w") as tf:
         for rel in BUNDLE_PATHS:
             src = _REPO / rel
             if not src.exists():
@@ -64,12 +75,20 @@ def _clean(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         return None
     info.uid = info.gid = 0
     info.uname = info.gname = "forge"
+    info.mtime = 0  # deterministic archive bytes
     return info
 
 
 @router.get("/install/agent.sh", response_class=PlainTextResponse)
 def installer_script(request: Request) -> str:
     script = (_REPO / "scripts" / "agent-install.sh").read_text()
+    base = str(request.base_url).rstrip("/")
+    return script.replace("__COORDINATOR_URL__", base)
+
+
+@router.get("/install/agent.ps1", response_class=PlainTextResponse)
+def installer_script_windows(request: Request) -> str:
+    script = (_REPO / "scripts" / "agent-install.ps1").read_text()
     base = str(request.base_url).rstrip("/")
     return script.replace("__COORDINATOR_URL__", base)
 

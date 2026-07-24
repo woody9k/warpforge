@@ -83,9 +83,13 @@ it does not yet do.
 25. **mTLS is a proxy concern in v0.3.0.** App-level Ed25519 request
     signatures are enforced and tested; transport mutual TLS is terminated
     at a reverse proxy in the small-lab profile (F-U1), not yet in-process.
-26. **No signed agent updates** (F-11); **no Windows/production-ARM agents**
-    (documented paths only, F-9/F-10); **scheduler offer delivery is poll-
-    based** (fine to ~50 hosts; F-U2).
+26. **No signed agent updates** (F-11); **ARM agents designed but untested
+    on hardware** (F-9); **scheduler offer delivery is poll-based** (fine to
+    ~50 hosts; F-U2). **Windows agents are implemented** (PowerShell
+    installer, Scheduled Task daemonization, `windows-x86_64` scheduling);
+    the installer's syntax and cmdlet flow are CI-verified against real
+    PowerShell, but the full path has not yet run on physical Windows
+    hardware — F-10 closes with that first confirmed run.
 27. **Fabric scheduling does not yet drive Matter Forge campaigns.** The
     campaign engine (B-22) additionally requires F-4 + F-9 before
     fleet-wide `independent_verification` placement — added to the search

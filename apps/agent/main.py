@@ -239,7 +239,9 @@ class WorkerAgent:
             file_specs = []
             for p in files:
                 data = p.read_bytes()
-                file_specs.append({"path": str(p.relative_to(bundle_dir)),
+                # as_posix: on Windows, str(relative_to) yields backslashes,
+                # which would break both the URL and the path allowlist
+                file_specs.append({"path": p.relative_to(bundle_dir).as_posix(),
                                    "sha256": hashlib.sha256(data).hexdigest(),
                                    "bytes": len(data)})
             auth = self._call("POST", "/api/v1/agents/artifacts/authorize",
@@ -280,6 +282,8 @@ def main() -> int:
     ap.add_argument("--enroll-token")
     ap.add_argument("--name", default=None)
     ap.add_argument("--state-dir", default="~/.forge-agent")
+    ap.add_argument("--scratch-dir", default=None,
+                    help="local scratch for job execution (default: <state-dir>/scratch)")
     ap.add_argument("--poll-interval", type=float, default=5.0)
     ap.add_argument("--setup-only", action="store_true",
                     help="enroll, wait for approval, fetch certificate, push "
@@ -292,7 +296,9 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO)
     transport = httpx.Client(base_url=args.coordinator, timeout=120)
     agent = WorkerAgent(transport, Path(args.state_dir).expanduser(),
-                        args.name or collect_inventory()["hostname"])
+                        args.name or collect_inventory()["hostname"],
+                        scratch_dir=Path(args.scratch_dir).expanduser()
+                        if args.scratch_dir else None)
     if args.enroll_token and not agent.worker_id:
         agent.enroll(args.enroll_token)
         print(f"enrolled as {agent.worker_id}")

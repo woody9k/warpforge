@@ -32,7 +32,8 @@ def collect_inventory(scratch_path: str = "/tmp") -> dict:
             "physical_cores": psutil.cpu_count(logical=False) or 0,
             "logical_threads": psutil.cpu_count(logical=True) or 0,
             "utilization_percent": psutil.cpu_percent(interval=0.1),
-            "load_average": list(psutil.getloadavg()),
+            # emulated on Windows (psutil warms up from 0); absent → zeros
+            "load_average": _load_average(),
         },
         "memory": {
             "total_gb": round(vm.total / 2**30, 2),
@@ -46,6 +47,13 @@ def collect_inventory(scratch_path: str = "/tmp") -> dict:
         "gpu": _collect_gpus(),
     }
     return inv
+
+
+def _load_average() -> list[float]:
+    try:
+        return list(psutil.getloadavg())
+    except (OSError, AttributeError):
+        return [0.0, 0.0, 0.0]
 
 
 def _normalize_arch(machine: str) -> str:

@@ -45,6 +45,43 @@ is short, and it only ever writes inside its prefix plus (with your
 approval) one systemd unit. The bundle checksum protects transfer
 integrity within that trust decision.
 
+## Enrolling a Windows worker
+
+Windows hosts are first-class CPU workers (the agent is pure Python with an
+outbound-only HTTP client; all dependencies ship Windows wheels). From
+PowerShell on the new host:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm http://coordinator:8000/install/agent.ps1 | iex"
+```
+
+Same flow as Linux: prerequisite checks (Python ≥ 3.12 — if missing the
+installer prints `winget install Python.Python.3.12` and stops rather than
+installing anything), bundle download with `Get-FileHash` sha256
+verification, isolated venv under `%USERPROFILE%\.warp-forge-agent`,
+interactive preflight, token prompt, enroll → approve → self-tests.
+Because `iex` cannot take arguments, options are environment variables:
+`WARP_FORGE_ENROLL_TOKEN`, `WARP_FORGE_AGENT_NAME`, `WARP_FORGE_AGENT_HOME`,
+`WARP_FORGE_YES=1`, `WARP_FORGE_DAEMON=1|0` (the Workers page emits the
+token-prefixed form for you).
+
+**Daemonization** uses a Windows Scheduled Task named `WarpForgeAgent`
+running `<prefix>\agent-start.ps1`: from an elevated PowerShell it registers
+at **system startup** (runs as SYSTEM with nobody logged in); unelevated it
+registers at **your logon**. Manage it with:
+
+```powershell
+schtasks /Query /TN WarpForgeAgent      # status
+schtasks /End /TN WarpForgeAgent        # stop
+schtasks /Delete /TN WarpForgeAgent /F  # remove
+```
+
+Windows workers report `windows-x86_64`, which means they also satisfy
+`different_architecture` verification placement against your Linux fleet.
+Note: the PowerShell installer's cmdlet flow and syntax are verified in CI
+against real PowerShell; the full end-to-end path awaits a first run on
+real Windows hardware — please report anything it gets wrong.
+
 ## Enrolling a worker (manual)
 
 Install Python ≥ 3.12 deps from `docker/requirements-agent.txt`, fetch the

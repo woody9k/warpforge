@@ -372,8 +372,15 @@ function onelinerText(token) {
   const base = `curl -fsSL ${location.origin}/install/agent.sh | bash`;
   return token ? `${base} -s -- --token ${token}` : base;
 }
+function onelinerTextWin(token) {
+  const run = `powershell -ExecutionPolicy Bypass -c "irm ${location.origin}/install/agent.ps1 | iex"`;
+  return token
+    ? `powershell -ExecutionPolicy Bypass -c "$env:WARP_FORGE_ENROLL_TOKEN='${token}'; irm ${location.origin}/install/agent.ps1 | iex"`
+    : run;
+}
 function renderOneliner(token) {
   document.getElementById("wk-oneliner").textContent = onelinerText(token);
+  document.getElementById("wk-oneliner-win").textContent = onelinerTextWin(token);
 }
 
 document.getElementById("wk-token").addEventListener("click", async () => {
@@ -384,16 +391,18 @@ document.getElementById("wk-token").addEventListener("click", async () => {
   renderOneliner(t.token);
 });
 
-document.getElementById("wk-copy").addEventListener("click", async () => {
-  const text = document.getElementById("wk-oneliner").textContent;
-  try {
-    await navigator.clipboard.writeText(text);
-    document.getElementById("wk-copy-out").textContent = "copied";
-  } catch {
-    document.getElementById("wk-copy-out").textContent = "select and copy manually";
-  }
-  setTimeout(() => { document.getElementById("wk-copy-out").textContent = ""; }, 3000);
-});
+for (const [btn, src] of [["wk-copy", "wk-oneliner"], ["wk-copy-win", "wk-oneliner-win"]]) {
+  document.getElementById(btn).addEventListener("click", async () => {
+    const text = document.getElementById(src).textContent;
+    try {
+      await navigator.clipboard.writeText(text);
+      document.getElementById("wk-copy-out").textContent = "copied";
+    } catch {
+      document.getElementById("wk-copy-out").textContent = "select and copy manually";
+    }
+    setTimeout(() => { document.getElementById("wk-copy-out").textContent = ""; }, 3000);
+  });
+}
 document.getElementById("wk-dispatch").addEventListener("click", async () => {
   const r = await (await fetch("/api/v1/scheduler/dispatch", {method:"POST"})).json();
   document.getElementById("wk-token-out").textContent =
