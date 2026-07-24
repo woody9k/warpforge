@@ -9,6 +9,8 @@ we persist concise decisions, not hidden chain-of-thought.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -90,11 +92,26 @@ class ArchivistOutput(BaseModel):
     open_questions: list[str] = Field(default_factory=list)
 
 
-#: Role name → the schema its structured output must satisfy.
+class ManagerOutput(BaseModel):
+    """Manager → one bounded campaign-management decision.
+
+    ``action`` is a closed vocabulary; anything else fails validation.  The
+    manager recommends — enactment (and any approval) happens in the runtime.
+    """
+
+    action: Literal["continue", "pause", "stop", "reprioritize", "branch",
+                    "retry"]
+    reason: str
+    reallocations: list[str] = Field(default_factory=list)
+
+
+#: Role name → the schema its structured output must satisfy.  Every role is
+#: schema-validated (spec §15); there is no free-form role.
 ROLE_OUTPUT_SCHEMAS: dict[str, type[BaseModel]] = {
     "planner": PlannerOutput,
     "designer": DesignerOutput,
     "analyst": AnalystOutput,
     "skeptic": SkepticOutput,
     "archivist": ArchivistOutput,
+    "manager": ManagerOutput,
 }

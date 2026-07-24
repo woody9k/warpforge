@@ -71,3 +71,22 @@ admin authority. Full wire contract in docs/fabric-protocol.md.
 | GET | `/install/agent.sh` | one-liner agent installer for Linux/macOS (coordinator URL pre-filled) |
 | GET | `/install/agent.ps1` | one-liner agent installer for Windows (PowerShell; coordinator URL pre-filled) |
 | GET | `/install/agent-bundle.tar.gz`, `/install/agent-bundle.sha256` | checksummed, byte-deterministic agent source bundle (allowlisted paths only — no service/DB/CA code) |
+
+## SAGE endpoints (v0.4, copilot phase)
+
+All writes require an `x-idempotency-key` header; a duplicate key replays the
+original object without re-invoking the model. Policy denials return 403 with
+the full auditable decision. This surface carries research identity only — no
+approval or admin action is reachable from it.
+
+| method | path | purpose |
+|---|---|---|
+| POST | `/api/v1/sage/programs` | create research program (idempotent) |
+| GET | `/api/v1/sage/programs[/{id}]` | list / inspect programs |
+| POST | `/api/v1/sage/programs/{id}/propose-hypothesis` | run the planner via the model gateway; persists Hypothesis + ModelRun + DecisionRecord (idempotent; 429 on budget exhaustion, 502 with the persisted run id on model failure) |
+| GET | `/api/v1/sage/programs/{id}/hypotheses` | hypotheses for a program |
+| GET | `/api/v1/sage/programs/{id}/model-runs` | model-invocation provenance (provider, model version, prompt hash, tokens, cost, latency, status) |
+| GET | `/api/v1/sage/programs/{id}/decisions` | append-only, content-hashed decision trail |
+| GET | `/api/v1/sage/programs/{id}/tool-calls` | append-only tool-call audit (allowed and denied) |
+| GET | `/api/v1/sage/programs/{id}/budget` | budget limits + usage |
+| GET | `/api/v1/sage/programs/{id}/policy` | autonomy + model policy |

@@ -76,7 +76,9 @@ Environment flags worth knowing: `FORGE_EAGER=1` (synchronous in-process
 execution — used by tests and no-broker dev), `DATABASE_URL` (defaults to
 `sqlite:///./forge.db`; compose uses Postgres), `EXPERIMENTS_DIR` (bundle
 output), `FORGE_DATA_DIR` (fabric CA key + artifact secret + staging),
-`FORGE_PORT` (compose host port), `FORGE_DISABLE_LOCAL_WORKER=1`.
+`FORGE_PORT` (compose host port), `FORGE_DISABLE_LOCAL_WORKER=1`,
+`FORGE_SAGE_PROVIDER` (model provider, default `mock` — the only one shipped),
+`FORGE_SAGE_MOCK_SCRIPT` (JSON file scripting mock responses in tests).
 
 ## 4. Architecture map
 

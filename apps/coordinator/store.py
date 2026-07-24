@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     JSON, Column, DateTime, Float, Integer, String, Text, UniqueConstraint,
-    create_engine,
+    create_engine, func,
 )
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -269,6 +269,25 @@ class SageContradictionRow(SageRow):
     __tablename__ = "sage_contradictions"
     program_id = Column(String(64), nullable=False, index=True)
     status = Column(String(24), nullable=False, index=True)
+
+
+class SageToolCallRow(Base):
+    """Append-only audit of every SAGE tool invocation (spec §6).
+
+    One row per attempted call — allowed or denied — recording role, tool,
+    policy decision, input/output references, and the model run it served.
+    Never updated, never deleted.
+    """
+
+    __tablename__ = "sage_tool_calls"
+    id = Column(String(64), primary_key=True)
+    program_id = Column(String(64), nullable=False, index=True)
+    role = Column(String(24), nullable=False, index=True)
+    tool_name = Column(String(64), nullable=False, index=True)
+    allowed = Column(Integer, nullable=False, index=True)
+    model_run_id = Column(String(64), nullable=True, index=True)
+    payload = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False)
 
 
 class SageIdempotencyRow(Base):
@@ -902,6 +921,56 @@ def contradictions_for_program(program_id: str) -> list[dict]:
         return [r.payload for r in s.query(SageContradictionRow)
                 .filter_by(program_id=program_id)
                 .order_by(SageContradictionRow.created_at).all()]
+
+
+def save_tool_call(*, program_id: str, role: str, tool_name: str, allowed: bool,
+                   model_run_id: str | None, payload: dict) -> str:
+    """Append one tool-call audit row; returns its id.  Insert-only."""
+    import uuid
+    row_id = uuid.uuid4().hex
+    with session() as s:
+        s.add(SageToolCallRow(
+            id=row_id, program_id=program_id, role=role, tool_name=tool_name,
+            allowed=int(allowed), model_run_id=model_run_id,
+            payload=_finite_json(payload),
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+    return row_id
+
+
+def tool_calls_for_program(program_id: str, limit: int = 500) -> list[dict]:
+    with session() as s:
+        return [{
+            "id": r.id, "role": r.role, "tool": r.tool_name,
+            "allowed": bool(r.allowed), "model_run_id": r.model_run_id,
+            "detail": r.payload, "created_at": r.created_at.isoformat(),
+        } for r in s.query(SageToolCallRow)
+            .filter_by(program_id=program_id)
+            .order_by(SageToolCallRow.created_at).limit(limit).all()]
+
+
+def search_sage_memory(program_id: str, query: str, limit: int = 20) -> list[dict]:
+    """Plain-text search over durable research memory (v0.1: SQL LIKE).
+
+    Scans hypotheses, claims, critiques, and decisions — including falsified
+    hypotheses and negative results, which must remain searchable (acceptance
+    plan §12).  Semantic/vector search is backlog S-7; this index-free scan
+    never overrides the source records it returns.
+    """
+    from sqlalchemy import cast, Text as _Text
+    needle = f"%{query.lower()}%"
+    out: list[dict] = []
+    with session() as s:
+        for row_cls, kind in ((SageHypothesisRow, "hypothesis"),
+                              (SageClaimRow, "claim"),
+                              (SageCritiqueRow, "critique"),
+                              (SageDecisionRow, "decision")):
+            rows = (s.query(row_cls)
+                    .filter_by(program_id=program_id)
+                    .filter(func.lower(cast(row_cls.payload, _Text)).like(needle))
+                    .order_by(row_cls.created_at.desc()).limit(limit).all())
+            out.extend({"kind": kind, "id": r.id, "record": r.payload}
+                       for r in rows)
+    return out[:limit]
 
 
 def idempotent_object_id(program_id: str, key: str) -> str | None:

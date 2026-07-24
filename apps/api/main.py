@@ -279,6 +279,13 @@ app.include_router(agents_router)
 app.include_router(install_router)
 
 
+# ------------------------------------------------------------------- sage
+
+from apps.api.sage import router as sage_router  # noqa: E402
+
+app.include_router(sage_router)
+
+
 from contextlib import asynccontextmanager  # noqa: E402
 
 
