@@ -9,7 +9,7 @@ correctly. The v0.1 acceptance criterion: automatically reproduce validated
 results for known warp-metric families, with a reproducible report showing
 agreement within declared tolerances.
 
-## What v0.1 does
+## What the metric pipeline (v0.1) does
 
 * Defines metrics in a restricted, schema-validated YAML format
   (no code execution — see [docs/threat-model.md](docs/threat-model.md)).
@@ -102,6 +102,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 Key documents:
 
 * [docs/metric-definition-spec.md](docs/metric-definition-spec.md) — metric file format
+* [docs/matter-forge-design.md](docs/matter-forge-design.md) — Matter Forge subsystem design (genome/phenotype, Casimir scope, solver funnel, search gating)
 * [docs/validation-report.md](docs/validation-report.md) — scientific validation report
 * [docs/threat-model.md](docs/threat-model.md) — security analysis
 * [docs/backlog.md](docs/backlog.md) — v0.2 backlog and open questions

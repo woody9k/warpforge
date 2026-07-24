@@ -2,7 +2,7 @@
 
 Metric Forge accepts mathematical definitions that may be *computationally
 hostile* even when they cannot execute code. This document lists the assets,
-adversaries, attack surfaces, and mitigations for v0.1 (single-host,
+adversaries, attack surfaces, and mitigations for v0.2 (single-host,
 local Docker deployment — no internet-exposed workers).
 
 ## Assets
@@ -78,7 +78,7 @@ files, plus physics-integrity threats:
 | negative-energy misrepresentation | the five-part energy account and its fixed warning are part of the result *data model* — a client cannot receive the local negative density without the positive total-system context |
 | confidence laundering | C4+ cannot be assigned without the independent solver (B-2); C6 can never be self-assigned; the funnel records the highest gate completed so C2 proxies cannot masquerade as converged results |
 
-## Explicitly out of scope for v0.1 (tracked in backlog)
+## Explicitly out of scope for v0.2 (tracked in backlog)
 
 * Untrusted internet workers (signed manifests + quorum verification are
   designed but not implemented).

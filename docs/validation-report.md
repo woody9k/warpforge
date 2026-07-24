@@ -1,9 +1,12 @@
-# Scientific validation report — Metric Forge v0.1
+# Scientific validation report — Metric Forge v0.2
 
-Regenerate all numbers in this report with:
+Covers the Geometry Forge metric pipeline (§1–5) and the Matter Forge
+configuration subsystem (§6). Regenerate all numbers in this report with:
 
 ```bash
-pytest tests/validation tests/convergence -v
+pytest tests/validation tests/convergence -v          # metric pipeline
+pytest tests/unit/test_casimir.py tests/unit/test_matter_compiler.py \
+       tests/unit/test_mutations.py tests/validation/test_matter_classical.py -v
 ```
 
 Every check below is also executed automatically for the corresponding
@@ -84,6 +87,51 @@ The integration suite (`tests/integration`) verifies on every run:
   chained symbolic → numerical tasks) reproduces the eq.-19 validation with
   residual ~1e-14 — verified manually on 2026-07-24 during release
   validation; automating cross-deployment comparison is backlog item B-3.
+
+## 6. Matter Forge (v0.2)
+
+Tolerances for this section: literature benchmarks at relative 1e-4
+(published values quoted to 4–5 digits); internal consistency identities and
+scaling laws at 1e-6 to 1e-12; classical formulas exact to double precision
+(the models *are* the analytic formulas — these checks validate the
+compiler→phenotype→effect chain, not floating-point arithmetic).
+
+### 6.1 Casimir baseline (ideal parallel plates, T = 0)
+
+| check | expected | result |
+|---|---|---|
+| force per area at a = 100 nm | −π²ħc/240a⁴ ≈ −13.00 Pa (ideal-metal value, e.g. Lamoreaux 2005) | passed, −13.0013 Pa |
+| energy per area at a = 100 nm | −π²ħc/720a³ ≈ −0.4334 µJ/m² | passed |
+| separation scaling | F/A ∝ a⁻⁴, u ∝ a⁻⁴, E/A ∝ a⁻³ | passed (ratios exact to 1e-12 on doubling) |
+| energy–force consistency | F = −dE/da | passed (central difference, rel. 1e-6) |
+| stress tensor | Brown–Maclay diag(−1,1,1,−3), traceless under η contraction | passed |
+| attractive sign | F < 0 | passed |
+| N-plate array | N−1 independent gaps; interior-plate force cancellation warned | passed |
+| energy accounting | total system energy = rest + support + vacuum; positive apparatus context always attached | passed |
+| validity model | a < 10 nm ⇒ `speculative` (C1); T > 0 ⇒ computed at T = 0 with explicit warning; unsupported geometries ⇒ `model_unavailable` | passed |
+
+### 6.2 Classical matter (Gate 2)
+
+| check | expected | result |
+|---|---|---|
+| uniform sphere exterior | g = GM/r² | passed (exact) |
+| shell theorem | g ≡ 0 inside a shell; GM/r² outside | passed (interior exactly zero) |
+| rotating-shell interior frame dragging | Ω = 4GMω/(3c²R), linear in ω | passed (exact; linearity verified) |
+| exterior dipole falloff | Ω = 2GJ/(c²r³) on axis; r⁻³ | passed (ratio 8.000 on r doubling) |
+| counter-rotation | equal opposite rings ⇒ J_net = 0 ⇒ Ω = 0 | passed |
+| mass conservation | density regrading with preserved volume-weighted mean keeps total mass | passed (rel. 2e-3, numerical profile integration) |
+| engineering gates | superluminal rim speed hard-rejected; hoop stress beyond material limit rejects at Gate 1; >0.01c rim speed warns on rigid-body validity | passed (negative-control tests confirm rejections fire) |
+| confidence ceiling | no Gate-2 result exceeds C2 | passed |
+
+### 6.3 Reproducibility and lineage
+
+| check | expected | result |
+|---|---|---|
+| compiler determinism | same genome + compiler version ⇒ byte-identical phenotype, identical hash | passed |
+| mutation determinism | same parent + operator + seed ⇒ identical child genome hash | passed |
+| vertical-path scaling | halving plate separation ⇒ u ×16.000, E_vac ×8.000 via mutate→simulate→compare | passed (rel. 1e-9; also verified against the Dockerized PostgreSQL stack) |
+| lineage integrity | parent untouched by mutation; generation increments; full operator history preserved | passed |
+| hostile input | code-injection density profiles rejected by the restricted parser (unit + HTTP paths) | passed |
 
 ## Known validation gaps
 

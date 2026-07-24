@@ -1,4 +1,6 @@
-# Known limitations and unresolved issues — v0.1
+# Known limitations and unresolved issues — v0.2
+
+Items 1–15 date from v0.1 and remain accurate; items 16–20 are Matter Forge.
 
 Stated plainly, because the platform's value depends on knowing exactly what
 it does not yet do.
@@ -50,7 +52,7 @@ it does not yet do.
 17. **Gate 2 classical models are analytic proxies (C2 ceiling)**:
     mean-density dust, thin-ring hoop stress, Lense–Thirring dipole/shell
     formulas. Off-axis near-field torus gravity is *omitted and flagged*
-    (NaN) rather than approximated. Full T^0_i momentum-density grids,
+    (value reported as not computable, confidence C0) rather than approximated. Full T^0_i momentum-density grids,
     geodesics, and tidal tensors arrive with Gate 3 (B-19/B-5).
 18. **No EM path yet** — electromagnetic systems are schema-reserved and
     rejected by the compiler (B-20).

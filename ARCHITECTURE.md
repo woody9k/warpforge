@@ -49,8 +49,9 @@ broker-less development, never a silent fallback.
 | `packages/forge_metrics` | restricted parser, JSON-Schema validation, metric loader |
 | `packages/forge_validation` | energy conditions, known-answer validation suites |
 | `packages/forge_scoring` | versioned candidate scoring (framework only in v0.1) |
-| `apps/api` | FastAPI service + static web UI |
-| `apps/coordinator` | experiment runner, provenance, persistence |
+| `packages/forge_matter` | Matter Forge (v0.2): configuration compiler, material DB, Casimir + classical models, solver funnel, mutations (§11) |
+| `apps/api` | FastAPI service (+ `/api/v1/matter` router) + static web UI |
+| `apps/coordinator` | experiment + matter-analysis runners, provenance, persistence |
 | `apps/worker_symbolic`, `apps/worker_numerical` | Celery workers |
 | `metrics/` | trusted metric library (YAML definitions) |
 | `schemas/` | metric-definition JSON Schema |
@@ -239,6 +240,14 @@ Four test layers (all in CI scope):
 
 Tolerances are declared in code (`SYM_TOL = 0`, `NUM_RTOL = 1e-8`) and echoed
 in every `ValidationResult`.
+
+Matter Forge (v0.2) adds its own layers to the same structure: Casimir
+literature benchmarks and consistency identities (`tests/unit/test_casimir.py`),
+compiler determinism and physics rejection (`tests/unit/test_matter_compiler.py`),
+seeded mutation/lineage reproducibility (`tests/unit/test_mutations.py`),
+classical known-answer cases (`tests/validation/test_matter_classical.py`),
+and the HTTP vertical path (`tests/integration/test_matter_api.py`) — results
+summarized in docs/validation-report.md §5–6.
 
 ## 9. Distributed-computing preparation (design, not v0.1 scope)
 
