@@ -15,13 +15,16 @@ from forge_sage.budgets import (
     can_afford,
     charge,
     exceeded,
+    within_concurrency,
 )
 from forge_sage.claims import (
     ClaimLevel,
     ClaimStatus,
+    INCREMENTAL_REQUIREMENTS,
     LEVEL_REQUIREMENTS,
     PromotionError,
     assert_can_promote,
+    cumulative_requirements,
     missing_requirements,
     requirements_for,
 )
@@ -66,7 +69,12 @@ from forge_sage.schemas import (
     ROLE_OUTPUT_SCHEMAS,
     SkepticOutput,
 )
-from forge_sage.statemachine import IllegalTransition, is_terminal, transition
+from forge_sage.statemachine import (
+    IllegalTransition,
+    is_terminal,
+    terminal_values,
+    transition,
+)
 from forge_sage.states import (
     ApprovalStatus,
     ContradictionStatus,
@@ -91,10 +99,11 @@ from forge_sage.tools import (
 __all__ = [
     # budgets
     "Budget", "BudgetExceeded", "BudgetLimits", "BudgetUsage",
-    "can_afford", "charge", "exceeded",
+    "can_afford", "charge", "exceeded", "within_concurrency",
     # claims
-    "ClaimLevel", "ClaimStatus", "LEVEL_REQUIREMENTS", "PromotionError",
-    "assert_can_promote", "missing_requirements", "requirements_for",
+    "ClaimLevel", "ClaimStatus", "INCREMENTAL_REQUIREMENTS", "LEVEL_REQUIREMENTS",
+    "PromotionError", "assert_can_promote", "cumulative_requirements",
+    "missing_requirements", "requirements_for",
     # decisions
     "DecisionType", "decision_hash",
     # entities
@@ -113,7 +122,7 @@ __all__ = [
     "AnalystOutput", "ArchivistOutput", "DesignerOutput", "PlannerOutput",
     "ROLE_OUTPUT_SCHEMAS", "SkepticOutput",
     # statemachine
-    "IllegalTransition", "is_terminal", "transition",
+    "IllegalTransition", "is_terminal", "terminal_values", "transition",
     # states
     "ApprovalStatus", "ContradictionStatus", "CritiqueStatus",
     "HypothesisStatus", "ModelRunStatus", "PlanStatus", "ProgramStatus",

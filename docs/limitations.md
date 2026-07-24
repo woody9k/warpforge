@@ -111,3 +111,24 @@ it does not yet do.
 15. **Worker capability matching is advisory** — workers advertise
     capabilities and honor queue routing, but the coordinator does not yet
     reject jobs exceeding declared limits (enforced only by task limits).
+
+## SAGE orchestration (v0.4, foundation)
+
+S1. **Foundation only.** Only the pure `forge_sage` domain package and its
+    persistence exist so far. The model gateway, coordinator policy engine,
+    persisted research runtime, evidence/claim enforcement, MCP adapter, and
+    UI are not built yet (backlog S-1…S-8). No model is invoked and no
+    autonomous loop runs; nothing here can submit work or make a claim.
+S2. **Scientific history relies on runtime discipline, not schema.** Mutable
+    entities (programs, hypotheses, plans, claims) upsert by id; terminal
+    records are immutable (enforced in the store), but a non-terminal
+    *substance* change overwrites the row rather than writing an immutable
+    prior version. Dedicated `sage_*_versions` history tables (S-9) are future
+    work; until then "never rewrite history" is a runtime convention, not a
+    database guarantee.
+S3. **Spec modules `planner.py` / `critic.py` / `memory.py` are deferred.**
+    Their logic depends on the model gateway and runtime and lands with
+    S-1…S-4; the architecture file list (§5.1) names them ahead of code.
+S4. **No semantic research memory.** v0.1 will use Postgres text search over
+    hypotheses/decisions/critiques/negative results; vector/embedding search
+    is S-7.

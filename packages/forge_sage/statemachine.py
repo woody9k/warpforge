@@ -162,3 +162,14 @@ def is_terminal(state) -> bool:
     """True if ``state`` permits no further transitions."""
 
     return not _TABLES[type(state)][state]
+
+
+def terminal_values(enum_cls) -> frozenset[str]:
+    """The string values of every terminal state of ``enum_cls``.
+
+    Used by the persistence layer to enforce terminal-record immutability
+    without importing every enum individually.
+    """
+
+    table = _TABLES[enum_cls]
+    return frozenset(state.value for state, nxt in table.items() if not nxt)

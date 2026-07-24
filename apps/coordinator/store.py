@@ -650,22 +650,77 @@ def list_workers() -> list[dict]:
 
 # ------------------------------------------------------------------- sage
 #
-# Persistence for the SAGE research-orchestration layer.  Mutable scientific
-# entities (programs, hypotheses, plans, claims, runs, approvals,
-# contradictions) upsert by id via ``s.merge`` — the *runtime* creates a new
-# version/id when it changes substance rather than overwriting history.
-# Append-only evidence (model runs, decisions, evidence links, critiques) is
-# inserted with ``s.add`` and never rewritten.
+# Persistence for the SAGE research-orchestration layer.  Two write semantics,
+# chosen to agree with the domain state machines:
+#
+# * Entities with a lifecycle status (programs, hypotheses, plans, research
+#   runs, model runs, claims, critiques, approvals, contradictions) upsert by
+#   id via ``_sage_merge``, which enforces terminal-record immutability: once a
+#   row reaches a terminal state its payload can never change.  This lets a
+#   model run or critique progress through its state machine in place while
+#   still guaranteeing terminal records are immutable (same contract the fabric
+#   layer uses for attempts).  Substantive content changes are a new
+#   version/id created by the runtime, never an in-place rewrite of history.
+# * Immutable facts with no state machine (decisions, evidence links) are
+#   inserted once via ``_sage_insert`` and fail loud on any duplicate id.
+
+from forge_sage.claims import ClaimStatus as _ClaimStatus  # noqa: E402
+from forge_sage.statemachine import terminal_values as _terminal_values  # noqa: E402
+from forge_sage.states import (  # noqa: E402
+    ApprovalStatus as _ApprovalStatus,
+    ContradictionStatus as _ContradictionStatus,
+    CritiqueStatus as _CritiqueStatus,
+    HypothesisStatus as _HypothesisStatus,
+    ModelRunStatus as _ModelRunStatus,
+    PlanStatus as _PlanStatus,
+    ProgramStatus as _ProgramStatus,
+    ResearchRunState as _ResearchRunState,
+)
+
+
+class TerminalRecordError(RuntimeError):
+    """Raised on any attempt to mutate a record already in a terminal state."""
+
+
+def _sage_terminal_map():
+    return {
+        SageProgramRow: _terminal_values(_ProgramStatus),
+        SageHypothesisRow: _terminal_values(_HypothesisStatus),
+        SagePlanRow: _terminal_values(_PlanStatus),
+        SageResearchRunRow: _terminal_values(_ResearchRunState),
+        SageModelRunRow: _terminal_values(_ModelRunStatus),
+        SageClaimRow: _terminal_values(_ClaimStatus),
+        SageCritiqueRow: _terminal_values(_CritiqueStatus),
+        SageApprovalRow: _terminal_values(_ApprovalStatus),
+        SageContradictionRow: _terminal_values(_ContradictionStatus),
+    }
+
+
+_SAGE_TERMINAL = _sage_terminal_map()
+
 
 def _sage_merge(row_cls, entity, **columns) -> None:
+    """Upsert a stateful entity, refusing to mutate a terminal record."""
+    terminal_vals = _SAGE_TERMINAL.get(row_cls, frozenset())
+    new_status = columns.get("status") or columns.get("state")
+    new_payload = _finite_json(entity.model_dump(mode="json"))
     with session() as s:
+        existing = s.get(row_cls, entity.id)
+        if existing is not None and new_status is not None:
+            prev = getattr(existing, "status", None) or getattr(existing, "state", None)
+            if prev in terminal_vals:
+                if existing.payload != new_payload:
+                    raise TerminalRecordError(
+                        f"{row_cls.__tablename__} {entity.id} is terminal "
+                        f"({prev!r}); refusing to mutate")
+                return  # identical terminal record — idempotent no-op
         s.merge(row_cls(
-            id=entity.id, payload=_finite_json(entity.model_dump(mode="json")),
+            id=entity.id, payload=new_payload,
             created_at=entity.created_at.replace(tzinfo=None), **columns))
 
 
 def _sage_insert(row_cls, entity, **columns) -> None:
-    """Insert-only write for append-only entities (raises on duplicate id)."""
+    """Insert-only write for immutable facts (raises on duplicate id)."""
     with session() as s:
         s.add(row_cls(
             id=entity.id, payload=_finite_json(entity.model_dump(mode="json")),
@@ -746,8 +801,10 @@ def research_runs_for_program(program_id: str) -> list[dict]:
 
 
 def save_model_run(model_run) -> None:
-    _sage_insert(SageModelRunRow, model_run, program_id=model_run.program_id,
-                 role=model_run.role.value, status=model_run.status.value)
+    # Merge, not insert: a run is created PENDING and advanced to a terminal
+    # status once the provider replies; the terminal record is then immutable.
+    _sage_merge(SageModelRunRow, model_run, program_id=model_run.program_id,
+                role=model_run.role.value, status=model_run.status.value)
 
 
 def model_runs_for_program(program_id: str, limit: int = 200) -> list[dict]:
@@ -788,9 +845,12 @@ def claims_for_program(program_id: str) -> list[dict]:
 
 
 def save_critique(critique) -> None:
-    _sage_insert(SageCritiqueRow, critique, program_id=critique.program_id,
-                 target_type=critique.target_type, target_id=critique.target_id,
-                 status=critique.status.value)
+    # Merge, not insert: a critique's status progresses (open -> addressed ->
+    # accepted/dismissed) but its content never changes and it is never
+    # deleted; terminal (accepted/dismissed) critiques become immutable.
+    _sage_merge(SageCritiqueRow, critique, program_id=critique.program_id,
+                target_type=critique.target_type, target_id=critique.target_id,
+                status=critique.status.value)
 
 
 def critiques_for_target(target_id: str) -> list[dict]:
@@ -859,17 +919,24 @@ def record_idempotent(program_id: str, key: str, object_type: str,
 
     If the key already exists, the existing object id is returned unchanged and
     no new mapping is written — a duplicate submission resolves to the original
-    object (architecture spec §14; acceptance plan §7).
+    object (architecture spec §14; acceptance plan §7).  The insert is guarded
+    against a check-then-insert race: if a concurrent writer wins, the unique
+    constraint fires and we re-read the stored original rather than raising.
     """
     import uuid
-    with session() as s:
-        existing = (s.query(SageIdempotencyRow)
-                    .filter_by(program_id=program_id, idempotency_key=key)
-                    .one_or_none())
-        if existing is not None:
-            return existing.object_id
-        s.add(SageIdempotencyRow(
-            id=uuid.uuid4().hex, program_id=program_id, idempotency_key=key,
-            object_type=object_type, object_id=object_id,
-            created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+    from sqlalchemy.exc import IntegrityError
+
+    existing = idempotent_object_id(program_id, key)
+    if existing is not None:
+        return existing
+    try:
+        with session() as s:
+            s.add(SageIdempotencyRow(
+                id=uuid.uuid4().hex, program_id=program_id, idempotency_key=key,
+                object_type=object_type, object_id=object_id,
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
         return object_id
+    except IntegrityError:
+        # A concurrent writer inserted the same key first; return their original.
+        winner = idempotent_object_id(program_id, key)
+        return winner if winner is not None else object_id

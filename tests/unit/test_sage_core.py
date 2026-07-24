@@ -34,6 +34,7 @@ from forge_sage import (
     assert_role_can_use,
     can_afford,
     charge,
+    cumulative_requirements,
     decision_hash,
     exceeded,
     has_supporting_evidence,
@@ -186,6 +187,39 @@ def test_gpu_hours_breach_reported_by_class():
     assert "gpu_hours[a100]" in exceeded(b)
 
 
+def test_loop_iteration_budget_is_hard_on_charge():
+    # Must-fix: max_loop_iterations must block at can_afford/charge time, not
+    # only be noticed afterwards by exceeded().
+    b = Budget(limits=BudgetLimits(max_loop_iterations=2))
+    assert not can_afford(b, loop_iterations=3)
+    with pytest.raises(BudgetExceeded):
+        charge(b, loop_iterations=3)
+    assert charge(b, loop_iterations=2).usage.loop_iterations == 2
+
+
+def test_wall_time_and_storage_are_enforced():
+    b = Budget(limits=BudgetLimits(wall_time_s=100.0, storage_bytes=1000))
+    assert not can_afford(b, wall_time_s=150.0)
+    assert not can_afford(b, storage_bytes=2000)
+    with pytest.raises(BudgetExceeded):
+        charge(b, storage_bytes=2000)
+
+
+def test_gpu_hours_charged_and_enforced_by_class():
+    b = Budget(limits=BudgetLimits(gpu_hours={"a100": 5.0}))
+    b2 = charge(b, gpu_hours={"a100": 3.0})
+    assert b2.usage.gpu_hours["a100"] == 3.0
+    with pytest.raises(BudgetExceeded):
+        charge(b2, gpu_hours={"a100": 3.0})  # 3 + 3 > 5
+
+
+def test_concurrency_cap_is_point_in_time():
+    from forge_sage import within_concurrency
+    b = Budget(limits=BudgetLimits(max_concurrency=2))
+    assert within_concurrency(b, 2)
+    assert not within_concurrency(b, 3)
+
+
 # --------------------------------------------------------------------------- #
 # Claim ladder
 # --------------------------------------------------------------------------- #
@@ -197,23 +231,57 @@ def test_observation_requires_evidence():
                        {"valid_evidence_link"}, autonomous=True)
 
 
+def test_new_claim_must_start_at_observation():
+    # A brand-new claim cannot be created directly at a high level, even with
+    # every accumulated requirement satisfied (must-fix: first-assignment skip).
+    full = set(cumulative_requirements(ClaimLevel.INDEPENDENTLY_REPRODUCED))
+    with pytest.raises(PromotionError):
+        assert_can_promote(None, ClaimLevel.INDEPENDENTLY_REPRODUCED, full,
+                           autonomous=True)
+
+
 def test_cannot_skip_claim_levels():
+    full = set(cumulative_requirements(ClaimLevel.NUMERICALLY_CONVERGED))
     with pytest.raises(PromotionError):
         assert_can_promote(ClaimLevel.OBSERVATION, ClaimLevel.NUMERICALLY_CONVERGED,
-                           {"valid_evidence_link", "repeated_result_within_tolerance",
-                            "passing_convergence_study"}, autonomous=True)
+                           full, autonomous=True)
+
+
+def test_demotion_is_rejected():
+    full = set(cumulative_requirements(ClaimLevel.NUMERICALLY_CONVERGED))
+    with pytest.raises(PromotionError):
+        assert_can_promote(ClaimLevel.NUMERICALLY_CONVERGED, ClaimLevel.OBSERVATION,
+                           full, autonomous=True)
+
+
+def test_one_rung_promotion_succeeds():
+    full = set(cumulative_requirements(ClaimLevel.REPRODUCIBLE_OBSERVATION))
+    assert_can_promote(ClaimLevel.OBSERVATION, ClaimLevel.REPRODUCIBLE_OBSERVATION,
+                       full, autonomous=True)
 
 
 def test_level_6_never_autonomous():
-    satisfied = {"human_approval", "external_evidence_record"}
+    # Level 6 requires the *full accumulated* requirement set (not just its own).
+    full = set(cumulative_requirements(ClaimLevel.EXPERIMENTALLY_SUPPORTED))
     with pytest.raises(PromotionError):
         assert_can_promote(ClaimLevel.PHYSICALLY_PLAUSIBLE_CANDIDATE,
                            ClaimLevel.EXPERIMENTALLY_SUPPORTED,
-                           satisfied, autonomous=True)
-    # A human actor with the requirements met may assign it.
+                           full, autonomous=True)
+    # A human actor with every requirement met may assign it.
     assert_can_promote(ClaimLevel.PHYSICALLY_PLAUSIBLE_CANDIDATE,
                        ClaimLevel.EXPERIMENTALLY_SUPPORTED,
-                       satisfied, autonomous=False)
+                       full, autonomous=False)
+
+
+def test_requirements_accumulate_up_the_ladder():
+    # A high level carries every lower rung's key, so a caller passing only the
+    # target rung's own keys still sees the lower ones as missing.
+    missing = missing_requirements(ClaimLevel.INDEPENDENTLY_REPRODUCED,
+                                   {"independent_backend",
+                                    "independent_host_or_architecture",
+                                    "comparison_within_tolerance"})
+    assert "valid_evidence_link" in missing          # from level 1
+    assert "passing_convergence_study" in missing    # from level 3
 
 
 def test_missing_requirements_lists_gaps():

@@ -51,6 +51,7 @@ broker-less development, never a silent fallback.
 | `packages/forge_scoring` | versioned candidate scoring (framework only in v0.1) |
 | `packages/forge_matter` | Matter Forge (v0.2): configuration compiler, material DB, Casimir + classical models, solver funnel, mutations (§11) |
 | `packages/forge_fabric` | Worker Fabric (v0.3): entities + state machines, enrollment tokens, Ed25519 identity/CA, resource accounting, scheduler, self-tests, rate limiting (§13) |
+| `packages/forge_sage` | SAGE (v0.4, foundation): research-orchestration domain — entities + state machines, autonomy/risk policy, budgets, 1–6 claim ladder, evidence rules, tool allowlist, model-output schemas. Runtime/gateway/MCP/UI land in later phases (backlog S-series) |
 | `apps/api` | FastAPI service (`/api/v1` + `/matter` + fabric admin + `/agents` routers) + static web UI |
 | `apps/coordinator` | experiment + matter-analysis + fabric runtimes, CA, provenance, persistence |
 | `apps/agent` | Warp Forge Worker Agent (outbound-only fabric client) |

@@ -63,18 +63,57 @@ def test_hypothesis_and_plan_queries(store):
     assert got["plan_hash"] == plan.plan_hash
 
 
-def test_model_run_is_append_only(store):
+def test_model_run_progresses_then_becomes_immutable(store):
     from forge_sage import ModelRun, Role
     from forge_sage.states import ModelRunStatus
     prog = _program()
     store.save_program(prog)
+    # Created PENDING, then advanced to a terminal status in place.
     mr = ModelRun(program_id=prog.id, role=Role.PLANNER, provider="mock",
-                  model="mock-1", model_version="v0", status=ModelRunStatus.SUCCEEDED)
+                  model="mock-1", model_version="v0")
     store.save_model_run(mr)
-    assert store.model_runs_for_program(prog.id)[0]["id"] == mr.id
-    # Re-inserting the same append-only row must fail loud, never silently upsert.
-    with pytest.raises(Exception):
+    mr.status = ModelRunStatus.SUCCEEDED
+    mr.structured_output = {"statement": "hypothesis text"}
+    store.save_model_run(mr)
+    assert store.model_runs_for_program(prog.id)[0]["status"] == "succeeded"
+    # Re-saving the identical terminal record is an idempotent no-op...
+    store.save_model_run(mr)
+    # ...but mutating a terminal record fails loud.
+    mr.structured_output = {"statement": "tampered"}
+    with pytest.raises(store.TerminalRecordError):
         store.save_model_run(mr)
+
+
+def test_terminal_program_cannot_be_mutated(store):
+    from forge_sage import ProgramStatus
+    prog = _program()
+    store.save_program(prog)
+    prog.status = ProgramStatus.CANCELLED  # terminal
+    store.save_program(prog)
+    prog.description = "changed after cancel"
+    with pytest.raises(store.TerminalRecordError):
+        store.save_program(prog)
+
+
+def test_critique_progresses_and_is_never_deleted(store):
+    from forge_sage import Critique
+    from forge_sage.states import CritiqueStatus
+    prog = _program()
+    store.save_program(prog)
+    crit = Critique(program_id=prog.id, target_type="plan", target_id="plan1",
+                    critique_type="resolution", statement="grid too coarse",
+                    severity="major")
+    store.save_critique(crit)
+    crit.status = CritiqueStatus.ADDRESSED
+    store.save_critique(crit)
+    crit.status = CritiqueStatus.DISMISSED  # human override — terminal
+    store.save_critique(crit)
+    # The critique still exists (never deleted) and is now immutable.
+    got = store.critiques_for_target("plan1")
+    assert len(got) == 1 and got[0]["status"] == "dismissed"
+    crit.statement = "rewritten"
+    with pytest.raises(store.TerminalRecordError):
+        store.save_critique(crit)
 
 
 def test_decision_and_evidence_append_only_queries(store):

@@ -37,28 +37,21 @@ class PromotionError(RuntimeError):
     """Raised when a claim promotion fails its code-enforced requirements."""
 
 
-#: Human-readable, code-checkable requirements for reaching each level.  These
-#: strings are the requirement *keys* the coordinator must satisfy with real
-#: evidence before promotion; UI surfaces the unmet ones (acceptance plan §15).
-LEVEL_REQUIREMENTS: dict[ClaimLevel, tuple[str, ...]] = {
+#: Requirements *introduced at* each rung.  Requirements accumulate up the
+#: ladder: a claim at level N must satisfy the union of every rung's keys up to
+#: and including N (see :func:`cumulative_requirements`).  These are the
+#: requirement *keys* the coordinator must satisfy with real evidence before
+#: promotion; the UI surfaces the unmet ones (acceptance plan §15).
+INCREMENTAL_REQUIREMENTS: dict[ClaimLevel, tuple[str, ...]] = {
     ClaimLevel.OBSERVATION: ("valid_evidence_link",),
-    ClaimLevel.REPRODUCIBLE_OBSERVATION: (
-        "valid_evidence_link",
-        "repeated_result_within_tolerance",
-    ),
-    ClaimLevel.NUMERICALLY_CONVERGED: (
-        "valid_evidence_link",
-        "repeated_result_within_tolerance",
-        "passing_convergence_study",
-    ),
+    ClaimLevel.REPRODUCIBLE_OBSERVATION: ("repeated_result_within_tolerance",),
+    ClaimLevel.NUMERICALLY_CONVERGED: ("passing_convergence_study",),
     ClaimLevel.INDEPENDENTLY_REPRODUCED: (
-        "passing_convergence_study",
         "independent_backend",
         "independent_host_or_architecture",
         "comparison_within_tolerance",
     ),
     ClaimLevel.PHYSICALLY_PLAUSIBLE_CANDIDATE: (
-        "independent_reproduction",
         "engineering_gates_passed",
         "complete_energy_accounting",
         "geodesic_tidal_causality_checks",
@@ -70,15 +63,33 @@ LEVEL_REQUIREMENTS: dict[ClaimLevel, tuple[str, ...]] = {
     ),
 }
 
+#: Back-compat alias — the requirements introduced at a level.  Prefer
+#: :func:`cumulative_requirements` for "everything a claim at N must satisfy".
+LEVEL_REQUIREMENTS = INCREMENTAL_REQUIREMENTS
+
+
+def cumulative_requirements(level: ClaimLevel) -> tuple[str, ...]:
+    """Every requirement key a claim must satisfy to hold ``level`` (accumulated).
+
+    A robust caller can pass the full satisfied-set and check against this; it
+    never depends on lower rungs having been recorded separately.
+    """
+
+    keys: list[str] = []
+    for rung in ClaimLevel:
+        if rung <= level:
+            keys.extend(INCREMENTAL_REQUIREMENTS[rung])
+    return tuple(keys)
+
 
 def requirements_for(level: ClaimLevel) -> tuple[str, ...]:
-    return LEVEL_REQUIREMENTS[level]
+    return cumulative_requirements(level)
 
 
 def missing_requirements(level: ClaimLevel, satisfied: set[str]) -> list[str]:
-    """Requirement keys not present in ``satisfied`` for reaching ``level``."""
+    """Accumulated requirement keys not present in ``satisfied`` for ``level``."""
 
-    return [req for req in LEVEL_REQUIREMENTS[level] if req not in satisfied]
+    return [req for req in cumulative_requirements(level) if req not in satisfied]
 
 
 def assert_can_promote(
@@ -90,17 +101,29 @@ def assert_can_promote(
 ) -> None:
     """Raise :class:`PromotionError` unless promotion to ``target`` is allowed.
 
-    ``current`` is ``None`` for a brand-new claim (first assignment).  Rungs may
-    not be skipped.  Level 6 may never be assigned by an autonomous actor.
+    Rules (acceptance plan §2/§10):
+
+    * A brand-new claim (``current is None``) must start at ``OBSERVATION``.
+    * Otherwise promotion moves exactly one rung up — no skipping, no demotion.
+      To lower a claim, supersede or retract it and create a new one.
+    * Level 6 (experimentally supported) is never assignable autonomously.
+    * The accumulated requirements for ``target`` must all be satisfied.
     """
 
     if target == ClaimLevel.EXPERIMENTALLY_SUPPORTED and autonomous:
         raise PromotionError(
             "level 6 (experimentally_supported) cannot be assigned autonomously"
         )
-    if current is not None and target > current + 1:
+    if current is None:
+        if target != ClaimLevel.OBSERVATION:
+            raise PromotionError(
+                f"a new claim must start at observation (level 1), not "
+                f"level {int(target)}"
+            )
+    elif target != current + 1:
         raise PromotionError(
-            f"cannot skip claim levels: {int(current)} -> {int(target)}"
+            f"claims promote exactly one rung at a time (no skip, no demotion): "
+            f"{int(current)} -> {int(target)}"
         )
     missing = missing_requirements(target, satisfied)
     if missing:

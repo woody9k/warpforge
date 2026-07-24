@@ -114,6 +114,7 @@ class ExperimentPlan(BaseModel):
                     "program_id", "hypothesis_id", "experiment_specs",
                     "baselines", "comparison_strategy", "validations",
                     "resource_estimate", "placement", "risk_class",
+                    "cost_estimate_usd", "approval_required",
                 }
             )
         )
