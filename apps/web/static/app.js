@@ -16,13 +16,15 @@ function statusCell(s) { return `<td class="status-${s}">${s}</td>`; }
 
 // -------------------------------------------------------------- dashboard
 async function loadDashboard() {
-  const [health, workers, exps] = await Promise.all([
-    api("/health"), api("/workers"), api("/experiments?limit=15"),
+  const [health, workers, queueWorkers, exps] = await Promise.all([
+    api("/health"), api("/workers"), api("/queue-workers"), api("/experiments?limit=15"),
   ]);
   document.getElementById("health").textContent = JSON.stringify(health, null, 1);
-  document.getElementById("workers").textContent = workers.length
-    ? workers.map(w => `${w.kind}  ${w.id}  last seen ${w.last_seen}`).join("\n")
-    : "no workers registered (eager mode or workers offline)";
+  const fleetLines = workers.map(w =>
+    `${w.display_name}  [${w.state}]  ${w.tags.join(",")}`);
+  const queueLines = queueWorkers.map(w => `celery:${w.kind}  ${w.id}`);
+  document.getElementById("workers").textContent =
+    [...fleetLines, ...queueLines].join("\n") || "no workers registered";
   document.querySelector("#dash-experiments tbody").innerHTML = exps.map(e =>
     `<tr><td><code>${e.id.slice(0, 12)}</code></td><td>${e.metric_name}</td>` +
     statusCell(e.status) + `<td>${e.created_at}</td></tr>`).join("");
@@ -318,9 +320,87 @@ async function loadMatter() {
 }
 window.mcSimulate = mcSimulate; window.mcMutate = mcMutate; window.mcDetail = mcDetail;
 
+// ------------------------------------------------------------------ fabric
+async function loadWorkers() {
+  const [fleet, workers] = await Promise.all([
+    api("/workers/fleet"), api("/workers"),
+  ]);
+  document.getElementById("fleet-cards").innerHTML = `
+    <div class="card"><h3>Hosts</h3><pre>${JSON.stringify(fleet.hosts_by_state, null, 1)}</pre></div>
+    <div class="card"><h3>Fabric</h3><pre>ready caps: ${fleet.capabilities_ready}
+active leases: ${fleet.active_leases}
+jobs pending: ${fleet.jobs_pending}
+jobs running: ${fleet.jobs_running}
+agents: ${fleet.agent_versions.join(", ") || "—"}</pre></div>`;
+  document.querySelector("#wk-list tbody").innerHTML = workers.map(w => {
+    const caps = Object.entries(w.capabilities)
+      .map(([k, s]) => `<span class="status-${s === "ready" ? "passed" : "inconclusive"}">${k}:${s}</span>`)
+      .join(" ") || "—";
+    const actions = ["approve", "drain", "pause", "resume", "quarantine"]
+      .map(a => `<button onclick="wkAction('${w.id}','${a}')">${a}</button>`).join("");
+    return `<tr><td><code>${w.id.slice(0,8)}</code> ${w.display_name}</td>` +
+      statusCell(w.state) + `<td>${w.tags.join(", ")}</td><td>${w.architecture}</td>` +
+      `<td>${w.cpu_threads ?? "—"}</td><td>${w.memory_gb ?? "—"}</td>` +
+      `<td>${(w.gpus||[]).filter(Boolean).join(", ") || "—"}</td><td>${caps}</td>` +
+      `<td>${w.agent_version || "—"}</td>` +
+      `<td><button onclick="wkDetail('${w.id}')">detail</button> ${actions}</td></tr>`;
+  }).join("");
+}
+
+async function wkAction(id, action) {
+  await fetch(`/api/v1/workers/${id}/${action}`, {
+    method: "POST", headers: {"content-type": "application/json"}, body: "{}"});
+  loadWorkers();
+}
+async function wkDetail(id) {
+  const d = await api(`/workers/${id}`);
+  document.getElementById("wk-detail").innerHTML = `<div class="card">
+    <p><b>${d.display_name}</b> · cert <code>${(d.cert_fingerprint||"").slice(0,16)}</code></p>
+    <p class="viz-meta">roles: ${d.roles.join(", ")} · reservations:
+       ${d.reservations.control_plane_cpu_threads} cp-threads,
+       ${d.reservations.os_cpu_threads} os-threads</p>
+    <p>recent events: ${(d.recent_events||[]).slice(0,6)
+      .map(e => `${e.category}/${e.event_type}`).join(", ") || "none"}</p></div>`;
+}
+window.wkAction = wkAction; window.wkDetail = wkDetail;
+
+document.getElementById("wk-token").addEventListener("click", async () => {
+  const t = await (await fetch("/api/v1/workers/enrollment-tokens", {
+    method: "POST", headers: {"content-type":"application/json"}, body: "{}"})).json();
+  document.getElementById("wk-token-out").textContent =
+    `token (shown once): ${t.token}`;
+});
+document.getElementById("wk-dispatch").addEventListener("click", async () => {
+  const r = await (await fetch("/api/v1/scheduler/dispatch", {method:"POST"})).json();
+  document.getElementById("wk-token-out").textContent =
+    `dispatch: ${r.length} job(s) evaluated`;
+  loadWorkers();
+});
+
+async function loadJobs() {
+  const jobs = await api("/jobs");
+  document.querySelector("#jb-list tbody").innerHTML = jobs.map(j =>
+    `<tr><td><code>${j.id.slice(0,8)}</code></td><td>${j.job_type}</td>` +
+    statusCell(j.status) + `<td>${j.placement}</td><td>${j.attempts}</td>` +
+    `<td><button onclick="jbDetail('${j.id}')">attempts</button></td></tr>`).join("")
+    || `<tr><td colspan="6">no fabric jobs yet</td></tr>`;
+  document.getElementById("jb-refresh").onclick = loadJobs;
+}
+async function jbDetail(id) {
+  const d = await api(`/jobs/${id}`);
+  const tree = (d.attempts||[]).map((a,i) =>
+    `${i === d.attempts.length-1 ? "└──" : "├──"} ${a.id.slice(0,8)} on ${a.worker_host_id.slice(0,8)}
+    ${a.status}${a.failure_category ? ": "+a.failure_category : ""}`).join("\n");
+  document.getElementById("jb-detail").innerHTML =
+    `<div class="card"><p><b>Job ${id.slice(0,8)}</b> — ${d.status}</p>
+     <pre>${tree || "no attempts"}</pre></div>`;
+}
+window.jbDetail = jbDetail;
+
 // ------------------------------------------------------------------- init
 const loaders = { dashboard: loadDashboard, metrics: loadMetrics,
-                  builder: loadBuilder, results: loadResults, matter: loadMatter };
+                  builder: loadBuilder, results: loadResults, matter: loadMatter,
+                  workers: loadWorkers, jobs: loadJobs };
 function load(view) { (loaders[view] || (() => {}))(); }
 
 // hash routing: #metrics, #builder, #results

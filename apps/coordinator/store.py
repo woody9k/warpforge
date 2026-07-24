@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import JSON, Column, DateTime, Float, Integer, String, Text, create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -112,6 +112,66 @@ class MatterAnalysisRow(Base):
     highest_gate_completed = Column(Integer, nullable=False, default=-1)
     payload = Column(JSON, nullable=False)       # full MatterAnalysis dump
     created_at = Column(DateTime, nullable=False)
+
+
+class FabricRow(Base):
+    """Generic payload row for Worker Fabric entities.
+
+    One table per entity kind keeps queries simple while the fabric domain
+    iterates; `kind` discriminates within the shared audit/event table only.
+    """
+
+    __abstract__ = True
+    id = Column(String(64), primary_key=True)
+    payload = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False)
+
+
+class WorkerHostRow(FabricRow):
+    __tablename__ = "fabric_worker_hosts"
+    state = Column(String(24), nullable=False, index=True)
+    display_name = Column(String(128), nullable=False)
+    cert_fingerprint = Column(String(64), nullable=True, index=True)
+
+
+class RuntimeCapabilityRow(FabricRow):
+    __tablename__ = "fabric_capabilities"
+    host_id = Column(String(64), nullable=False, index=True)
+    name = Column(String(64), nullable=False)
+    state = Column(String(24), nullable=False)
+
+
+class FabricJobRow(FabricRow):
+    __tablename__ = "fabric_jobs"
+    status = Column(String(24), nullable=False, index=True)
+    experiment_id = Column(String(64), nullable=True, index=True)
+
+
+class ExecutionAttemptRow(FabricRow):
+    __tablename__ = "fabric_attempts"
+    job_id = Column(String(64), nullable=False, index=True)
+    worker_host_id = Column(String(64), nullable=False, index=True)
+    status = Column(String(24), nullable=False, index=True)
+
+
+class JobLeaseRow(FabricRow):
+    __tablename__ = "fabric_leases"
+    job_id = Column(String(64), nullable=False, index=True)
+    worker_host_id = Column(String(64), nullable=False, index=True)
+    status = Column(String(16), nullable=False, index=True)
+
+
+class AgentEventRow(FabricRow):
+    __tablename__ = "fabric_events"
+    host_id = Column(String(64), nullable=False, index=True)
+    category = Column(String(32), nullable=False, index=True)
+    severity = Column(String(16), nullable=False)
+
+
+class EnrollmentTokenRow(FabricRow):
+    __tablename__ = "fabric_enrollment_tokens"
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    revoked = Column(Integer, nullable=False, default=0)
 
 
 _engine = None
@@ -299,6 +359,162 @@ def matter_analyses_for(config_id: str) -> list[dict]:
                 .filter_by(configuration_id=config_id)
                 .order_by(MatterAnalysisRow.created_at.desc()).all())
         return [r.payload for r in rows]
+
+
+# ------------------------------------------------------------ worker fabric
+
+def _fabric_save(row_cls, entity, **columns) -> None:
+    with session() as s:
+        s.merge(row_cls(
+            id=entity.id, payload=_finite_json(entity.model_dump(mode="json")),
+            created_at=entity.created_at.replace(tzinfo=None), **columns))
+
+
+def save_worker_host(host) -> None:
+    _fabric_save(WorkerHostRow, host, state=host.state.value,
+                 display_name=host.display_name,
+                 cert_fingerprint=host.cert_fingerprint)
+
+
+def load_worker_host(host_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(WorkerHostRow, host_id)
+        return row.payload if row else None
+
+
+def worker_host_by_fingerprint(fingerprint: str) -> dict | None:
+    with session() as s:
+        row = (s.query(WorkerHostRow)
+               .filter_by(cert_fingerprint=fingerprint).one_or_none())
+        return row.payload if row else None
+
+
+def list_worker_hosts() -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(WorkerHostRow)
+                .order_by(WorkerHostRow.created_at).all()]
+
+
+def save_capability(cap) -> None:
+    with session() as s:
+        s.merge(RuntimeCapabilityRow(
+            id=cap.id, payload=_finite_json(cap.model_dump(mode="json")),
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            host_id=cap.host_id, name=cap.name, state=cap.state.value))
+
+
+def capabilities_for_host(host_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(RuntimeCapabilityRow)
+                .filter_by(host_id=host_id).all()]
+
+
+def all_capabilities() -> dict[str, list[dict]]:
+    with session() as s:
+        out: dict[str, list[dict]] = {}
+        for r in s.query(RuntimeCapabilityRow).all():
+            out.setdefault(r.host_id, []).append(r.payload)
+        return out
+
+
+def save_fabric_job(job) -> None:
+    _fabric_save(FabricJobRow, job, status=job.status.value,
+                 experiment_id=job.experiment_id)
+
+
+def load_fabric_job(job_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(FabricJobRow, job_id)
+        return row.payload if row else None
+
+
+def list_fabric_jobs(status: str | None = None, limit: int = 200) -> list[dict]:
+    with session() as s:
+        q = s.query(FabricJobRow)
+        if status:
+            q = q.filter_by(status=status)
+        return [r.payload for r in
+                q.order_by(FabricJobRow.created_at.desc()).limit(limit).all()]
+
+
+def save_attempt(attempt) -> None:
+    _fabric_save(ExecutionAttemptRow, attempt, job_id=attempt.job_id,
+                 worker_host_id=attempt.worker_host_id,
+                 status=attempt.status.value)
+
+
+def load_attempt(attempt_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(ExecutionAttemptRow, attempt_id)
+        return row.payload if row else None
+
+
+def attempts_for_job(job_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(ExecutionAttemptRow)
+                .filter_by(job_id=job_id)
+                .order_by(ExecutionAttemptRow.created_at).all()]
+
+
+def save_lease(lease) -> None:
+    with session() as s:
+        s.merge(JobLeaseRow(
+            id=lease.id, payload=_finite_json(lease.model_dump(mode="json")),
+            created_at=lease.issued_at.replace(tzinfo=None),
+            job_id=lease.job_id, worker_host_id=lease.worker_host_id,
+            status=lease.status.value))
+
+
+def load_lease(lease_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(JobLeaseRow, lease_id)
+        return row.payload if row else None
+
+
+def open_leases(worker_host_id: str | None = None) -> list[dict]:
+    with session() as s:
+        q = s.query(JobLeaseRow).filter(JobLeaseRow.status.in_(
+            ["offered", "accepted", "active", "renewing"]))
+        if worker_host_id:
+            q = q.filter_by(worker_host_id=worker_host_id)
+        return [r.payload for r in q.all()]
+
+
+def save_agent_event(event) -> None:
+    with session() as s:
+        s.add(AgentEventRow(
+            id=event.id, payload=_finite_json(event.model_dump(mode="json")),
+            created_at=event.timestamp.replace(tzinfo=None),
+            host_id=event.host_id, category=event.category,
+            severity=event.severity))
+
+
+def events_for_host(host_id: str, limit: int = 200) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(AgentEventRow)
+                .filter_by(host_id=host_id)
+                .order_by(AgentEventRow.created_at.desc()).limit(limit).all()]
+
+
+def save_enrollment_token(token) -> None:
+    with session() as s:
+        s.merge(EnrollmentTokenRow(
+            id=token.id, payload=_finite_json(token.model_dump(mode="json")),
+            created_at=token.created_at.replace(tzinfo=None),
+            token_hash=token.token_hash, revoked=int(token.revoked)))
+
+
+def enrollment_token_by_hash(token_hash: str) -> dict | None:
+    with session() as s:
+        row = (s.query(EnrollmentTokenRow)
+               .filter_by(token_hash=token_hash).one_or_none())
+        return row.payload if row else None
+
+
+def list_enrollment_tokens() -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(EnrollmentTokenRow)
+                .order_by(EnrollmentTokenRow.created_at.desc()).all()]
 
 
 def heartbeat_worker(worker_id: str, kind: str, capabilities: dict) -> None:

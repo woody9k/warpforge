@@ -2,7 +2,7 @@
 
 Metric Forge accepts mathematical definitions that may be *computationally
 hostile* even when they cannot execute code. This document lists the assets,
-adversaries, attack surfaces, and mitigations for v0.2 (single-host,
+adversaries, attack surfaces, and mitigations for v0.3 (single-host,
 local Docker deployment — no internet-exposed workers).
 
 ## Assets
@@ -78,7 +78,32 @@ files, plus physics-integrity threats:
 | negative-energy misrepresentation | the five-part energy account and its fixed warning are part of the result *data model* — a client cannot receive the local negative density without the positive total-system context |
 | confidence laundering | C4+ cannot be assigned without the independent solver (B-2); C6 can never be self-assigned; the funnel records the highest gate completed so C2 proxies cannot masquerade as converged results |
 
-## Explicitly out of scope for v0.2 (tracked in backlog)
+### 6. Worker Fabric (v0.3) — remote execution infrastructure
+
+The fabric is remote code execution across machines; it is treated as
+hostile-by-default. Assets: result integrity, coordinator authority, host
+safety, the artifact archive.
+
+| threat | mitigation |
+|---|---|
+| forged / impersonated worker identity | Ed25519 per-host certificates signed by the coordinator CA; every agent request signed over (method\|path\|ts\|nonce\|sha256(body)); fingerprint must match the enrolled host (`test_forged_identity_rejected`, `test_wrong_key_signature_rejected`) |
+| replayed requests | ±120 s clock window + nonce replay cache + per-host event sequence numbers (`test_replayed_request_rejected`, `test_event_sequence_replay_dropped`) |
+| enrollment token theft / reuse | 256-bit tokens stored sha256-hashed, single-use (atomic consume), TTL, revocable, scope-limited (`test_enrollment_token_reuse_rejected`, `test_revoked_token_rejected`) |
+| worker self-approval | approval lives only on the admin router; certificate identity is never admin authority; no agent-side approve route exists (`test_worker_cannot_approve_itself`) |
+| worker declaring its own result valid | completion requires coordinator-side checksum verification + known-answer validation; agent "completed" → `verifying` → `quarantined_artifacts` on any mismatch (`test_worker_cannot_self_validate_bad_result`) |
+| tampering with another worker's leases/artifacts | leases and artifact-authorize check host ownership; upload tokens are HMAC-scoped to (attempt, path, digest, TTL) and cannot touch other attempts or archival bundles (`test_worker_cannot_touch_foreign_lease_or_artifacts`) |
+| path traversal in artifact upload | structural rejection of absolute paths and `..` segments at authorize and PUT (`test_artifact_path_traversal_rejected`) |
+| control-plane flooding | per-host token-bucket on telemetry (60/min, burst 120); excess dropped with a loud `telemetry_throttled` audit event (`test_event_rate_limiting`) |
+| capability spoofing | capabilities are schedulable only after coordinator-verified self-tests; the scheduler enforces against *its* validation records, not worker claims; expired validation and mismatched runtime-profile hashes are filtered out |
+| compromised worker blast radius | quarantine/revoke block authentication immediately; one certificate, one worker record; no shared credentials; no arbitrary shell in the protocol |
+| provisioning abuse | agent applies only pre-approved plan actions; driver installs are separately approved; v0.3.0 ships validation-only provisioners |
+
+Residual risks (documented): single-file CA root (home-lab accepted risk);
+native-adapter environment drift closed by env-fingerprint recording and,
+fully, by containers (F-5); mutual TLS termination is a reverse-proxy
+concern in v0.3.0 (F-U1).
+
+## Explicitly out of scope for v0.3 (tracked in backlog)
 
 * Untrusted internet workers (signed manifests + quorum verification are
   designed but not implemented).

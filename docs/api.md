@@ -45,3 +45,26 @@ poll); every response that carries numbers is traceable to a bundle;
 | GET | `/api/v1/matter/configurations/{id}/compare-parent` | effect/account deltas vs parent |
 | POST | `/api/v1/matter/campaigns` | schema-validates, then 501: execution gated (B-2/B-5/B-7/B-13/B-18) |
 | GET | `/api/v1/matter/campaigns` | empty list + gating status |
+
+## Worker Fabric endpoints (v0.3)
+
+Admin API (`/api/v1/workers`, `/jobs`) and the certificate-signed agent API
+(`/api/v1/agents/*`) are separate routers; worker certificates carry no
+admin authority. Full wire contract in docs/fabric-protocol.md.
+
+| method | path | purpose |
+|---|---|---|
+| POST/GET/DELETE | `/api/v1/workers/enrollment-tokens[/{id}]` | one-time token lifecycle (shown once, stored hashed) |
+| GET | `/api/v1/workers/fleet` | fleet dashboard summary |
+| GET | `/api/v1/workers[/{id}]` | list / detail (inventory, capabilities, leases, events; sensitive ids masked) |
+| POST | `/api/v1/workers/{id}/approve\|reject` | enrollment decision (issues per-host certificate) |
+| POST | `/api/v1/workers/{id}/pause\|resume\|drain\|quarantine\|revoke` | lifecycle management |
+| GET | `/api/v1/workers/{id}/events` | structured audit/telemetry |
+| POST/GET | `/api/v1/jobs[/{id}]` | create fabric job / detail with attempt tree |
+| POST | `/api/v1/jobs/{id}/cancel` | cancel |
+| POST | `/api/v1/scheduler/dispatch` | run one scheduling + heartbeat sweep |
+| GET | `/api/v1/runtime-profiles` | pinned runtime profiles |
+| POST | `/api/v1/agents/enroll`, `/certificate` | agent bootstrap (token → certificate) |
+| POST | `/api/v1/agents/heartbeat`, `/inventory`, `/events`, `/self-tests/{cap}` | signed agent lifecycle |
+| GET/POST | `/api/v1/agents/offers`, `/leases/{id}/{accept\|reject\|renew}` | lease negotiation |
+| POST | `/api/v1/agents/attempts/{id}/status`, `/artifacts/authorize`, PUT `/artifacts/...` | execution + scoped artifact upload |

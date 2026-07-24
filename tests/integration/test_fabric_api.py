@@ -1,0 +1,267 @@
+"""Worker Fabric integration + security tests over the HTTP API.
+
+Covers the §35 vertical slice (enroll → approve → self-test → dispatch →
+execute → verify) plus the §33 security scenarios: token reuse, forged
+identity, foreign lease/artifact access, replay, self-approval, and
+worker-side result self-validation being impossible.
+"""
+
+import base64
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("FORGE_EAGER", "1")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/forge-test.db")
+    monkeypatch.setenv("EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    monkeypatch.setenv("FORGE_DATA_DIR", str(tmp_path / "data"))
+    for mod in [m for m in list(sys.modules) if m.startswith("apps.")]:
+        del sys.modules[mod]
+    from fastapi.testclient import TestClient
+    from apps.api.main import app
+    from apps.agent.main import WorkerAgent
+    with TestClient(app) as client:
+        yield client, WorkerAgent, tmp_path
+
+
+def enroll_ready_worker(client, WorkerAgent, tmp_path, name="forge-cpu-20"):
+    tok = client.post("/api/v1/workers/enrollment-tokens", json={}).json()
+    agent = WorkerAgent(client, tmp_path / f"agent-{name}", name)
+    wid = agent.enroll(tok["token"])
+    client.post(f"/api/v1/workers/{wid}/approve", json={})
+    assert agent.fetch_certificate()
+    agent.push_inventory()
+    states = agent.run_selftests()
+    assert set(states.values()) == {"ready"}
+    return agent, wid
+
+
+def minkowski_payload():
+    from forge_domain.entities import Experiment, ExperimentStatus, GridSpec
+    return Experiment(
+        metric_name="minkowski", metric_version="1.0.0",
+        grid=GridSpec(bounds={"x": (-1, 1)}, resolution={"x": 8},
+                      slice_values={"t": 0, "y": 0, "z": 0}),
+        status=ExperimentStatus.QUEUED,
+    ).model_dump(mode="json")
+
+
+# ------------------------------------------------------------ vertical slice
+
+def test_vertical_slice_remote_execution(env):
+    client, WorkerAgent, tmp_path = env
+    local = client.get("/api/v1/workers").json()[0]
+    assert "coordinator_host" in local["tags"]
+    assert local["state"] == "validating"  # not schedulable without self-tests
+
+    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
+    job = client.post("/api/v1/jobs", json={
+        "experiment": minkowski_payload(),
+        "placement": {"strategy": "prefer_local"},
+    }).json()
+    dispatched = client.post("/api/v1/scheduler/dispatch").json()
+    assert dispatched[0]["scheduled"] and dispatched[0]["worker"] == "forge-cpu-20"
+
+    agent.heartbeat()
+    result = agent.poll_and_execute_once()
+    assert result["verified"] is True
+
+    detail = client.get(f"/api/v1/jobs/{job['id']}").json()
+    assert detail["status"] == "completed"
+    attempt = detail["attempts"][0]
+    assert attempt["status"] == "completed"
+    prov = attempt["provenance"]
+    assert prov["agent_version"] and prov["runtime_profile_hash"]
+    assert prov["validation_summary"]["failed"] == 0
+    # bundle promoted into the experiment store, checksums verified upstream
+    assert (tmp_path / "experiments" / prov["experiment_id"] / "manifest.json").exists()
+
+
+def test_worker_lifecycle_actions(env):
+    client, WorkerAgent, tmp_path = env
+    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
+    assert client.post(f"/api/v1/workers/{wid}/drain").json()["state"] == "draining"
+    assert client.post(f"/api/v1/workers/{wid}/pause").json()["state"] == "paused"
+    assert client.post(f"/api/v1/workers/{wid}/resume").json()["state"] == "ready"
+    assert client.post(f"/api/v1/workers/{wid}/quarantine",
+                       json={"reason": "checksum anomaly"}).json()["state"] == "quarantined"
+    # quarantined workers cannot even authenticate
+    headers = agent._signed("POST", "/api/v1/agents/heartbeat", b"{}")
+    headers["content-type"] = "application/json"
+    r = client.request("POST", "/api/v1/agents/heartbeat",
+                       content=b"{}", headers=headers)
+    assert r.status_code == 403
+
+
+def test_no_eligible_worker_is_explicit(env):
+    client, WorkerAgent, tmp_path = env
+    job = client.post("/api/v1/jobs", json={
+        "experiment": minkowski_payload(),
+        "placement": {"strategy": "prefer_local"},
+    }).json()
+    out = client.post("/api/v1/scheduler/dispatch").json()
+    assert out[0]["scheduled"] is False
+    assert "validating" in json.dumps(out[0]["reasons"])  # local host not ready
+
+
+# ---------------------------------------------------------------- security
+
+def test_enrollment_token_reuse_rejected(env):
+    client, WorkerAgent, tmp_path = env
+    tok = client.post("/api/v1/workers/enrollment-tokens", json={}).json()
+    a1 = WorkerAgent(client, tmp_path / "a1", "host-1")
+    a1.enroll(tok["token"])
+    a2 = WorkerAgent(client, tmp_path / "a2", "host-2")
+    with pytest.raises(Exception, match="already used"):
+        a2.enroll(tok["token"])
+
+
+def test_revoked_token_rejected(env):
+    client, WorkerAgent, tmp_path = env
+    tok = client.post("/api/v1/workers/enrollment-tokens", json={}).json()
+    client.delete(f"/api/v1/workers/enrollment-tokens/{tok['id']}")
+    a = WorkerAgent(client, tmp_path / "a", "host")
+    with pytest.raises(Exception, match="revoked"):
+        a.enroll(tok["token"])
+
+
+def test_certificate_not_issued_before_approval_or_twice(env):
+    client, WorkerAgent, tmp_path = env
+    tok = client.post("/api/v1/workers/enrollment-tokens", json={}).json()
+    a = WorkerAgent(client, tmp_path / "a", "host")
+    wid = a.enroll(tok["token"])
+    assert a.fetch_certificate() is False           # pending approval
+    client.post(f"/api/v1/workers/{wid}/approve", json={})
+    assert a.fetch_certificate() is True
+    with pytest.raises(Exception, match="already issued"):
+        a.fetch_certificate()                        # re-issue refused
+
+
+def test_forged_identity_rejected(env):
+    client, WorkerAgent, tmp_path = env
+    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
+    from forge_fabric.identity import generate_keypair, sign_request
+    fake_priv, _ = generate_keypair()
+    body = b"{}"
+    headers = sign_request(fake_priv, "POST", "/api/v1/agents/heartbeat", body)
+    headers["X-Forge-Worker-Id"] = wid
+    headers["X-Forge-Cert"] = base64.b64encode(
+        agent.certificate_pem.encode()).decode()
+    headers["content-type"] = "application/json"
+    r = client.request("POST", "/api/v1/agents/heartbeat", content=body,
+                       headers=headers)
+    assert r.status_code == 401
+    assert "signature" in r.json()["detail"]
+
+
+def test_replayed_request_rejected(env):
+    client, WorkerAgent, tmp_path = env
+    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
+    body = b"{}"
+    headers = agent._signed("POST", "/api/v1/agents/heartbeat", body)
+    headers["content-type"] = "application/json"
+    first = client.request("POST", "/api/v1/agents/heartbeat", content=body,
+                           headers=headers)
+    assert first.status_code == 200
+    replay = client.request("POST", "/api/v1/agents/heartbeat", content=body,
+                            headers=headers)
+    assert replay.status_code == 401
+    assert "replay" in replay.json()["detail"]
+
+
+def test_worker_cannot_touch_foreign_lease_or_artifacts(env):
+    client, WorkerAgent, tmp_path = env
+    agent_a, wid_a = enroll_ready_worker(client, WorkerAgent, tmp_path, "host-a")
+    agent_b, wid_b = enroll_ready_worker(client, WorkerAgent, tmp_path, "host-b")
+    client.post("/api/v1/jobs", json={
+        "experiment": minkowski_payload(),
+        "placement": {"strategy": "specific_host", "host_id": wid_a,
+                      "fallback": None},
+    })
+    client.post("/api/v1/scheduler/dispatch")
+    offers = agent_a._call("GET", "/api/v1/agents/offers")
+    lease_id = offers[0]["lease"]["id"]
+    attempt_id = offers[0]["lease"]["attempt_id"]
+    with pytest.raises(Exception, match="another worker"):
+        agent_b._call("POST", f"/api/v1/agents/leases/{lease_id}/accept")
+    with pytest.raises(Exception, match="not found for this worker"):
+        agent_b._call("POST", "/api/v1/agents/artifacts/authorize",
+                      {"attempt_id": attempt_id,
+                       "files": [{"path": "manifest.json", "sha256": "0" * 64,
+                                  "bytes": 1}]})
+
+
+def test_artifact_path_traversal_rejected(env):
+    client, WorkerAgent, tmp_path = env
+    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
+    client.post("/api/v1/jobs", json={
+        "experiment": minkowski_payload(),
+        "placement": {"strategy": "any_eligible_worker"},
+    })
+    client.post("/api/v1/scheduler/dispatch")
+    offers = agent._call("GET", "/api/v1/agents/offers")
+    attempt_id = offers[0]["lease"]["attempt_id"]
+    with pytest.raises(Exception, match="illegal artifact path"):
+        agent._call("POST", "/api/v1/agents/artifacts/authorize",
+                    {"attempt_id": attempt_id,
+                     "files": [{"path": "../../../etc/cron.d/evil",
+                                "sha256": "0" * 64, "bytes": 1}]})
+
+
+def test_worker_cannot_self_validate_bad_result(env):
+    """An agent claiming completion without a verifiable bundle must land in
+    quarantined_artifacts — worker-reported success is never trusted."""
+    client, WorkerAgent, tmp_path = env
+    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
+    client.post("/api/v1/jobs", json={
+        "experiment": minkowski_payload(),
+        "placement": {"strategy": "any_eligible_worker"},
+        "requirements": {},
+    })
+    client.post("/api/v1/scheduler/dispatch")
+    offers = agent._call("GET", "/api/v1/agents/offers")
+    lease_id = offers[0]["lease"]["id"]
+    attempt_id = offers[0]["lease"]["attempt_id"]
+    agent._call("POST", f"/api/v1/agents/leases/{lease_id}/accept")
+    agent._call("POST", f"/api/v1/agents/attempts/{attempt_id}/status",
+                {"status": "running"})
+    agent._call("POST", f"/api/v1/agents/attempts/{attempt_id}/status",
+                {"status": "uploading"})
+    out = agent._call("POST", f"/api/v1/agents/attempts/{attempt_id}/status",
+                      {"status": "completed", "provenance": {}})
+    assert out["status"] == "quarantined_artifacts"
+    assert "manifest missing" in json.dumps(out["problems"])
+
+
+def test_worker_cannot_approve_itself(env):
+    """Approval lives on the admin router; nothing certificate-signed can
+    reach it as an agent capability — verified by the agent surface itself
+    having no approve route."""
+    client, WorkerAgent, tmp_path = env
+    tok = client.post("/api/v1/workers/enrollment-tokens", json={}).json()
+    a = WorkerAgent(client, tmp_path / "a", "host")
+    wid = a.enroll(tok["token"])
+    r = client.request("POST", f"/api/v1/agents/workers/{wid}/approve",
+                       content=b"{}")
+    assert r.status_code in (404, 405)  # no such agent-side route exists
+    assert client.get(f"/api/v1/workers/{wid}").json()["state"] == "pending_approval"
+
+
+def test_event_sequence_replay_dropped(env):
+    client, WorkerAgent, tmp_path = env
+    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
+    agent.emit_event("test", {"n": 1})
+    seq = agent.sequence
+    # re-send the same sequence number manually
+    out = agent._call("POST", "/api/v1/agents/events", [
+        {"event_type": "test", "category": "execution", "payload": {"n": 1},
+         "sequence": seq}])
+    assert out["accepted"] == 0

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "metric-forge"
-version = "0.2.0"
+version = "0.3.0"
 description = "Computational general relativity platform for defining, validating, and exploring candidate spacetime metrics."
 requires-python = ">=3.12"
 license = { text = "MIT" }

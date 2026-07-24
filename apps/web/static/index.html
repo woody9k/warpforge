@@ -8,13 +8,15 @@
 </head>
 <body>
 <header>
-  <h1>Metric Forge <span class="version">v0.2</span></h1>
+  <h1>Metric Forge <span class="version">v0.3</span></h1>
   <nav>
     <button data-view="dashboard" class="active">Dashboard</button>
     <button data-view="metrics">Metric Library</button>
     <button data-view="builder">Experiment Builder</button>
     <button data-view="results">Results Explorer</button>
     <button data-view="matter">Matter</button>
+    <button data-view="workers">Workers</button>
+    <button data-view="jobs">Jobs</button>
   </nav>
 </header>
 
@@ -99,6 +101,33 @@
       <tr><th>id</th><th>name</th><th>gen</th><th>state</th><th>actions</th></tr>
     </thead><tbody></tbody></table>
     <div id="mc-detail"></div>
+  </section>
+
+  <section id="view-workers" class="view hidden">
+    <h2>Worker Fabric</h2>
+    <p class="viz-meta">The coordinator host is a worker like any other, with
+      control-plane reserves. Capabilities are schedulable only after their
+      self-tests pass coordinator-side verification.</p>
+    <div class="cards" id="fleet-cards"></div>
+    <div style="margin:0.6rem 0">
+      <button id="wk-token">Generate enrollment token</button>
+      <button id="wk-dispatch">Run scheduler sweep</button>
+      <span id="wk-token-out" class="viz-meta"></span>
+    </div>
+    <table id="wk-list"><thead>
+      <tr><th>worker</th><th>state</th><th>tags</th><th>arch</th><th>CPU</th>
+          <th>RAM (GB)</th><th>GPU</th><th>capabilities</th><th>agent</th><th>actions</th></tr>
+    </thead><tbody></tbody></table>
+    <div id="wk-detail"></div>
+  </section>
+
+  <section id="view-jobs" class="view hidden">
+    <h2>Fabric Jobs</h2>
+    <button id="jb-refresh">Refresh</button>
+    <table id="jb-list"><thead>
+      <tr><th>job</th><th>type</th><th>status</th><th>placement</th><th>attempts</th><th></th></tr>
+    </thead><tbody></tbody></table>
+    <div id="jb-detail"></div>
   </section>
 </main>
 <footer>

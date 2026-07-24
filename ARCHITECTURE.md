@@ -50,9 +50,11 @@ broker-less development, never a silent fallback.
 | `packages/forge_validation` | energy conditions, known-answer validation suites |
 | `packages/forge_scoring` | versioned candidate scoring (framework only in v0.1) |
 | `packages/forge_matter` | Matter Forge (v0.2): configuration compiler, material DB, Casimir + classical models, solver funnel, mutations (§11) |
-| `apps/api` | FastAPI service (+ `/api/v1/matter` router) + static web UI |
-| `apps/coordinator` | experiment + matter-analysis runners, provenance, persistence |
-| `apps/worker_symbolic`, `apps/worker_numerical` | Celery workers |
+| `packages/forge_fabric` | Worker Fabric (v0.3): entities + state machines, enrollment tokens, Ed25519 identity/CA, resource accounting, scheduler, self-tests, rate limiting (§13) |
+| `apps/api` | FastAPI service (`/api/v1` + `/matter` + fabric admin + `/agents` routers) + static web UI |
+| `apps/coordinator` | experiment + matter-analysis + fabric runtimes, CA, provenance, persistence |
+| `apps/agent` | Warp Forge Worker Agent (outbound-only fabric client) |
+| `apps/worker_symbolic`, `apps/worker_numerical` | Celery workers (legacy queue path) |
 | `metrics/` | trusted metric library (YAML definitions) |
 | `schemas/` | metric-definition JSON Schema |
 | `tests/` | unit, integration, validation, convergence suites |
@@ -291,7 +293,35 @@ architectural position:
   support / total) is embedded in every result that reports a negative
   local quantity.
 
-## 12. Substitution decisions (spec allows, rationale required)
+## 12. Worker Fabric (v0.3)
+
+Managed, heterogeneous, resource-aware distributed execution — full design
+in [docs/worker-fabric-design.md](docs/worker-fabric-design.md), wire
+protocol in [docs/fabric-protocol.md](docs/fabric-protocol.md), operations
+in [docs/fabric-runbook.md](docs/fabric-runbook.md). Architectural summary:
+
+* `packages/forge_fabric` is pure (entities, enforced state machines,
+  Ed25519 CA/certs/signatures with replay protection, one-time hashed
+  enrollment tokens, schedulable-capacity accounting, two-phase
+  filter/rank scheduler, capability self-tests, telemetry rate limiting).
+* Control plane vs data plane: agent API (`/api/v1/agents/*`,
+  certificate-signed, outbound-only) is a separate router from the admin
+  API (`/api/v1/workers`, `/jobs`); artifacts move via scoped short-lived
+  upload tokens to a staging area (object storage is F-8).
+* Local-first, not local-only: the coordinator host auto-registers as a
+  WorkerHost with control-plane reserves and must pass self-tests like any
+  other host before it is schedulable. Existing eager/Celery execution
+  paths are untouched.
+* Scientific integrity preserved: worker-reported completion is evidence,
+  not verdict — the coordinator verifies checksums and re-runs known-answer
+  validation before an attempt reaches `completed`; attempts are
+  append-only; verification anti-affinity (`different_host`/`_backend`/
+  `_architecture`) is a hard scheduling filter.
+* Persistence: `fabric_worker_hosts`, `fabric_capabilities`, `fabric_jobs`,
+  `fabric_attempts`, `fabric_leases`, `fabric_events`,
+  `fabric_enrollment_tokens` (Alembic revision `c2608b583cd3`).
+
+## 13. Substitution decisions (spec allows, rationale required)
 
 | spec suggestion | v0.1 choice | rationale |
 |---|---|---|

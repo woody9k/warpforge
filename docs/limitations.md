@@ -1,4 +1,4 @@
-# Known limitations and unresolved issues — v0.2
+# Known limitations and unresolved issues — v0.3
 
 Items 1–15 date from v0.1 and remain accurate; items 16–20 are Matter Forge.
 
@@ -62,6 +62,34 @@ it does not yet do.
 20. **Graded densities use a spherically symmetric volume-weighted mean**
     for mass/inertia — recorded in every phenotype's approximations list;
     per-point density fields arrive with Gate 3 grids.
+
+## Worker Fabric (v0.3.0)
+
+21. **Native runtime adapter only.** Jobs execute the pinned Forge code in a
+    subprocess with an environment fingerprint recorded per attempt;
+    container adapters (docker-cpu, docker-cuda, signed images) are F-5.
+    Until then, host Python drift is *detected* (fingerprint mismatch) but
+    not *prevented*.
+22. **GPU path is defined, not exercised.** The `numerical-cuda-v1` self-test
+    and `numerical_jax_cuda` capability are specified and schedulable in the
+    model, but no GPU hardware ran them here; real-device float64 tolerances
+    are F-U4/F-9.
+23. **Provisioning is validation-only.** Detect→report→propose→approve
+    plumbing exists; package/driver installers with rollback are F-7. No
+    silent host modification either way.
+24. **Artifact staging, not object storage.** Scoped short-lived upload
+    tokens write to a coordinator staging area with the identical credential
+    contract MinIO/S3 will use (F-8).
+25. **mTLS is a proxy concern in v0.3.0.** App-level Ed25519 request
+    signatures are enforced and tested; transport mutual TLS is terminated
+    at a reverse proxy in the small-lab profile (F-U1), not yet in-process.
+26. **No signed agent updates** (F-11); **no Windows/production-ARM agents**
+    (documented paths only, F-9/F-10); **scheduler offer delivery is poll-
+    based** (fine to ~50 hosts; F-U2).
+27. **Fabric scheduling does not yet drive Matter Forge campaigns.** The
+    campaign engine (B-22) additionally requires F-4 + F-9 before
+    fleet-wide `independent_verification` placement — added to the search
+    gating list.
 
 ## Engineering
 

@@ -50,6 +50,31 @@ Ordered within each tier. IDs are stable for cross-referencing.
 * **B-6 Natário component-table validation** via an orthonormal-frame
   conversion layer.
 
+## Worker Fabric tier (v0.3.x) — the F-series
+
+Shipped in v0.3.0: F-1 local worker normalization + placement, F-2
+enrollment/identity/heartbeat, F-3 CPU capability self-tests + schedulability
+gate, F-4 resource-aware scheduler + leases. Remaining:
+
+* **F-5 Container runtime adapters** (docker-cpu, docker-cuda, signed images,
+  digest pinning enforcement).
+* **F-6 Full worker/job management UI** (fleet dashboard, telemetry streams,
+  tag/role editors — v0.3.0 ships a functional minimal version).
+* **F-7 Provisioning executors** (package install, NVIDIA Container Toolkit,
+  reboot/rollback handling) — v0.3.0 is validation-only.
+* **F-8 MinIO/S3 data plane** with retention (replaces the staging endpoint;
+  identical credential contract).
+* **F-9 Cross-architecture verification hosts** (ARM64) + comparison records
+  + empirical GPU float64 tolerances (F-U4).
+* **F-10 Windows/WSL2 support.**
+* **F-11 Signed agent updates** with staged activation and automatic rollback.
+* **F-12 SLURM/BOINC/cloud gateways.**
+* **F-13 Fabric metrics dashboards** (extends B-12).
+
+Unresolved: F-U1 mTLS termination (proxy vs in-process), F-U2 poll vs
+LISTEN/NOTIFY offer delivery, F-U3 native-adapter sandboxing depth, F-U4 GPU
+verification tolerances, F-U5 verification-host idle screening.
+
 ## Tier 2 — platform
 
 * **B-7 Uploaded-metric quarantine workflow**: schema validation → symbolic

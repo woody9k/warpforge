@@ -53,6 +53,27 @@ campaigns validate but do not execute yet; execution is explicitly gated
 python scripts/run_matter_demo.py   # the §34 vertical-path demonstration
 ```
 
+## Worker Fabric (v0.3)
+
+Warp Forge runs as a managed, heterogeneous compute fleet: the coordinator
+host auto-registers as a local worker (with control-plane reserves, and it
+must pass self-tests before it is schedulable), and remote hosts enroll with
+one-time tokens and per-host Ed25519 certificates over an outbound-only,
+signed agent protocol. The resource-aware scheduler leases jobs to eligible
+workers by capability, architecture, and capacity; **worker-reported success
+is evidence, not verdict** — the coordinator verifies checksums and re-runs
+known-answer validation before any attempt completes. Verification
+anti-affinity (`different_host`/`_backend`/`_architecture`) is a hard
+scheduling filter, attempts are append-only, and no arbitrary remote shell
+exists. Existing single-host use is unchanged. Design:
+[docs/worker-fabric-design.md](docs/worker-fabric-design.md); protocol:
+[docs/fabric-protocol.md](docs/fabric-protocol.md); operations:
+[docs/fabric-runbook.md](docs/fabric-runbook.md).
+
+```bash
+python scripts/run_fabric_demo.py   # §36 heterogeneous small-lab demonstration
+```
+
 ## Quick start (Docker)
 
 ```bash
@@ -94,7 +115,8 @@ heatmap with full metadata):
 More: [dashboard](docs/screenshots/dashboard.png) ·
 [metric library](docs/screenshots/metrics.png) ·
 [experiment builder](docs/screenshots/builder.png) ·
-[Matter Forge](docs/screenshots/matter.png)
+[Matter Forge](docs/screenshots/matter.png) ·
+[Worker Fabric](docs/screenshots/workers.png)
 
 ## Repository map
 
@@ -104,6 +126,9 @@ Key documents:
 * [docs/metric-definition-spec.md](docs/metric-definition-spec.md) — metric file format
 * [docs/matter-forge-design.md](docs/matter-forge-design.md) — Matter Forge subsystem design (genome/phenotype, Casimir scope, solver funnel, search gating)
 * [docs/matter-configuration-spec.md](docs/matter-configuration-spec.md) — matter configuration file format
+* [docs/worker-fabric-design.md](docs/worker-fabric-design.md) — Worker Fabric subsystem design (identity, scheduler, protocols, integrity)
+* [docs/fabric-protocol.md](docs/fabric-protocol.md) — agent wire protocol
+* [docs/fabric-runbook.md](docs/fabric-runbook.md) — fleet operations runbook
 * [docs/validation-report.md](docs/validation-report.md) — scientific validation report
 * [docs/threat-model.md](docs/threat-model.md) — security analysis
 * [docs/backlog.md](docs/backlog.md) — v0.2 backlog and open questions

@@ -27,7 +27,7 @@ from forge_metrics import builtin_metrics, load_metric_definition, load_metric_f
 from forge_metrics.loader import MetricLoadError
 
 log = logging.getLogger("forge.api")
-app = FastAPI(title="Metric Forge", version="0.2.0",
+app = FastAPI(title="Metric Forge", version="0.3.0",
               description="Computational GR platform — v1 API")
 
 EAGER = os.environ.get("FORGE_EAGER") == "1"
@@ -240,8 +240,10 @@ def export_experiment(experiment_id: str) -> FileResponse:
 
 # ------------------------------------------------------------------- system
 
-@app.get("/api/v1/workers")
-def get_workers() -> list[dict]:
+@app.get("/api/v1/queue-workers")
+def get_queue_workers() -> list[dict]:
+    """Legacy Celery worker heartbeats (pre-fabric execution path).
+    The Worker Fabric fleet lives at /api/v1/workers."""
     return store.list_workers()
 
 
@@ -256,7 +258,7 @@ def health() -> dict:
     checks["experiments_dir"] = runner.experiments_dir().is_dir()
     ok = checks["database"] and checks["experiments_dir"]
     return {"status": "ok" if ok else "degraded", "checks": checks,
-            "eager_mode": EAGER, "version": "0.2.0"}
+            "eager_mode": EAGER, "version": "0.3.0"}
 
 
 # ------------------------------------------------------------- matter forge
@@ -264,6 +266,34 @@ def health() -> dict:
 from apps.api.matter import router as matter_router  # noqa: E402
 
 app.include_router(matter_router)
+
+
+# ------------------------------------------------------------ worker fabric
+
+from apps.api.agents import router as agents_router  # noqa: E402
+from apps.api.fabric import router as fabric_router  # noqa: E402
+
+app.include_router(fabric_router)
+app.include_router(agents_router)
+
+
+from contextlib import asynccontextmanager  # noqa: E402
+
+
+@asynccontextmanager
+async def _lifespan(app):
+    """The coordinator host is a WorkerHost like any other (design §8).
+    Registration is idempotent; failure is loud but must not block the API."""
+    if os.environ.get("FORGE_DISABLE_LOCAL_WORKER") != "1":
+        try:
+            from apps.coordinator.fabric_runtime import register_local_host
+            register_local_host()
+        except Exception:  # pragma: no cover
+            log.exception("local worker registration failed")
+    yield
+
+
+app.router.lifespan_context = _lifespan
 
 
 # --------------------------------------------------------------------- UI

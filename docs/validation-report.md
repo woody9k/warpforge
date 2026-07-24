@@ -133,6 +133,44 @@ compiler→phenotype→effect chain, not floating-point arithmetic).
 | lineage integrity | parent untouched by mutation; generation increments; full operator history preserved | passed |
 | hostile input | code-injection density profiles rejected by the restricted parser (unit + HTTP paths) | passed |
 
+## 7. Worker Fabric (v0.3)
+
+Regenerate with:
+
+```bash
+pytest tests/unit/test_fabric_core.py tests/unit/test_fabric_scheduler.py \
+       tests/integration/test_fabric_api.py -v
+```
+
+### 7.1 Scientific integrity across the fleet
+
+| check | expected | result |
+|---|---|---|
+| remote Minkowski execution | identical known-answer validation (5/5 exact zeros) on a remote worker; bundle promoted only after coordinator checksum verification | passed (vertical slice) |
+| worker cannot self-validate | agent "completed" without a verifiable bundle → `quarantined_artifacts`, never `completed` | passed |
+| capability gating | detected-but-untested, wrong-profile-hash, and validation-expired capabilities are all filtered from scheduling | passed |
+| verification anti-affinity | `different_host` excludes prior-attempt hosts as a hard filter; infeasibility reported as `no_eligible_worker`, never silently relaxed | passed |
+| local-first, not local-only | coordinator host `validating` (no self-tests) is ineligible; `prefer_local` falls back to an eligible remote worker | passed |
+| attempt provenance | agent version, architecture, CPU model, runtime-profile hash, precision, solver versions, and validation summary recorded per attempt | passed |
+| append-only attempts | terminal attempt states admit no further transition | passed (state-machine tests) |
+
+### 7.2 Security (subset of §33)
+
+Token single-use/expiry/revocation, certificate identity binding, foreign-CA
+rejection, request-signature roundtrip, replayed-nonce rejection, tampered-body
+rejection, stale-timestamp rejection, wrong-key rejection, upload-token
+scoping/expiry, event rate limiting, forged identity, foreign lease/artifact
+access, path traversal, worker self-approval, and event-sequence replay — all
+covered and passing (`test_fabric_core.py`, `test_fabric_api.py`).
+
+### 7.3 Scheduler and resource accounting
+
+Capacity subtraction (OS + control-plane + interactive + active-lease
+reserves), capability/architecture/resource filtering, placement ranking
+(prefer_local/remote, highest_available_memory/vram, specific_tag),
+concurrency limits, deterministic tie-break, lease-expiry sweep, and retry
+host-exclusion — all covered in `test_fabric_scheduler.py`.
+
 ## Known validation gaps
 
 Honest gaps, tracked in [limitations.md](limitations.md): no independent

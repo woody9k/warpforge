@@ -1,0 +1,310 @@
+"""Warp Forge Worker Agent.
+
+Outbound-only client of the coordinator's agent API: enroll → pick up
+certificate → run self-tests → heartbeat → poll offers → execute leased
+jobs in the pinned runtime → upload checksummed bundles.
+
+The transport is injectable (httpx client or FastAPI TestClient) so the
+identical agent code runs in production, the fleet demo, and the test
+suite. Run standalone:
+
+    python -m apps.agent.main --coordinator http://host:8000 \
+        --enroll-token <token> --name forge-cpu-20 --state-dir ~/.forge-agent
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import logging
+import os
+import tempfile
+import time
+from pathlib import Path
+
+from forge_fabric.identity import generate_keypair, sign_request
+from forge_fabric.resources import collect_inventory
+from forge_fabric.selftests import CAPABILITY_SUITES, RUNNERS
+
+log = logging.getLogger("forge.agent")
+AGENT_VERSION = "0.3.0"
+
+
+class AgentError(RuntimeError):
+    pass
+
+
+class WorkerAgent:
+    def __init__(self, transport, state_dir: Path, display_name: str,
+                 scratch_dir: Path | None = None):
+        """transport: object with .request(method, url, content=..., headers=...)
+        returning an httpx-compatible response (httpx.Client or TestClient)."""
+        self.t = transport
+        self.state_dir = Path(state_dir)
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.display_name = display_name
+        self.scratch = Path(scratch_dir or self.state_dir / "scratch")
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        self.worker_id: str | None = None
+        self.private_key_pem: str | None = None
+        self.certificate_pem: str | None = None
+        self.sequence = 0
+        self._load_state()
+
+    # ------------------------------------------------------------- identity
+
+    def _load_state(self) -> None:
+        p = self.state_dir / "agent-state.json"
+        if p.exists():
+            s = json.loads(p.read_text())
+            self.worker_id = s.get("worker_id")
+            self.certificate_pem = s.get("certificate_pem")
+            self.sequence = s.get("sequence", 0)
+        kp = self.state_dir / "agent.key"
+        if kp.exists():
+            self.private_key_pem = kp.read_text()
+
+    def _save_state(self) -> None:
+        (self.state_dir / "agent-state.json").write_text(json.dumps({
+            "worker_id": self.worker_id,
+            "certificate_pem": self.certificate_pem,
+            "sequence": self.sequence,
+        }))
+
+    def _signed(self, method: str, path: str, body: bytes = b"") -> dict:
+        if not (self.certificate_pem and self.private_key_pem and self.worker_id):
+            raise AgentError("agent has no identity; enroll first")
+        headers = sign_request(self.private_key_pem, method, path, body)
+        headers["X-Forge-Worker-Id"] = self.worker_id
+        headers["X-Forge-Cert"] = base64.b64encode(self.certificate_pem.encode()).decode()
+        return headers
+
+    def _call(self, method: str, path: str, payload=None):
+        body = json.dumps(payload).encode() if payload is not None else b""
+        headers = self._signed(method, path, body)
+        headers["content-type"] = "application/json"
+        resp = self.t.request(method, path, content=body, headers=headers)
+        if resp.status_code >= 400:
+            raise AgentError(f"{method} {path} → {resp.status_code}: {resp.text}")
+        return resp.json()
+
+    # ----------------------------------------------------------- enrollment
+
+    def enroll(self, token: str) -> str:
+        if self.worker_id:
+            return self.worker_id
+        if not self.private_key_pem:
+            self.private_key_pem, public_pem = generate_keypair()
+            (self.state_dir / "agent.key").write_text(self.private_key_pem)
+            (self.state_dir / "agent.key").chmod(0o600)
+            (self.state_dir / "agent.pub").write_text(public_pem)
+        public_pem = (self.state_dir / "agent.pub").read_text()
+        inv = collect_inventory(str(self.scratch))
+        resp = self.t.request("POST", "/api/v1/agents/enroll", content=json.dumps({
+            "token": token, "public_key_pem": public_pem,
+            "display_name": self.display_name,
+            "agent_version": AGENT_VERSION,
+            "inventory_summary": {k: inv[k] for k in
+                                  ("architecture", "operating_system", "hostname")},
+        }).encode(), headers={"content-type": "application/json"})
+        if resp.status_code != 201:
+            raise AgentError(f"enrollment failed: {resp.status_code} {resp.text}")
+        self.worker_id = resp.json()["worker_id"]
+        self._save_state()
+        return self.worker_id
+
+    def fetch_certificate(self) -> bool:
+        public_pem = (self.state_dir / "agent.pub").read_text()
+        resp = self.t.request("POST", "/api/v1/agents/certificate",
+                              content=json.dumps({
+                                  "worker_id": self.worker_id,
+                                  "public_key_pem": public_pem,
+                              }).encode(),
+                              headers={"content-type": "application/json"})
+        if resp.status_code != 200:
+            raise AgentError(f"certificate fetch failed: {resp.text}")
+        data = resp.json()
+        if data.get("pending"):
+            return False
+        self.certificate_pem = data["certificate_pem"]
+        (self.state_dir / "ca.pem").write_text(data["ca_pem"])
+        self._save_state()
+        return True
+
+    # ------------------------------------------------------------ lifecycle
+
+    def push_inventory(self) -> None:
+        self._call("POST", "/api/v1/agents/inventory",
+                   collect_inventory(str(self.scratch)))
+
+    def run_selftests(self) -> dict[str, str]:
+        results = {}
+        for capability, suite in CAPABILITY_SUITES.items():
+            runner_fn = RUNNERS.get(suite)
+            if runner_fn is None:
+                continue  # e.g. CUDA suite without GPU hardware
+            evidence = runner_fn()
+            out = self._call("POST", f"/api/v1/agents/self-tests/{capability}",
+                             evidence)
+            results[capability] = out["state"]
+        return results
+
+    def heartbeat(self, lease_renewals: list[str] | None = None) -> dict:
+        inv = collect_inventory(str(self.scratch))
+        return self._call("POST", "/api/v1/agents/heartbeat", {
+            "state": "ready", "agent_version": AGENT_VERSION,
+            "resources": {
+                "cpu_percent": inv["cpu"]["utilization_percent"],
+                "memory_available_gb": inv["memory"]["available_gb"],
+                "scratch_available_gb": inv["storage"]["available_gb"],
+            },
+            "lease_renewals": lease_renewals or [],
+            "clock_skew_estimate_s": 0.0,
+        })
+
+    def emit_event(self, event_type: str, payload: dict,
+                   attempt_id: str | None = None, category: str = "execution") -> None:
+        self.sequence += 1
+        self._save_state()
+        self._call("POST", "/api/v1/agents/events", [{
+            "event_type": event_type, "category": category,
+            "attempt_id": attempt_id, "payload": payload,
+            "sequence": self.sequence,
+        }])
+
+    # ------------------------------------------------------------ execution
+
+    def poll_and_execute_once(self) -> dict | None:
+        """Fetch offers; execute the first acceptable one. Returns a summary
+        or None when idle."""
+        offers = self._call("GET", "/api/v1/agents/offers")
+        if not offers:
+            return None
+        offer = offers[0]
+        lease = offer["lease"]
+        job = offer["job"]
+
+        # re-validate real local resources before accepting
+        inv = collect_inventory(str(self.scratch))
+        need = lease["resources"]
+        if inv["memory"]["available_gb"] < need.get("memory_gb", 0):
+            self._call("POST", f"/api/v1/agents/leases/{lease['id']}/reject", {
+                "reason": "insufficient_current_memory",
+                "requested_memory_gb": need.get("memory_gb"),
+                "available_memory_gb": inv["memory"]["available_gb"],
+            })
+            return {"rejected": lease["id"]}
+
+        self._call("POST", f"/api/v1/agents/leases/{lease['id']}/accept")
+        attempt_id = lease["attempt_id"]
+        try:
+            return self._execute_attempt(attempt_id, job)
+        except Exception as exc:  # fail loudly with evidence, never silently
+            log.exception("attempt %s failed", attempt_id)
+            self._call("POST", f"/api/v1/agents/attempts/{attempt_id}/status", {
+                "status": "failed", "failure_category": "solver_failed",
+                "failure_evidence": {"error": str(exc)},
+            })
+            return {"failed": attempt_id, "error": str(exc)}
+
+    def _execute_attempt(self, attempt_id: str, job: dict) -> dict:
+        self._call("POST", f"/api/v1/agents/attempts/{attempt_id}/status",
+                   {"status": "running"})
+        self.emit_event("job.progress", {"phase": "starting",
+                                         "progress_fraction": 0.0}, attempt_id)
+
+        # execute in an attempt-scoped scratch bundle dir
+        from apps.coordinator import runner as exp_runner
+        from forge_domain.entities import Experiment
+        exp = Experiment.model_validate(job["payload"]["experiment"])
+        with tempfile.TemporaryDirectory(dir=self.scratch) as tmp:
+            old = os.environ.get("EXPERIMENTS_DIR")
+            os.environ["EXPERIMENTS_DIR"] = tmp
+            try:
+                run, manifest = exp_runner.execute_experiment(exp)
+            finally:
+                if old is None:
+                    os.environ.pop("EXPERIMENTS_DIR", None)
+                else:
+                    os.environ["EXPERIMENTS_DIR"] = old
+            self.emit_event("job.progress", {"phase": "uploading",
+                                             "progress_fraction": 0.8}, attempt_id)
+            self._call("POST", f"/api/v1/agents/attempts/{attempt_id}/status",
+                       {"status": "uploading"})
+
+            bundle_dir = Path(tmp) / exp.id
+            files = sorted(p for p in bundle_dir.rglob("*") if p.is_file())
+            file_specs = []
+            for p in files:
+                data = p.read_bytes()
+                file_specs.append({"path": str(p.relative_to(bundle_dir)),
+                                   "sha256": hashlib.sha256(data).hexdigest(),
+                                   "bytes": len(data)})
+            auth = self._call("POST", "/api/v1/agents/artifacts/authorize",
+                              {"attempt_id": attempt_id, "files": file_specs})
+            for p, spec in zip(files, file_specs):
+                token = auth["upload_tokens"][spec["path"]]
+                resp = self.t.request(
+                    "PUT",
+                    f"/api/v1/agents/artifacts/{attempt_id}/{spec['path']}?token={token}",
+                    content=p.read_bytes())
+                if resp.status_code >= 400:
+                    raise AgentError(f"upload {spec['path']} failed: {resp.text}")
+
+            inv = collect_inventory(str(self.scratch))
+            result = self._call(
+                "POST", f"/api/v1/agents/attempts/{attempt_id}/status", {
+                    "status": "completed",
+                    "provenance": {
+                        "experiment_id": exp.id,
+                        "worker_host_id": self.worker_id,
+                        "agent_version": AGENT_VERSION,
+                        "architecture": inv["architecture"],
+                        "cpu_model": inv["cpu"]["model"],
+                        "runtime_profile_hash": job["runtime_profile_hash"],
+                        "solver_versions": manifest["dependency_versions"],
+                        "precision": "float64",
+                        "validation_summary": manifest["validation_summary"],
+                    },
+                    "peak_usage": {"memory_gb": None},
+                })
+        return {"attempt": attempt_id, "verified": result["status"] == "completed",
+                "status": result["status"], "problems": result.get("problems", [])}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--coordinator", required=True)
+    ap.add_argument("--enroll-token")
+    ap.add_argument("--name", default=None)
+    ap.add_argument("--state-dir", default="~/.forge-agent")
+    ap.add_argument("--poll-interval", type=float, default=5.0)
+    args = ap.parse_args()
+
+    import httpx
+    logging.basicConfig(level=logging.INFO)
+    transport = httpx.Client(base_url=args.coordinator, timeout=120)
+    agent = WorkerAgent(transport, Path(args.state_dir).expanduser(),
+                        args.name or collect_inventory()["hostname"])
+    if args.enroll_token and not agent.worker_id:
+        agent.enroll(args.enroll_token)
+        print(f"enrolled as {agent.worker_id}; awaiting approval")
+    while not agent.certificate_pem:
+        if agent.fetch_certificate():
+            print("certificate received")
+            break
+        time.sleep(args.poll_interval)
+    agent.push_inventory()
+    print("self-tests:", agent.run_selftests())
+    while True:
+        agent.heartbeat()
+        result = agent.poll_and_execute_once()
+        if result:
+            print("job result:", result)
+        time.sleep(args.poll_interval)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
