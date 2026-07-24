@@ -11,7 +11,10 @@ import os
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Column, DateTime, Float, Integer, String, Text, create_engine
+from sqlalchemy import (
+    JSON, Column, DateTime, Float, Integer, String, Text, UniqueConstraint,
+    create_engine,
+)
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from forge_domain.entities import (
@@ -172,6 +175,120 @@ class EnrollmentTokenRow(FabricRow):
     __tablename__ = "fabric_enrollment_tokens"
     token_hash = Column(String(64), nullable=False, unique=True, index=True)
     revoked = Column(Integer, nullable=False, default=0)
+
+
+class SageRow(Base):
+    """Generic payload row for SAGE research-orchestration entities.
+
+    Mirrors ``FabricRow``: the full Pydantic dump lives in ``payload``; each
+    concrete table promotes a few indexed discriminator columns for querying.
+    Append-only entities (model runs, decisions, evidence links, critiques) are
+    written with ``s.add`` and never updated in place.
+    """
+
+    __abstract__ = True
+    id = Column(String(64), primary_key=True)
+    payload = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False)
+
+
+class SageProgramRow(SageRow):
+    __tablename__ = "sage_programs"
+    name = Column(String(128), nullable=False, index=True)
+    status = Column(String(24), nullable=False, index=True)
+    version = Column(Integer, nullable=False, default=1)
+
+
+class SageHypothesisRow(SageRow):
+    __tablename__ = "sage_hypotheses"
+    program_id = Column(String(64), nullable=False, index=True)
+    status = Column(String(24), nullable=False, index=True)
+    parent_id = Column(String(64), nullable=True, index=True)
+    version = Column(Integer, nullable=False, default=1)
+
+
+class SagePlanRow(SageRow):
+    __tablename__ = "sage_plans"
+    program_id = Column(String(64), nullable=False, index=True)
+    hypothesis_id = Column(String(64), nullable=False, index=True)
+    status = Column(String(24), nullable=False, index=True)
+    plan_hash = Column(String(64), nullable=False, index=True)
+
+
+class SageResearchRunRow(SageRow):
+    __tablename__ = "sage_research_runs"
+    program_id = Column(String(64), nullable=False, index=True)
+    iteration = Column(Integer, nullable=False)
+    state = Column(String(24), nullable=False, index=True)
+
+
+class SageModelRunRow(SageRow):
+    __tablename__ = "sage_model_runs"
+    program_id = Column(String(64), nullable=False, index=True)
+    role = Column(String(24), nullable=False, index=True)
+    status = Column(String(16), nullable=False, index=True)
+
+
+class SageDecisionRow(SageRow):
+    __tablename__ = "sage_decisions"
+    program_id = Column(String(64), nullable=False, index=True)
+    decision_type = Column(String(32), nullable=False, index=True)
+    hash = Column(String(64), nullable=False, index=True)
+
+
+class SageClaimRow(SageRow):
+    __tablename__ = "sage_claims"
+    program_id = Column(String(64), nullable=False, index=True)
+    level = Column(Integer, nullable=False, index=True)
+    status = Column(String(16), nullable=False, index=True)
+
+
+class SageCritiqueRow(SageRow):
+    __tablename__ = "sage_critiques"
+    program_id = Column(String(64), nullable=False, index=True)
+    target_type = Column(String(16), nullable=False, index=True)
+    target_id = Column(String(64), nullable=False, index=True)
+    status = Column(String(16), nullable=False, index=True)
+
+
+class SageEvidenceLinkRow(SageRow):
+    __tablename__ = "sage_evidence_links"
+    program_id = Column(String(64), nullable=False, index=True)
+    claim_id = Column(String(64), nullable=False, index=True)
+    relationship = Column(String(24), nullable=False, index=True)
+
+
+class SageApprovalRow(SageRow):
+    __tablename__ = "sage_approvals"
+    program_id = Column(String(64), nullable=False, index=True)
+    status = Column(String(16), nullable=False, index=True)
+    target_hash = Column(String(64), nullable=True, index=True)
+
+
+class SageContradictionRow(SageRow):
+    __tablename__ = "sage_contradictions"
+    program_id = Column(String(64), nullable=False, index=True)
+    status = Column(String(24), nullable=False, index=True)
+
+
+class SageIdempotencyRow(Base):
+    """Idempotency-key ledger for SAGE writes (architecture spec §14).
+
+    A first write records (program_id, idempotency_key) -> object_id; a
+    duplicate write with the same key returns the original object instead of
+    creating a second one.  Unique on (program_id, idempotency_key).
+    """
+
+    __tablename__ = "sage_idempotency"
+    __table_args__ = (
+        UniqueConstraint("program_id", "idempotency_key", name="uq_sage_idempotency_key"),
+    )
+    id = Column(String(64), primary_key=True)
+    program_id = Column(String(64), nullable=False, index=True)
+    idempotency_key = Column(String(128), nullable=False, index=True)
+    object_type = Column(String(32), nullable=False)
+    object_id = Column(String(64), nullable=False)
+    created_at = Column(DateTime, nullable=False)
 
 
 _engine = None
@@ -529,3 +646,297 @@ def list_workers() -> list[dict]:
             "id": w.id, "kind": w.kind, "capabilities": w.capabilities,
             "last_seen": w.last_seen.isoformat(),
         } for w in s.query(WorkerRow).all()]
+
+
+# ------------------------------------------------------------------- sage
+#
+# Persistence for the SAGE research-orchestration layer.  Two write semantics,
+# chosen to agree with the domain state machines:
+#
+# * Entities with a lifecycle status (programs, hypotheses, plans, research
+#   runs, model runs, claims, critiques, approvals, contradictions) upsert by
+#   id via ``_sage_merge``, which enforces terminal-record immutability: once a
+#   row reaches a terminal state its payload can never change.  This lets a
+#   model run or critique progress through its state machine in place while
+#   still guaranteeing terminal records are immutable (same contract the fabric
+#   layer uses for attempts).  Substantive content changes are a new
+#   version/id created by the runtime, never an in-place rewrite of history.
+# * Immutable facts with no state machine (decisions, evidence links) are
+#   inserted once via ``_sage_insert`` and fail loud on any duplicate id.
+
+from forge_sage.claims import ClaimStatus as _ClaimStatus  # noqa: E402
+from forge_sage.statemachine import terminal_values as _terminal_values  # noqa: E402
+from forge_sage.states import (  # noqa: E402
+    ApprovalStatus as _ApprovalStatus,
+    ContradictionStatus as _ContradictionStatus,
+    CritiqueStatus as _CritiqueStatus,
+    HypothesisStatus as _HypothesisStatus,
+    ModelRunStatus as _ModelRunStatus,
+    PlanStatus as _PlanStatus,
+    ProgramStatus as _ProgramStatus,
+    ResearchRunState as _ResearchRunState,
+)
+
+
+class TerminalRecordError(RuntimeError):
+    """Raised on any attempt to mutate a record already in a terminal state."""
+
+
+def _sage_terminal_map():
+    return {
+        SageProgramRow: _terminal_values(_ProgramStatus),
+        SageHypothesisRow: _terminal_values(_HypothesisStatus),
+        SagePlanRow: _terminal_values(_PlanStatus),
+        SageResearchRunRow: _terminal_values(_ResearchRunState),
+        SageModelRunRow: _terminal_values(_ModelRunStatus),
+        SageClaimRow: _terminal_values(_ClaimStatus),
+        SageCritiqueRow: _terminal_values(_CritiqueStatus),
+        SageApprovalRow: _terminal_values(_ApprovalStatus),
+        SageContradictionRow: _terminal_values(_ContradictionStatus),
+    }
+
+
+_SAGE_TERMINAL = _sage_terminal_map()
+
+
+def _sage_merge(row_cls, entity, **columns) -> None:
+    """Upsert a stateful entity, refusing to mutate a terminal record."""
+    terminal_vals = _SAGE_TERMINAL.get(row_cls, frozenset())
+    new_status = columns.get("status") or columns.get("state")
+    new_payload = _finite_json(entity.model_dump(mode="json"))
+    with session() as s:
+        existing = s.get(row_cls, entity.id)
+        if existing is not None and new_status is not None:
+            prev = getattr(existing, "status", None) or getattr(existing, "state", None)
+            if prev in terminal_vals:
+                if existing.payload != new_payload:
+                    raise TerminalRecordError(
+                        f"{row_cls.__tablename__} {entity.id} is terminal "
+                        f"({prev!r}); refusing to mutate")
+                return  # identical terminal record — idempotent no-op
+        s.merge(row_cls(
+            id=entity.id, payload=new_payload,
+            created_at=entity.created_at.replace(tzinfo=None), **columns))
+
+
+def _sage_insert(row_cls, entity, **columns) -> None:
+    """Insert-only write for immutable facts (raises on duplicate id)."""
+    with session() as s:
+        s.add(row_cls(
+            id=entity.id, payload=_finite_json(entity.model_dump(mode="json")),
+            created_at=entity.created_at.replace(tzinfo=None), **columns))
+
+
+def save_program(program) -> None:
+    _sage_merge(SageProgramRow, program, name=program.name,
+                status=program.status.value, version=program.version)
+
+
+def load_program(program_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(SageProgramRow, program_id)
+        return row.payload if row else None
+
+
+def list_programs(limit: int = 100) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageProgramRow)
+                .order_by(SageProgramRow.created_at.desc()).limit(limit).all()]
+
+
+def save_hypothesis(hyp) -> None:
+    _sage_merge(SageHypothesisRow, hyp, program_id=hyp.program_id,
+                status=hyp.status.value, parent_id=hyp.parent_id,
+                version=hyp.version)
+
+
+def load_hypothesis(hyp_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(SageHypothesisRow, hyp_id)
+        return row.payload if row else None
+
+
+def hypotheses_for_program(program_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageHypothesisRow)
+                .filter_by(program_id=program_id)
+                .order_by(SageHypothesisRow.created_at).all()]
+
+
+def save_plan(plan) -> None:
+    _sage_merge(SagePlanRow, plan, program_id=plan.program_id,
+                hypothesis_id=plan.hypothesis_id, status=plan.status.value,
+                plan_hash=plan.plan_hash)
+
+
+def load_plan(plan_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(SagePlanRow, plan_id)
+        return row.payload if row else None
+
+
+def plans_for_program(program_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SagePlanRow)
+                .filter_by(program_id=program_id)
+                .order_by(SagePlanRow.created_at).all()]
+
+
+def save_research_run(run) -> None:
+    _sage_merge(SageResearchRunRow, run, program_id=run.program_id,
+                iteration=run.iteration, state=run.state.value)
+
+
+def load_research_run(run_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(SageResearchRunRow, run_id)
+        return row.payload if row else None
+
+
+def research_runs_for_program(program_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageResearchRunRow)
+                .filter_by(program_id=program_id)
+                .order_by(SageResearchRunRow.iteration).all()]
+
+
+def save_model_run(model_run) -> None:
+    # Merge, not insert: a run is created PENDING and advanced to a terminal
+    # status once the provider replies; the terminal record is then immutable.
+    _sage_merge(SageModelRunRow, model_run, program_id=model_run.program_id,
+                role=model_run.role.value, status=model_run.status.value)
+
+
+def model_runs_for_program(program_id: str, limit: int = 200) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageModelRunRow)
+                .filter_by(program_id=program_id)
+                .order_by(SageModelRunRow.created_at.desc()).limit(limit).all()]
+
+
+def save_decision(decision) -> None:
+    _sage_insert(SageDecisionRow, decision, program_id=decision.program_id,
+                 decision_type=decision.decision_type.value, hash=decision.hash)
+
+
+def decisions_for_program(program_id: str, limit: int = 500) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageDecisionRow)
+                .filter_by(program_id=program_id)
+                .order_by(SageDecisionRow.created_at).limit(limit).all()]
+
+
+def save_claim(claim) -> None:
+    _sage_merge(SageClaimRow, claim, program_id=claim.program_id,
+                level=int(claim.level), status=claim.status.value)
+
+
+def load_claim(claim_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(SageClaimRow, claim_id)
+        return row.payload if row else None
+
+
+def claims_for_program(program_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageClaimRow)
+                .filter_by(program_id=program_id)
+                .order_by(SageClaimRow.created_at).all()]
+
+
+def save_critique(critique) -> None:
+    # Merge, not insert: a critique's status progresses (open -> addressed ->
+    # accepted/dismissed) but its content never changes and it is never
+    # deleted; terminal (accepted/dismissed) critiques become immutable.
+    _sage_merge(SageCritiqueRow, critique, program_id=critique.program_id,
+                target_type=critique.target_type, target_id=critique.target_id,
+                status=critique.status.value)
+
+
+def critiques_for_target(target_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageCritiqueRow)
+                .filter_by(target_id=target_id)
+                .order_by(SageCritiqueRow.created_at).all()]
+
+
+def save_evidence_link(link) -> None:
+    _sage_insert(SageEvidenceLinkRow, link, program_id=link.program_id,
+                 claim_id=link.claim_id, relationship=link.relationship.value)
+
+
+def evidence_for_claim(claim_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageEvidenceLinkRow)
+                .filter_by(claim_id=claim_id)
+                .order_by(SageEvidenceLinkRow.created_at).all()]
+
+
+def save_approval(approval) -> None:
+    _sage_merge(SageApprovalRow, approval, program_id=approval.program_id,
+                status=approval.status.value, target_hash=approval.target_hash or None)
+
+
+def load_approval(approval_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(SageApprovalRow, approval_id)
+        return row.payload if row else None
+
+
+def pending_approvals(program_id: str | None = None) -> list[dict]:
+    with session() as s:
+        q = s.query(SageApprovalRow).filter_by(status="pending")
+        if program_id:
+            q = q.filter_by(program_id=program_id)
+        return [r.payload for r in q.order_by(SageApprovalRow.created_at).all()]
+
+
+def save_contradiction(contradiction) -> None:
+    _sage_merge(SageContradictionRow, contradiction,
+                program_id=contradiction.program_id,
+                status=contradiction.status.value)
+
+
+def contradictions_for_program(program_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageContradictionRow)
+                .filter_by(program_id=program_id)
+                .order_by(SageContradictionRow.created_at).all()]
+
+
+def idempotent_object_id(program_id: str, key: str) -> str | None:
+    """Return the object id a prior write recorded for ``key``, if any."""
+    with session() as s:
+        row = (s.query(SageIdempotencyRow)
+               .filter_by(program_id=program_id, idempotency_key=key)
+               .one_or_none())
+        return row.object_id if row else None
+
+
+def record_idempotent(program_id: str, key: str, object_type: str,
+                      object_id: str) -> str:
+    """Record (program, key) -> object_id, returning the effective id.
+
+    If the key already exists, the existing object id is returned unchanged and
+    no new mapping is written — a duplicate submission resolves to the original
+    object (architecture spec §14; acceptance plan §7).  The insert is guarded
+    against a check-then-insert race: if a concurrent writer wins, the unique
+    constraint fires and we re-read the stored original rather than raising.
+    """
+    import uuid
+    from sqlalchemy.exc import IntegrityError
+
+    existing = idempotent_object_id(program_id, key)
+    if existing is not None:
+        return existing
+    try:
+        with session() as s:
+            s.add(SageIdempotencyRow(
+                id=uuid.uuid4().hex, program_id=program_id, idempotency_key=key,
+                object_type=object_type, object_id=object_id,
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+        return object_id
+    except IntegrityError:
+        # A concurrent writer inserted the same key first; return their original.
+        winner = idempotent_object_id(program_id, key)
+        return winner if winner is not None else object_id

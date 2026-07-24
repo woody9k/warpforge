@@ -19,6 +19,7 @@ It has grown in three layers:
 | v0.1 | **Metric Forge** | metric definitions → symbolic tensor pipeline → energy conditions; reproduces Minkowski, Schwarzschild, Alcubierre, Natário |
 | v0.2 | **Matter Forge** | physically parameterized configurations → stress-energy → predicted effects (Casimir, classical gravity); mutation + lineage |
 | v0.3 | **Worker Fabric** | managed, heterogeneous, secure distributed execution across enrolled worker hosts |
+| v0.4 | **SAGE** *(in progress)* | autonomous research orchestration: hypotheses → approved experiments → evidence-linked claims, with skeptic, budgets, policy, and audit. SAGE chooses what to investigate; Warp Forge decides what is valid. Foundation (domain + persistence) only so far |
 
 ### Naming (do not be confused)
 
@@ -94,6 +95,9 @@ packages/
   forge_fabric      worker/job/lease entities + state machines, Ed25519 CA +
                     signed requests, enrollment tokens, scheduler, self-tests,
                     rate limiting  (v0.3)
+  forge_sage        research-orchestration domain: programs, hypotheses, plans,
+                    claims (1-6 ladder), evidence, budgets, policy, tool
+                    allowlist, model-output schemas  (v0.4, foundation only)
 apps/
   api        FastAPI: main.py (experiments) + matter.py + fabric.py (admin) +
              agents.py (certificate-signed agent API) + install.py (installers)

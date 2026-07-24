@@ -75,6 +75,43 @@ Unresolved: F-U1 mTLS termination (proxy vs in-process), F-U2 poll vs
 LISTEN/NOTIFY offer delivery, F-U3 native-adapter sandboxing depth, F-U4 GPU
 verification tolerances, F-U5 verification-host idle screening.
 
+## SAGE tier (v0.4.x) — the S-series
+
+SAGE (Scientific Agentic Guidance and Experimentation) is the autonomous
+research-orchestration layer above Warp Forge. Governing rule: **SAGE chooses
+what to investigate; Warp Forge decides what is valid.** Spec in
+`docs/SAGEarchitecture/`.
+
+Foundation shipped (this branch): pure `forge_sage` domain package (entities,
+state machines, autonomy/risk policy, budgets, the 1–6 claim ladder, evidence
+rules, tool allowlist, model-output schemas) + persistence + Alembic migration
+`afd4a495a7c7` + `sage_idempotency` ledger. Remaining, in order:
+
+* **S-1 Model gateway**: provider-neutral hosted/local/deterministic-mock
+  providers; structured-output-or-failed-ModelRun; retries, timeout, circuit
+  breaker; token/cost/model-version provenance and prompt hashes. The mock is
+  the deterministic CI path; no provider SDK type enters the domain package.
+* **S-2 Policy engine + read-only copilot**: coordinator-enforced autonomy
+  (L0–L4), risk (R0–R5), role tool allowlists, budgets, loop caps; read tools;
+  `/api/v1/sage` read endpoints + program/hypothesis creation.
+* **S-3 Persisted research runtime**: `sage_runtime`/`sage_scheduler`/
+  `sage_reconciler`, the OBSERVE→…→PROMOTE/BRANCH/REJECT/PAUSE/STOP loop,
+  restart-safe, idempotent submission, explicit stop reasons.
+* **S-4 Evidence/claim enforcement + vertical slice**: baseline+mutation run
+  end-to-end on the mock model through the existing experiment path, skeptic
+  challenge, evidence-linked level-1 claim, restart-safe replay.
+* **S-5 MCP adapter**: tools/resources/prompts mirroring the native API; MCP
+  identity never grants admin authority.
+* **S-6 Multi-model routing + quorum** for anomalies/promotions.
+* **S-7 Semantic research memory**: pgvector/embeddings over hypotheses,
+  decisions, critiques, negative results (v0.1 uses Postgres text search).
+* **S-8 SAGE UI**: programs, research graph, approval queue, timeline, claim
+  detail, budget/policy, model runs.
+* **S-9 Versioned scientific entities**: `sage_*_versions` history tables so
+  substance changes never depend on runtime merge discipline (limitations S2).
+
+Not opened until scientific gates permit: campaign-scale autonomous search.
+
 ## Tier 2 — platform
 
 * **B-7 Uploaded-metric quarantine workflow**: schema validation → symbolic
