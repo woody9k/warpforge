@@ -19,7 +19,9 @@ class TokenError(PermissionError):
 def create_token(ttl_s: int = DEFAULT_TTL_S,
                  scopes: list[str] | None = None) -> tuple[str, EnrollmentToken]:
     """Return (plaintext, record). Plaintext is shown once and never stored."""
-    plaintext = secrets.token_urlsafe(32)
+    # hex, not urlsafe-base64: tokens are passed as CLI arguments and a
+    # leading "-" would be parsed as an option flag (found the hard way)
+    plaintext = secrets.token_hex(32)
     record = EnrollmentToken(
         token_hash=hashlib.sha256(plaintext.encode()).hexdigest(),
         scopes=scopes or ["worker"],

@@ -16,6 +16,8 @@ COPY metrics ./metrics
 COPY apps ./apps
 COPY alembic.ini ./
 COPY migrations ./migrations
+COPY scripts ./scripts
+COPY docker/requirements-agent.txt ./docker/requirements-agent.txt
 RUN pip install --no-cache-dir --no-deps -e .
 
 # capture the source commit at build time for provenance

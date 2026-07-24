@@ -98,10 +98,13 @@ safety, the artifact archive.
 | compromised worker blast radius | quarantine/revoke block authentication immediately; one certificate, one worker record; no shared credentials; no arbitrary shell in the protocol |
 | provisioning abuse | agent applies only pre-approved plan actions; driver installs are separately approved; v0.3.0 ships validation-only provisioners |
 
+| installer supply chain (`curl \| bash`) | trust-on-first-use of the coordinator origin, stated in the runbook: use TLS beyond a trusted LAN or inspect the script first. Within that decision: bundle sha256 verified before extraction; bundle contents are a reviewed **allowlist** (no service code, no DB layer, no CA material — asserted by test); the installer writes only inside its prefix plus one explicitly approved systemd unit; it never installs system packages (missing prerequisites are reported with the fix command); tokens are prompted from /dev/tty rather than embedded in the piped script |
+
 Residual risks (documented): single-file CA root (home-lab accepted risk);
 native-adapter environment drift closed by env-fingerprint recording and,
 fully, by containers (F-5); mutual TLS termination is a reverse-proxy
-concern in v0.3.0 (F-U1).
+concern in v0.3.0 (F-U1); the installer one-liner inherits the origin-trust
+decision above.
 
 ## Explicitly out of scope for v0.3 (tracked in backlog)
 

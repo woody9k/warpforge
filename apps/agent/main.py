@@ -281,6 +281,11 @@ def main() -> int:
     ap.add_argument("--name", default=None)
     ap.add_argument("--state-dir", default="~/.forge-agent")
     ap.add_argument("--poll-interval", type=float, default=5.0)
+    ap.add_argument("--setup-only", action="store_true",
+                    help="enroll, wait for approval, fetch certificate, push "
+                         "inventory, run self-tests, then exit (installer mode)")
+    ap.add_argument("--approval-timeout", type=float, default=900.0,
+                    help="seconds to wait for administrator approval in setup mode")
     args = ap.parse_args()
 
     import httpx
@@ -290,14 +295,28 @@ def main() -> int:
                         args.name or collect_inventory()["hostname"])
     if args.enroll_token and not agent.worker_id:
         agent.enroll(args.enroll_token)
-        print(f"enrolled as {agent.worker_id}; awaiting approval")
+        print(f"enrolled as {agent.worker_id}")
+        print("→ approve this host in the Warp Forge UI (Workers view) or:")
+        print(f"  curl -sX POST {args.coordinator}/api/v1/workers/{agent.worker_id}/approve"
+              " -H 'content-type: application/json' -d '{}'")
+    deadline = time.monotonic() + args.approval_timeout
     while not agent.certificate_pem:
         if agent.fetch_certificate():
             print("certificate received")
             break
+        if args.setup_only and time.monotonic() > deadline:
+            print("timed out waiting for approval; run setup again after approving")
+            return 4
+        print("  waiting for administrator approval…")
         time.sleep(args.poll_interval)
     agent.push_inventory()
-    print("self-tests:", agent.run_selftests())
+    states = agent.run_selftests()
+    print("self-tests:", states)
+    if args.setup_only:
+        ready = [c for c, s in states.items() if s == "ready"]
+        print(f"worker {agent.worker_id} has {len(ready)} ready capabilit"
+              f"{'y' if len(ready) == 1 else 'ies'}: {', '.join(ready) or 'none'}")
+        return 0 if ready else 5
     while True:
         agent.heartbeat()
         result = agent.poll_and_execute_once()

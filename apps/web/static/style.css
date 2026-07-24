@@ -58,3 +58,8 @@ footer {
   border-top: 1px solid var(--line);
 }
 code { background: var(--card); padding: 0 0.3em; border-radius: 3px; }
+.oneliner {
+  background: var(--card); border: 1px solid var(--line); border-radius: 4px;
+  padding: 0.6rem 0.8rem; font-family: monospace; font-size: 13px;
+  overflow-x: auto; user-select: all;
+}

@@ -4,30 +4,58 @@ Operational procedures for a small-lab Warp Forge fleet. Assumes the
 single-host or small-lab deployment profile (docs/worker-fabric-design.md
 §14, ARCHITECTURE §12).
 
-## Enrolling a worker
+## Enrolling a worker (one-liner installer — recommended)
 
-1. On the coordinator (admin): generate a one-time token.
+1. In the Workers view (or via the API below), generate a one-time
+   enrollment token. It is shown **once** and stored only as a sha256 hash.
+2. On the new host, run the one-liner shown on the Workers page:
    ```bash
-   curl -sX POST http://coordinator:8000/api/v1/workers/enrollment-tokens \
-     -H 'content-type: application/json' -d '{"ttl_s": 3600}'
+   curl -fsSL http://coordinator:8000/install/agent.sh | bash
    ```
-   The `token` is shown **once**; it is stored only as a sha256 hash.
-2. On the new host: install the agent package and its dependencies, then
-   start it pointed at the coordinator with the token.
+   The installer: checks prerequisites (Python ≥ 3.12, venv, tar) without
+   installing system packages; downloads the agent source bundle and
+   **verifies its sha256**; creates an isolated venv under
+   `~/.warp-forge-agent`; runs the interactive host-eligibility preflight
+   (CPU/RAM/scratch/arch/coordinator reachability) and asks to proceed;
+   prompts for the token (from `/dev/tty`, so it works piped); enrolls and
+   polls while you approve the host; runs capability self-tests; then
+   offers to install and start a **systemd service** so the agent survives
+   reboots (system unit as root; user unit otherwise, with a
+   `loginctl enable-linger` hint). Non-interactive form:
    ```bash
-   python -m apps.agent.main --coordinator https://coordinator:8000 \
-     --enroll-token <token> --name forge-cpu-20 --state-dir ~/.forge-agent
+   curl -fsSL http://coordinator:8000/install/agent.sh | \
+     bash -s -- --token <token> --yes --daemon
    ```
-   The agent generates its own Ed25519 keypair (private key never leaves the
-   host), enrolls, and waits in `pending_approval`.
-3. Verify the fingerprint out-of-band, then approve:
+   Other flags: `--name`, `--prefix`, `--no-daemon`, `--coordinator`.
+3. Approve the pending host in the Workers view (verify the certificate
+   fingerprint out-of-band for hosts you don't physically control):
    ```bash
    curl -sX POST http://coordinator:8000/api/v1/workers/<id>/approve \
      -H 'content-type: application/json' -d '{"note": "lab bench 3"}'
    ```
-4. The agent picks up its certificate, pushes inventory, runs self-tests,
-   and becomes `ready` once a capability passes. The enrollment token is now
-   permanently consumed.
+4. The agent picks up its certificate, pushes inventory, self-tests, and
+   becomes `ready`. The token is permanently consumed. The unit file is
+   always written to `<prefix>/warp-forge-agent.service` even with
+   `--no-daemon`, so you can install it later.
+
+**Trust note:** `curl | bash` is trust-on-first-use of the coordinator
+origin. On anything beyond a trusted LAN, front the coordinator with TLS
+before using the installer, or download and inspect the script first — it
+is short, and it only ever writes inside its prefix plus (with your
+approval) one systemd unit. The bundle checksum protects transfer
+integrity within that trust decision.
+
+## Enrolling a worker (manual)
+
+Install Python ≥ 3.12 deps from `docker/requirements-agent.txt`, fetch the
+source, then:
+```bash
+python -m apps.agent.main --coordinator https://coordinator:8000 \
+  --enroll-token <token> --name forge-cpu-20 --state-dir ~/.forge-agent
+```
+The agent generates its Ed25519 keypair locally (the private key never
+leaves the host), enrolls, waits in `pending_approval`, and continues as
+above once approved.
 
 ## Capability self-tests
 

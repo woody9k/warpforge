@@ -109,11 +109,24 @@
       control-plane reserves. Capabilities are schedulable only after their
       self-tests pass coordinator-side verification.</p>
     <div class="cards" id="fleet-cards"></div>
-    <div style="margin:0.6rem 0">
+
+    <h3>Add a worker host</h3>
+    <ol class="viz-meta" style="margin:0.2rem 0 0.5rem 1.2rem">
+      <li>Generate a one-time enrollment token (shown once, stored hashed).</li>
+      <li>Run the installer on the new host — it verifies eligibility,
+          prompts for the token, enrolls, and offers to install a systemd
+          service that survives reboots.</li>
+      <li>Approve the pending host below; it self-tests and becomes ready.</li>
+    </ol>
+    <div style="margin:0.4rem 0">
       <button id="wk-token">Generate enrollment token</button>
       <button id="wk-dispatch">Run scheduler sweep</button>
       <span id="wk-token-out" class="viz-meta"></span>
     </div>
+    <pre id="wk-oneliner" class="oneliner"></pre>
+    <button id="wk-copy">Copy one-liner</button>
+    <span id="wk-copy-out" class="viz-meta"></span>
+
     <table id="wk-list"><thead>
       <tr><th>worker</th><th>state</th><th>tags</th><th>arch</th><th>CPU</th>
           <th>RAM (GB)</th><th>GPU</th><th>capabilities</th><th>agent</th><th>actions</th></tr>

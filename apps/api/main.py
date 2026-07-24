@@ -272,9 +272,11 @@ app.include_router(matter_router)
 
 from apps.api.agents import router as agents_router  # noqa: E402
 from apps.api.fabric import router as fabric_router  # noqa: E402
+from apps.api.install import router as install_router  # noqa: E402
 
 app.include_router(fabric_router)
 app.include_router(agents_router)
+app.include_router(install_router)
 
 
 from contextlib import asynccontextmanager  # noqa: E402

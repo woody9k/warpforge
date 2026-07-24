@@ -322,6 +322,7 @@ window.mcSimulate = mcSimulate; window.mcMutate = mcMutate; window.mcDetail = mc
 
 // ------------------------------------------------------------------ fabric
 async function loadWorkers() {
+  renderOneliner(null);
   const [fleet, workers] = await Promise.all([
     api("/workers/fleet"), api("/workers"),
   ]);
@@ -364,11 +365,31 @@ async function wkDetail(id) {
 }
 window.wkAction = wkAction; window.wkDetail = wkDetail;
 
+function onelinerText(token) {
+  const base = `curl -fsSL ${location.origin}/install/agent.sh | bash`;
+  return token ? `${base} -s -- --token ${token}` : base;
+}
+function renderOneliner(token) {
+  document.getElementById("wk-oneliner").textContent = onelinerText(token);
+}
+
 document.getElementById("wk-token").addEventListener("click", async () => {
   const t = await (await fetch("/api/v1/workers/enrollment-tokens", {
     method: "POST", headers: {"content-type":"application/json"}, body: "{}"})).json();
   document.getElementById("wk-token-out").textContent =
-    `token (shown once): ${t.token}`;
+    `token (shown once, expires ${new Date(t.expires_at).toLocaleTimeString()}): ${t.token}`;
+  renderOneliner(t.token);
+});
+
+document.getElementById("wk-copy").addEventListener("click", async () => {
+  const text = document.getElementById("wk-oneliner").textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    document.getElementById("wk-copy-out").textContent = "copied";
+  } catch {
+    document.getElementById("wk-copy-out").textContent = "select and copy manually";
+  }
+  setTimeout(() => { document.getElementById("wk-copy-out").textContent = ""; }, 3000);
 });
 document.getElementById("wk-dispatch").addEventListener("click", async () => {
   const r = await (await fetch("/api/v1/scheduler/dispatch", {method:"POST"})).json();

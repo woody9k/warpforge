@@ -1,0 +1,11 @@
+# Warp Forge Worker Agent runtime dependencies (subset of the service stack:
+# no FastAPI/Celery/SQLAlchemy — the agent is an outbound-only client).
+sympy>=1.14
+numpy>=2.0
+scipy>=1.14
+pydantic>=2.7
+pyyaml>=6.0
+jsonschema>=4.21
+cryptography>=42.0
+psutil>=5.9
+httpx>=0.27
