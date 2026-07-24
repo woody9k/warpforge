@@ -1,0 +1,229 @@
+# CLAUDE.md — working guide for this repository
+
+Onboarding + conventions for AI agents (and humans) working on this codebase.
+Read this first. It is self-contained: nothing here depends on machine-local
+memory, so it travels with the repo to a new host.
+
+## 1. What this project is
+
+A computational general-relativity platform for defining, validating, and
+exploring candidate spacetime metrics — and the physical configurations that
+might produce them. It is a **rigorous numerical/symbolic research system**,
+not a warp-drive product. Its first job is to reproduce established physics
+correctly; only then does it generate or optimize novel candidates.
+
+It has grown in three layers:
+
+| version | name | what it adds |
+|---|---|---|
+| v0.1 | **Metric Forge** | metric definitions → symbolic tensor pipeline → energy conditions; reproduces Minkowski, Schwarzschild, Alcubierre, Natário |
+| v0.2 | **Matter Forge** | physically parameterized configurations → stress-energy → predicted effects (Casimir, classical gravity); mutation + lineage |
+| v0.3 | **Worker Fabric** | managed, heterogeneous, secure distributed execution across enrolled worker hosts |
+
+### Naming (do not be confused)
+
+- The **git repo / directory** is `WarpForge`; the **remote** is
+  `github.com:woody9k/warpforge`.
+- The **Python package name** (pyproject) is `metric-forge`; the **UI header**
+  says "Metric Forge"; the distributed subsystem is the "Warp Forge Worker
+  Fabric". These are all the same product. Don't "fix" the naming.
+
+## 2. Fresh-host setup
+
+Requires Python 3.12+, Docker (for the full stack), Node (only if you touch
+tooling — the UI is dependency-free vanilla JS). On a new machine:
+
+```bash
+git clone git@github.com:woody9k/warpforge.git
+cd warpforge   # directory may be named WarpForge
+python3.12 -m venv .venv
+.venv/bin/pip install -e ".[service,dev]"   # or just ".[dev]" for math-only work
+.venv/bin/python -m pytest -q                # expect ~148 passing
+```
+
+The venv lives at `.venv/` in the repo root; all commands below assume
+`.venv/bin/…`. There is no global install.
+
+## 3. Everyday commands
+
+```bash
+# tests (all layers). ~1 min. Warp-metric symbolic tests dominate the time.
+.venv/bin/python -m pytest -q
+.venv/bin/python -m pytest tests/unit tests/validation -q      # faster subset
+.venv/bin/python -m pytest tests/integration/test_fabric_api.py -q
+
+# run experiments / demos without the service stack
+.venv/bin/python scripts/run_experiment.py schwarzschild -p mass=1.0
+.venv/bin/python scripts/run_matter_demo.py     # §34 Casimir vertical path
+.venv/bin/python scripts/run_fabric_demo.py     # §36 heterogeneous fleet
+
+# API + UI in eager mode (no Redis/Postgres, synchronous execution)
+FORGE_EAGER=1 .venv/bin/uvicorn apps.api.main:app --reload
+# then open http://localhost:8000
+
+# full stack (Postgres + Redis + Celery workers + API)
+docker compose up --build
+# NOTE: if host port 8000 is taken, use:  FORGE_PORT=8100 docker compose up
+
+# database migrations (Alembic; DATABASE_URL selects backend)
+DATABASE_URL=sqlite:///./dev.db PYTHONPATH=. .venv/bin/alembic upgrade head
+# after changing a SQLAlchemy model in apps/coordinator/store.py:
+DATABASE_URL=sqlite:///./gen.db PYTHONPATH=. .venv/bin/alembic revision --autogenerate -m "msg"
+```
+
+Environment flags worth knowing: `FORGE_EAGER=1` (synchronous in-process
+execution — used by tests and no-broker dev), `DATABASE_URL` (defaults to
+`sqlite:///./forge.db`; compose uses Postgres), `EXPERIMENTS_DIR` (bundle
+output), `FORGE_DATA_DIR` (fabric CA key + artifact secret + staging),
+`FORGE_PORT` (compose host port), `FORGE_DISABLE_LOCAL_WORKER=1`.
+
+## 4. Architecture map
+
+Monorepo, dependencies flow strictly `apps → packages` (never reverse).
+Packages are pure (no service/DB imports).
+
+```
+packages/
+  forge_domain      Pydantic entities, hashing, ResultQuality taxonomy
+  forge_metrics     restricted expression parser (security boundary), YAML loader
+  forge_math        symbolic tensor pipeline + numeric grid evaluation
+  forge_validation  energy conditions + known-answer validation suites
+  forge_scoring     versioned candidate scoring (framework)
+  forge_matter      genome→phenotype compiler, materials DB, Casimir, classical
+                    models, solver funnel, mutations  (v0.2)
+  forge_fabric      worker/job/lease entities + state machines, Ed25519 CA +
+                    signed requests, enrollment tokens, scheduler, self-tests,
+                    rate limiting  (v0.3)
+apps/
+  api        FastAPI: main.py (experiments) + matter.py + fabric.py (admin) +
+             agents.py (certificate-signed agent API) + install.py (installers)
+  coordinator  runner.py (experiments), matter_runner.py, fabric_runtime.py
+               (CA, local host registration, dispatch, verification), provenance
+  agent      apps/agent/main.py (outbound-only worker agent), preflight.py
+  worker_symbolic / worker_numerical   Celery workers (legacy queue path)
+  web/static  vanilla-JS SPA (index.html, app.js, style.css)
+scripts/     run_experiment.py, run_matter_demo.py, run_fabric_demo.py,
+             agent-install.sh, agent-install.ps1
+metrics/     bundled metric definitions (minkowski, schwarzschild, alcubierre, natario)
+schemas/     JSON Schemas (metric-definition, matter-configuration, matter-campaign)
+docs/        design docs, specs, threat model, runbook, validation report, backlog
+tests/       unit / validation / convergence / integration
+```
+
+The single best doc to read next is **`ARCHITECTURE.md`** (whole platform),
+then the subsystem design docs in `docs/` (`matter-forge-design.md`,
+`worker-fabric-design.md`, `fabric-protocol.md`).
+
+## 5. Non-negotiable principles (these are the point of the project)
+
+Every change must preserve these. They are not style preferences; they are
+what makes the platform scientifically credible.
+
+1. **Established results before speculative search.** Known metrics are
+   validated against published values before novel candidates are trusted.
+2. **Fail loudly.** Never silently coerce invalid metrics, singular matrices,
+   non-convergent results, or NaN/Inf into plausible output. NaN on a grid is
+   flagged with the offending fraction, never masked or interpolated.
+3. **Explicit uncertainty.** Every result carries its epistemic status —
+   `ResultQuality` for metrics, `ConfidenceLevel` C0–C6 for matter results.
+   The platform can never self-assign C6 (experimental) and needs an
+   independent solver for C4.
+4. **Reproducibility + provenance.** Every experiment/analysis/attempt writes
+   a self-contained, checksummed bundle with source commit, dependency
+   versions, hashes, and seeds. Same spec ⇒ byte-identical symbolic artifacts
+   (tested).
+5. **Untrusted input.** Metric/config files are hostile input: they go through
+   the restricted parser (`forge_metrics.parser`) — a token-level allowlist
+   that runs before SymPy sees the string. Never `eval`, never `yaml.load`
+   (use `safe_load`).
+6. **Worker results are evidence, not verdict.** The coordinator re-verifies
+   checksums and re-runs known-answer validation before an attempt completes.
+   A worker cannot declare its own result valid or approve itself.
+7. **No hidden fallback / no aggregate-only scores.** Score vectors are stored
+   in full; Pareto, not a single fitness number.
+
+## 6. Deliberate gates — DO NOT open these without the prerequisites
+
+Two capabilities are intentionally disabled and return explicit errors. This
+is a safety/rigor decision, not an oversight. Do not wire them up casually.
+
+- **Matter Forge campaign execution** (`POST /api/v1/matter/campaigns`) returns
+  **501**, gated behind backlog items **B-2** (independent solver
+  verification), **B-5** (geodesic/tidal diagnostics), **B-7**
+  (quarantine/promotion workflow), **B-13** (worker capability enforcement),
+  **B-18** (proper energy accounting). See `docs/matter-forge-design.md` §9.
+- **Autonomous search generally.** Candidate generation stays separate from
+  validation; generated candidates never enter trusted storage without the
+  promotion path.
+
+If asked to "turn on the search" or "make it find a warp drive," push back and
+point at the gating list. That framing is explicitly out of scope.
+
+## 7. Hard-won gotchas (I hit every one of these)
+
+**Math / physics**
+- SymPy's `Matrix.inv()` (Gaussian elimination) takes **minutes to hours** on
+  warp metrics. Use adjugate + per-entry `cancel` (already in
+  `forge_math/pipeline.py`). This is why `SIMPLIFY_OP_BUDGET=40` in
+  `apps/coordinator/runner.py` — larger metrics run unsimplified.
+- Natário zero-expansion proof requires abstracting `sin`/`cos(theta)` as free
+  symbols, else `cancel` divides by `sin(theta)` and produces spurious
+  `Piecewise` on the polar axis.
+- YAML 1.1: `1.0e10` parses as a **string**; write `1.0e+10` (signed exponent).
+
+**Persistence / service**
+- **PostgreSQL JSON columns reject NaN/Inf.** Keep non-finite floats out of
+  persisted Pydantic models (use `None` + a C0/failure label). `store.py` has a
+  `_finite_json` transport guard — the real fix is upstream in the data model.
+- FastAPI startup: use `app.router.lifespan_context`, not the deprecated
+  `@app.on_event`.
+- Docker: named volumes inherit ownership from the image path — the Dockerfile
+  `chown`s `/data` for the non-root `forge` user. Bundle/CA writes fail
+  otherwise.
+
+**Fabric / agent**
+- Enrollment tokens are **hex**, not `token_urlsafe` — a leading `-` was parsed
+  as an argparse flag when passed on the CLI.
+- Artifact upload paths must be `.as_posix()` — Windows `Path.relative_to`
+  yields backslashes that break both the URL and the path allowlist.
+- The agent source **bundle must be byte-deterministic** (gzip `mtime=0`,
+  zeroed tar entry mtimes). A timestamped gzip header made the `.sha256`
+  endpoint disagree with the archive it described when the bundle rebuilt
+  per request.
+- PowerShell array ranges run backwards; never slice a maybe-single-element
+  `.Split()`. Validate `.ps1` changes with the official container:
+  `docker run --rm -v $PWD/scripts:/s:ro mcr.microsoft.com/powershell pwsh -c
+  '[System.Management.Automation.Language.Parser]::ParseFile("/s/agent-install.ps1",[ref]$null,[ref]$e); $e'`
+
+## 8. Conventions
+
+- **Tests must pass before committing.** Add tests for new behavior; the
+  validation/security suites are the safety net, keep them green.
+- **Verify against reality, not just unit tests.** Physics changes → check a
+  known published value. Fabric/installer changes → exercise against the live
+  Docker stack (and real `pwsh` for Windows). This session caught multiple
+  real bugs only in live runs.
+- **Commit style:** imperative subject, body explains *why*; end with the
+  `Co-Authored-By: Claude …` trailer. Branch off `main`; only push when asked.
+- **Docs travel with code.** When a feature lands, update the matching design
+  doc, `ARCHITECTURE.md` if structural, `docs/limitations.md` (honestly),
+  `docs/backlog.md`, `docs/validation-report.md` if it adds validated
+  behavior, and this file if a gotcha or command changes.
+- **Screenshots** live in `docs/screenshots/` (headless chromium against the
+  running UI). Sample bundles in `experiments/sample-*`.
+
+## 9. Current state (as of v0.3, 2026-07)
+
+Done and validated: the three layers above. **~148 tests pass.** The full
+stack runs in Docker; the agent installer works end-to-end on Linux (verified
+live) and is CI-verified for Windows syntax/cmdlet flow (physical-Windows run
+pending — that closes backlog F-10).
+
+What's next lives in **`docs/backlog.md`**: the B-series (platform: numerical
+Gate 3, EM path, independent solver B-2, then the campaign engine B-22 behind
+its gates) and the F-series (fabric: container runtime adapters F-5, MinIO data
+plane F-8, cross-arch verification F-9, signed agent updates F-11). Unresolved
+scientific/engineering questions are catalogued there too (U-, US-, UE-, F-U-).
+
+Read `docs/limitations.md` for the honest list of what each layer does *not*
+yet do — it is deliberately candid and should stay that way.

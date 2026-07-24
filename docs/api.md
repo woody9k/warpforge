@@ -68,5 +68,6 @@ admin authority. Full wire contract in docs/fabric-protocol.md.
 | POST | `/api/v1/agents/heartbeat`, `/inventory`, `/events`, `/self-tests/{cap}` | signed agent lifecycle |
 | GET/POST | `/api/v1/agents/offers`, `/leases/{id}/{accept\|reject\|renew}` | lease negotiation |
 | POST | `/api/v1/agents/attempts/{id}/status`, `/artifacts/authorize`, PUT `/artifacts/...` | execution + scoped artifact upload |
-| GET | `/install/agent.sh` | one-liner agent installer (coordinator URL pre-filled) |
-| GET | `/install/agent-bundle.tar.gz`, `/install/agent-bundle.sha256` | checksummed agent source bundle (allowlisted paths only — no service/DB code) |
+| GET | `/install/agent.sh` | one-liner agent installer for Linux/macOS (coordinator URL pre-filled) |
+| GET | `/install/agent.ps1` | one-liner agent installer for Windows (PowerShell; coordinator URL pre-filled) |
+| GET | `/install/agent-bundle.tar.gz`, `/install/agent-bundle.sha256` | checksummed, byte-deterministic agent source bundle (allowlisted paths only — no service/DB/CA code) |

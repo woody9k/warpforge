@@ -70,6 +70,24 @@ exists. Existing single-host use is unchanged. Design:
 [docs/fabric-protocol.md](docs/fabric-protocol.md); operations:
 [docs/fabric-runbook.md](docs/fabric-runbook.md).
 
+**Adding a worker host** is a one-liner served by the coordinator (shown on
+the Workers page with a freshly generated token). Linux / macOS:
+
+```bash
+curl -fsSL http://<coordinator>:8000/install/agent.sh | bash
+```
+
+Windows (PowerShell — native CPU worker, no WSL required):
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm http://<coordinator>:8000/install/agent.ps1 | iex"
+```
+
+The installer runs an eligibility preflight, verifies a checksummed source
+bundle, creates an isolated venv, enrolls, waits for your approval, runs
+capability self-tests, and offers to daemonize (systemd on Linux, launchd
+hint on macOS, a Scheduled Task on Windows) so the agent survives reboots.
+
 ```bash
 python scripts/run_fabric_demo.py   # §36 heterogeneous small-lab demonstration
 ```
