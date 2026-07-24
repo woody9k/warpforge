@@ -114,11 +114,19 @@ it does not yet do.
 
 ## SAGE orchestration (v0.4, foundation)
 
-S1. **Foundation only.** Only the pure `forge_sage` domain package and its
-    persistence exist so far. The model gateway, coordinator policy engine,
-    persisted research runtime, evidence/claim enforcement, MCP adapter, and
-    UI are not built yet (backlog S-1…S-8). No model is invoked and no
-    autonomous loop runs; nothing here can submit work or make a claim.
+S1. **Copilot phase only — no autonomous loop.** The domain package,
+    persistence, model gateway (S-1), policy engine, tool layer, and read-only
+    copilot API (S-2) exist. The persisted research runtime, plan execution,
+    evidence/claim enforcement, approvals, MCP adapter, and UI are not built
+    yet (S-3…S-8). SAGE can propose hypotheses and read validated records; it
+    cannot design-and-execute plans or make claims.
+S1a. **Mock model provider only.** The gateway ships with the deterministic
+    mock provider; no hosted or local model is wired (deliberate v0.1
+    decision). Everything a model "decides" in tests is scripted or canned.
+    Hosted/local providers are S-1 follow-ups behind the same interface.
+S1b. **Single-process gateway state.** The circuit breaker and provider cache
+    are per-process; multi-worker deployments each track failures
+    independently until the runtime phase centralizes reconciliation.
 S2. **Scientific history relies on runtime discipline, not schema.** Mutable
     entities (programs, hypotheses, plans, claims) upsert by id; terminal
     records are immutable (enforced in the store), but a non-terminal

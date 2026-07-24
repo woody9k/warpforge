@@ -87,13 +87,16 @@ state machines, autonomy/risk policy, budgets, the 1–6 claim ladder, evidence
 rules, tool allowlist, model-output schemas) + persistence + Alembic migration
 `afd4a495a7c7` + `sage_idempotency` ledger. Remaining, in order:
 
-* **S-1 Model gateway**: provider-neutral hosted/local/deterministic-mock
-  providers; structured-output-or-failed-ModelRun; retries, timeout, circuit
-  breaker; token/cost/model-version provenance and prompt hashes. The mock is
-  the deterministic CI path; no provider SDK type enters the domain package.
-* **S-2 Policy engine + read-only copilot**: coordinator-enforced autonomy
-  (L0–L4), risk (R0–R5), role tool allowlists, budgets, loop caps; read tools;
-  `/api/v1/sage` read endpoints + program/hypothesis creation.
+* **S-1 Model gateway** — *shipped (mock provider)*: provider-neutral gateway
+  with structured-output-or-failed-ModelRun, retries, timeout classification,
+  circuit breaker, budget gating, token/cost/model-version provenance, and
+  prompt hashes; deterministic mock is the CI path. **Remaining:** hosted and
+  local OpenAI-compatible providers behind the same interface.
+* **S-2 Policy engine + read-only copilot** — *shipped*: coordinator-enforced
+  autonomy (L0–L4), risk (R0–R5), role tool allowlists, program-status and
+  loop-cap gates; 17 read tools + planner hypothesis proposal; `/api/v1/sage`
+  with idempotent writes and the append-only `sage_tool_calls` audit
+  (migration `e9d2b6f014c8`); prompt-injection fixtures.
 * **S-3 Persisted research runtime**: `sage_runtime`/`sage_scheduler`/
   `sage_reconciler`, the OBSERVE→…→PROMOTE/BRANCH/REJECT/PAUSE/STOP loop,
   restart-safe, idempotent submission, explicit stop reasons.
