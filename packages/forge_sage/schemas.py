@@ -35,8 +35,12 @@ class PlannerOutput(BaseModel):
 class PlanStepSpec(BaseModel):
     kind: str  # "baseline" | "mutation"
     metric_hash: str | None = None
+    #: For matter steps: the id of the (allowlisted) configuration to analyze.
+    configuration_id: str | None = None
     matter_version: str | None = None
     mutation_operator: str | None = None
+    #: Component the mutation operator targets (e.g. "stack").
+    mutation_target: str | None = None
     parameters: dict[str, float] = Field(default_factory=dict)
 
 

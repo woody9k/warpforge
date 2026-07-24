@@ -205,6 +205,68 @@ def _create_hypothesis(program, args):
     return {"hypothesis_id": hyp.id}
 
 
+def _mutate_matter_configuration(program, args):
+    """Apply an allowlisted mutation operator to an allowlisted configuration.
+
+    Both allowlists fail closed: an operator or parent configuration not
+    explicitly granted by the program's policy is refused regardless of what
+    the model asked for.
+    """
+    from forge_matter import MatterConfiguration
+    from forge_matter.mutations import MutationError, mutate
+
+    parent_id = _safe_id(args["configuration_id"])
+    operator = str(args["operator"])
+    if parent_id not in program.policy.allowed_matter_versions:
+        raise ToolExecutionError(
+            f"configuration {parent_id!r} is not allowlisted for this program")
+    if operator not in program.policy.allowed_mutation_operators:
+        raise ToolExecutionError(
+            f"mutation operator {operator!r} is not allowlisted for this program")
+    parent_payload = store.load_matter_configuration(parent_id)
+    if parent_payload is None:
+        raise ToolExecutionError(f"unknown configuration {parent_id!r}")
+    parent = MatterConfiguration.model_validate(parent_payload)
+    params = {"target": args.get("target"), **args.get("parameters", {})}
+    try:
+        child = mutate(parent, operator, params, seed=int(args["seed"]),
+                       reason=str(args.get("reason", "sage plan mutation")))
+    except MutationError as exc:
+        raise ToolExecutionError(str(exc)) from exc
+    store.save_matter_configuration(child)
+    return {"configuration_id": child.id, "genome_hash": child.genome_hash,
+            "generation": child.generation}
+
+
+def _submit_matter_analysis(program, args):
+    """Run one matter analysis through the existing funnel + bundle path.
+
+    Only allowlisted configurations — or direct children created by this
+    program's own allowlisted mutations — may be analyzed.  The analysis goes
+    through the exact same ``analyze_and_bundle`` path the human-facing flow
+    uses: SAGE cannot bypass Warp Forge validation.
+    """
+    from apps.coordinator.matter_runner import analyze_and_bundle
+    from forge_matter import MatterConfiguration
+
+    config_id = _safe_id(args["configuration_id"])
+    payload = store.load_matter_configuration(config_id)
+    if payload is None:
+        raise ToolExecutionError(f"unknown configuration {config_id!r}")
+    config = MatterConfiguration.model_validate(payload)
+    allowed = program.policy.allowed_matter_versions
+    if config_id not in allowed and not (set(config.parent_ids) & set(allowed)):
+        raise ToolExecutionError(
+            f"configuration {config_id!r} is neither allowlisted nor a direct "
+            f"child of an allowlisted configuration")
+    analysis, bundle = analyze_and_bundle(
+        config, max_gate=int(args.get("max_gate", 2)), seed=int(args.get("seed", 0)))
+    store.save_matter_analysis(analysis)
+    return {"analysis_id": analysis.id, "status": analysis.status,
+            "highest_gate_completed": analysis.highest_gate_completed,
+            "bundle": bundle.name}
+
+
 _IMPLS = {
     "list_metrics": _list_metrics,
     "get_metric": _get_metric,
@@ -224,6 +286,8 @@ _IMPLS = {
     "get_budget": _get_budget,
     "get_policy": _get_policy,
     "create_hypothesis": _create_hypothesis,
+    "mutate_matter_configuration": _mutate_matter_configuration,
+    "submit_matter_analysis": _submit_matter_analysis,
 }
 
 

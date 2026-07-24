@@ -233,3 +233,102 @@ def get_policy(program_id: str) -> dict:
     program = _load_program(program_id)
     return {"autonomy": program.policy.model_dump(mode="json"),
             "model_policy": program.model_policy.model_dump(mode="json")}
+
+
+# -------------------------------------------------------------- research runs
+
+@router.post("/programs/{program_id}/runs", status_code=201)
+def start_run(program_id: str,
+              x_idempotency_key: str | None = Header(default=None)) -> dict:
+    """Start (or resume-find) the next loop iteration for an active program."""
+
+    from apps.coordinator import sage_scheduler
+    _require_key(x_idempotency_key)
+    _load_program(program_id)
+    existing = store.idempotent_object_id(program_id, x_idempotency_key)
+    if existing is not None:
+        return {"run": store.load_research_run(existing), "replayed": True}
+    try:
+        run = sage_scheduler.start_research_run(program_id)
+    except sage_scheduler.RunNotStartable as exc:
+        raise HTTPException(409, str(exc)) from exc
+    store.record_idempotent(program_id, x_idempotency_key, "research_run", run.id)
+    return {"run": run.model_dump(mode="json"), "replayed": False}
+
+
+@router.post("/runs/{run_id}/step")
+def step_run(run_id: str) -> dict:
+    """Advance a run until it blocks or terminates.  Idempotent: every side
+    effect inside the loop is guarded by the ledger, so stepping an already-
+    blocked or finished run repeats nothing."""
+
+    from apps.coordinator import sage_scheduler
+    from forge_sage import ResearchRun
+    payload = store.load_research_run(run_id)
+    if payload is None:
+        raise HTTPException(404, f"unknown research run {run_id!r}")
+    run = ResearchRun.model_validate(payload)
+    result = sage_scheduler.advance_until_blocked(run)
+    return {"run": result["run"].model_dump(mode="json"),
+            "trace": result["trace"], "waiting_for": result["waiting_for"]}
+
+
+@router.get("/runs/{run_id}")
+def get_run(run_id: str) -> dict:
+    payload = store.load_research_run(run_id)
+    if payload is None:
+        raise HTTPException(404, f"unknown research run {run_id!r}")
+    return payload
+
+
+@router.get("/programs/{program_id}/runs")
+def list_runs(program_id: str) -> list[dict]:
+    _load_program(program_id)
+    return store.research_runs_for_program(program_id)
+
+
+@router.get("/programs/{program_id}/plans")
+def list_plans(program_id: str) -> list[dict]:
+    _load_program(program_id)
+    return store.plans_for_program(program_id)
+
+
+@router.get("/programs/{program_id}/claims")
+def list_claims(program_id: str) -> list[dict]:
+    _load_program(program_id)
+    return store.claims_for_program(program_id)
+
+
+@router.get("/claims/{claim_id}")
+def get_claim(claim_id: str) -> dict:
+    """Claim detail: level, evidence (verified fields), counterevidence,
+    critiques, limitations, and what promotion still requires."""
+
+    payload = store.load_claim(claim_id)
+    if payload is None:
+        raise HTTPException(404, f"unknown claim {claim_id!r}")
+    from forge_sage import ClaimLevel, missing_requirements
+    level = ClaimLevel(payload["level"])
+    next_level = (ClaimLevel(int(level) + 1)
+                  if int(level) < int(ClaimLevel.EXPERIMENTALLY_SUPPORTED) else None)
+    return {
+        "claim": payload,
+        "evidence": store.evidence_for_claim(claim_id),
+        "critiques": store.critiques_for_target(claim_id),
+        "next_level": int(next_level) if next_level else None,
+        "missing_for_next_level": (
+            missing_requirements(next_level, {"valid_evidence_link"})
+            if next_level else []),
+    }
+
+
+@router.get("/programs/{program_id}/critiques")
+def list_critiques(program_id: str) -> list[dict]:
+    _load_program(program_id)
+    return store.critiques_for_program(program_id)
+
+
+@router.get("/programs/{program_id}/approvals")
+def list_approvals(program_id: str) -> list[dict]:
+    _load_program(program_id)
+    return store.approvals_for_program(program_id)

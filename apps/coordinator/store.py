@@ -489,6 +489,12 @@ def save_matter_analysis(analysis) -> None:
         ))
 
 
+def load_matter_analysis(analysis_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(MatterAnalysisRow, analysis_id)
+        return row.payload if row else None
+
+
 def matter_analyses_for(config_id: str) -> list[dict]:
     with session() as s:
         rows = (s.query(MatterAnalysisRow)
@@ -877,6 +883,26 @@ def critiques_for_target(target_id: str) -> list[dict]:
         return [r.payload for r in s.query(SageCritiqueRow)
                 .filter_by(target_id=target_id)
                 .order_by(SageCritiqueRow.created_at).all()]
+
+
+def load_critique(critique_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(SageCritiqueRow, critique_id)
+        return row.payload if row else None
+
+
+def critiques_for_program(program_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageCritiqueRow)
+                .filter_by(program_id=program_id)
+                .order_by(SageCritiqueRow.created_at).all()]
+
+
+def approvals_for_program(program_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageApprovalRow)
+                .filter_by(program_id=program_id)
+                .order_by(SageApprovalRow.created_at).all()]
 
 
 def save_evidence_link(link) -> None:

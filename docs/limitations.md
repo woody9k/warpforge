@@ -114,12 +114,23 @@ it does not yet do.
 
 ## SAGE orchestration (v0.4, foundation)
 
-S1. **Copilot phase only — no autonomous loop.** The domain package,
-    persistence, model gateway (S-1), policy engine, tool layer, and read-only
-    copilot API (S-2) exist. The persisted research runtime, plan execution,
-    evidence/claim enforcement, approvals, MCP adapter, and UI are not built
-    yet (S-3…S-8). SAGE can propose hypotheses and read validated records; it
-    cannot design-and-execute plans or make claims.
+S1. **Human-gated loop; observation-level claims only.** The persisted
+    research loop (S-3) and evidence/claim enforcement (S-4) exist: SAGE can
+    run the full hypothesis → plan → skeptic → approval → execute → verify →
+    claim iteration, but every iteration passes two human gates (hypothesis
+    review, plan approval) and the highest claim it can produce is level 1
+    (observation). Levels 2+ need repeat runs, convergence studies, and the
+    independent-verification path (B-2/F-9). MCP adapter and UI remain
+    unbuilt (S-5, S-8).
+S1c. **Slice executes the matter path only.** Plans are exactly
+    baseline+mutation matter analyses; `submit_geometry_experiment` is in the
+    tool registry but not wired. Multi-step campaigns, branching, and
+    concurrent plans per program are S-series follow-ons behind the campaign
+    gates.
+S1d. **Concurrent duplicate-key model spend.** Two truly simultaneous
+    identical write requests can each invoke the model once before the ledger
+    settles (the final object is still unique). A stateful claim row would
+    close this; single-coordinator deployments are unaffected in practice.
 S1a. **Mock model provider only.** The gateway ships with the deterministic
     mock provider; no hosted or local model is wired (deliberate v0.1
     decision). Everything a model "decides" in tests is scripted or canned.

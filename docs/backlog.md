@@ -97,12 +97,22 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
   loop-cap gates; 17 read tools + planner hypothesis proposal; `/api/v1/sage`
   with idempotent writes and the append-only `sage_tool_calls` audit
   (migration `e9d2b6f014c8`); prompt-injection fixtures.
-* **S-3 Persisted research runtime**: `sage_runtime`/`sage_scheduler`/
-  `sage_reconciler`, the OBSERVE→…→PROMOTE/BRANCH/REJECT/PAUSE/STOP loop,
-  restart-safe, idempotent submission, explicit stop reasons.
-* **S-4 Evidence/claim enforcement + vertical slice**: baseline+mutation run
-  end-to-end on the mock model through the existing experiment path, skeptic
-  challenge, evidence-linked level-1 claim, restart-safe replay.
+* **S-3 Persisted research runtime** — *shipped*: `sage_runtime`/`sage_scheduler`/
+  `sage_reconciler`; the full OBSERVE→…→PROMOTE/BRANCH/REJECT/PAUSE/STOP loop
+  with a DecisionRecord per transition; the idempotency ledger doubles as the
+  restart-safe resume map (no duplicate submissions); human gates for
+  hypothesis review and plan approval (hash-bound — a changed plan hash
+  invalidates approval, enforced in both the admin endpoint and the runtime);
+  immediate pause; loop caps exhaust the program; admin surface
+  (`/api/v1/sage-admin`) structurally separate from research identity.
+* **S-4 Evidence/claim enforcement + vertical slice** — *shipped*: matter
+  baseline + allowlisted mutation submitted as exactly two analyses through
+  the real funnel/bundle path; coordinator re-verifies every artifact
+  checksum, funnel status, and plan ownership (via the submission ledger)
+  before any claim; evidence-linked level-1 claim with code-enforced ladder;
+  full 15-step slice + restart/replay green in CI on the mock model.
+  **Remaining:** `submit_geometry_experiment` tool wiring (slice uses the
+  matter path), independent-verification request flow (needs B-2/F-9).
 * **S-5 MCP adapter**: tools/resources/prompts mirroring the native API; MCP
   identity never grants admin authority.
 * **S-6 Multi-model routing + quorum** for anomalies/promotions.
