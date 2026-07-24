@@ -1,0 +1,31 @@
+{
+  "kind": "matter_analysis",
+  "analysis_id": "238d29caa6954322affa47e10c6abbdc",
+  "configuration_id": "1440fd690ca841cdb4acc8242a61875c",
+  "genome_hash": "eadb50d155962acf4974dea880fc145b16b1fae6fc052b39da94c43dcd0a4e4d",
+  "phenotype_hash": "8c696dd2060afb1f019e009a5b7f4077688430b6cf2bd7bc1bb26ac0944fc759",
+  "compiler_version": "0.1.0",
+  "material_db_version": "0.1.0",
+  "funnel_version": "0.1.0",
+  "highest_gate_completed": 2,
+  "status": "completed",
+  "random_seed": 0,
+  "source_commit": "599f7cf1e0496f7b853d4e3981b5a777a4ffb513",
+  "container_image_digest": "not-containerized",
+  "dependency_versions": {
+    "sympy": "1.14.0",
+    "numpy": "2.5.1",
+    "scipy": "1.18.0",
+    "pydantic": "2.13.4",
+    "pyyaml": "6.0.3",
+    "jsonschema": "4.26.0"
+  },
+  "warnings": [
+    "stack: finite-conductivity corrections of order 5\u201315% are expected at this separation for real metals; the correction model is unavailable (extension interface 'finite_conductivity')"
+  ],
+  "artifact_checksums": {
+    "configuration.json": "22216fdcafeb77f5761c60df848c8b5230375e70fdd2fa476490eb6c4ae7085f",
+    "phenotype.json": "6df7fc984f012f9cd4286ad0d4b87c8f630b95c73cac9d76dc5e7f1cb84a90a1",
+    "analysis.json": "03472a50f62d95a08848e9b399fa1e36d697e32cbefdd246274b9cce800c2813"
+  }
+}

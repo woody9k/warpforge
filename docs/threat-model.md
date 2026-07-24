@@ -64,6 +64,20 @@ local Docker deployment — no internet-exposed workers).
   observe it.
 * NaN/Inf are never masked; convergence drift marks results unstable.
 
+### 5. Matter Forge configurations (v0.2)
+
+Matter configurations are untrusted input with the same posture as metric
+files, plus physics-integrity threats:
+
+| threat | mitigation |
+|---|---|
+| code execution via density profiles | same token-level restricted parser (`forge_metrics.parser`); adversarial payloads pinned in `tests/unit/test_matter_compiler.py` and the API integration suite |
+| structural resource abuse | JSON Schema caps: ≤64 components, ≤16 boundary systems, ≤100 000 plates, bounded dimensions; 1 MB file limit |
+| unphysical inputs laundered into results | compiler rejects superluminal rotation outright, warns above 0.01c rim speed; negative density requires an explicit research-mode flag (unsupported in v0.2.0, so it is rejected); declared densities must match the material database within 5% |
+| search mutating its own limits | mutation operators touch physics parameters only; campaign hard constraints are schema-separated and evaluated outside scoring; campaign execution is disabled entirely pending B-2/B-5/B-7/B-13/B-18 |
+| negative-energy misrepresentation | the five-part energy account and its fixed warning are part of the result *data model* — a client cannot receive the local negative density without the positive total-system context |
+| confidence laundering | C4+ cannot be assigned without the independent solver (B-2); C6 can never be self-assigned; the funnel records the highest gate completed so C2 proxies cannot masquerade as converged results |
+
 ## Explicitly out of scope for v0.1 (tracked in backlog)
 
 * Untrusted internet workers (signed manifests + quorum verification are

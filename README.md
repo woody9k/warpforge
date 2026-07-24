@@ -34,6 +34,25 @@ agreement within declared tolerances.
 * Serves a restrained browser UI: dashboard, metric library, experiment
   builder, results explorer with an energy-density heatmap.
 
+## Matter Forge (v0.2)
+
+The first major enhancement: physically parameterized configurations —
+matter, rotation, and quantum-vacuum boundaries — compiled into
+stress-energy contributions and evaluated through a staged solver funnel.
+v0.2.0 ships the parallel-plate Casimir vertical path end to end
+(literature-benchmarked: 13.0 Pa attraction at 100 nm) and the rotating
+classical-matter validation case (shell theorem exact, Lense–Thirring frame
+dragging with r⁻³ falloff and counter-rotation cancellation), plus
+versioned mutations with full lineage. Every result carries a C0–C6
+confidence label and a five-part energy account — locally negative vacuum
+energy is never shown without the positive total-system context. Search
+campaigns validate but do not execute yet; execution is explicitly gated
+(see [docs/matter-forge-design.md](docs/matter-forge-design.md) §9).
+
+```bash
+python scripts/run_matter_demo.py   # the §34 vertical-path demonstration
+```
+
 ## Quick start (Docker)
 
 ```bash
@@ -74,7 +93,8 @@ heatmap with full metadata):
 
 More: [dashboard](docs/screenshots/dashboard.png) ·
 [metric library](docs/screenshots/metrics.png) ·
-[experiment builder](docs/screenshots/builder.png)
+[experiment builder](docs/screenshots/builder.png) ·
+[Matter Forge](docs/screenshots/matter.png)
 
 ## Repository map
 

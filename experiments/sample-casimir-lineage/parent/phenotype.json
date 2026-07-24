@@ -1,0 +1,48 @@
+{
+  "compiler_version": "0.1.0",
+  "material_db_version": "0.1.0",
+  "components": [],
+  "plate_systems": [
+    {
+      "id": "stack",
+      "type": "parallel_plate_array",
+      "plate_count": 2,
+      "gap_count": 1,
+      "plate_area_m2": 0.0001,
+      "separation_m": 1e-07,
+      "plate_thickness_m": 0.0001,
+      "plate_material_id": "gold",
+      "material_model": "ideal_conductor",
+      "temperature_k": 0.0,
+      "plate_mass_kg": 0.00019320000000000003,
+      "total_plate_mass_kg": 0.00038640000000000007,
+      "total_rest_energy_j": 34727900106390.637,
+      "gap_volume_m3": 1e-11,
+      "placement": {
+        "topology": "single_stack"
+      }
+    }
+  ],
+  "observation_regions": [
+    {
+      "id": "center",
+      "type": "point",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius_m": 0.0
+    }
+  ],
+  "totals": {
+    "mass_kg": 0.00038640000000000007,
+    "rest_energy_j": 34727900106390.637,
+    "angular_momentum_z_kg_m2_s": 0,
+    "rotational_energy_j": 0
+  },
+  "approximations": [],
+  "warnings": [],
+  "constraints": {},
+  "phenotype_hash": "8c696dd2060afb1f019e009a5b7f4077688430b6cf2bd7bc1bb26ac0944fc759"
+}

@@ -259,7 +259,30 @@ structure. Workers run as non-root in containers with task time/memory
 limits. `srepr` expressions are only ever loaded from bundles written by this
 deployment's own symbolic worker.
 
-## 11. Substitution decisions (spec allows, rationale required)
+## 11. Matter Forge (v0.2)
+
+The physically parameterized configuration subsystem — full design in
+[docs/matter-forge-design.md](docs/matter-forge-design.md). Summary of its
+architectural position:
+
+* `packages/forge_matter` (entities, materials DB, genome→phenotype
+  compiler, ideal-plate Casimir module, Gate-2 classical models, staged
+  solver funnel, versioned mutation operators) — pure, no `apps` imports.
+* `apps/coordinator/matter_runner.py` — funnel execution + the same
+  checksummed bundle contract as metric experiments (`matter-*` bundles).
+* `apps/api/matter.py` — `/api/v1/matter/*` router; Gates 0–2 run inline
+  (sub-second analytics), Gate 3+ and campaign execution return explicit
+  `not_implemented`/501 responses gated on backlog items B-2, B-5, B-7,
+  B-13, B-18.
+* Persistence: `matter_configurations` + `matter_analyses` tables (Alembic
+  revision `e31bc27bcb6c`), full lineage via `parent_ids` + mutation
+  history.
+* Confidence classification C0–C6 on every contribution and effect; the
+  five-part energy account (local vacuum / integrated vacuum / rest /
+  support / total) is embedded in every result that reports a negative
+  local quantity.
+
+## 12. Substitution decisions (spec allows, rationale required)
 
 | spec suggestion | v0.1 choice | rationale |
 |---|---|---|

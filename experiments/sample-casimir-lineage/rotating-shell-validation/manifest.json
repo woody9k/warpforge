@@ -1,0 +1,32 @@
+{
+  "kind": "matter_analysis",
+  "analysis_id": "d79235ef1bfa49099c54be2e2bb7d8e9",
+  "configuration_id": "ae6db57fb17d4275bfba6ee0bd077635",
+  "genome_hash": "577b2b84fc52c7a6e88f3a70f2a91e7cf7b9dd59b23a7d1fd3b5c964959545fe",
+  "phenotype_hash": "2d13f79eff4a7a6057f45287c7e5fbc916aa4a0721ca480d79467f9783a8a594",
+  "compiler_version": "0.1.0",
+  "material_db_version": "0.1.0",
+  "funnel_version": "0.1.0",
+  "highest_gate_completed": 2,
+  "status": "completed",
+  "random_seed": 0,
+  "source_commit": "599f7cf1e0496f7b853d4e3981b5a777a4ffb513",
+  "container_image_digest": "not-containerized",
+  "dependency_versions": {
+    "sympy": "1.14.0",
+    "numpy": "2.5.1",
+    "scipy": "1.18.0",
+    "pydantic": "2.13.4",
+    "pyyaml": "6.0.3",
+    "jsonschema": "4.26.0"
+  },
+  "warnings": [
+    "center/frame_dragging_rate_rad_s: thin-shell interior formula 4GM\u03c9/(3c\u00b2R); uniform inside the shell",
+    "axial_3m/frame_dragging_rate_rad_s: exterior Lense\u2013Thirring dipole from net J; valid far from the source distribution"
+  ],
+  "artifact_checksums": {
+    "configuration.json": "0dd1291ad8217c877c6308043da8e07b9848c0bc07ca024eb1470bb906dda5a4",
+    "phenotype.json": "76ae0f7435cfe0c3669281ed87afe4f52ae120fe22bf293ee4e2db849a9cee22",
+    "analysis.json": "f12a1ddf63dc4bbe824742f16a64db5a7d26d8418f699b36103269dd4645a6e2"
+  }
+}

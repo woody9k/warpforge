@@ -2,6 +2,37 @@
 
 Ordered within each tier. IDs are stable for cross-referencing.
 
+> **Matter Forge search gating.** Campaign execution
+> (`/api/v1/matter/campaigns/{id}/start`) stays disabled until **B-2**
+> (independent solver verification), **B-5** (geodesic + tidal
+> diagnostics), **B-7** (quarantine/promotion workflow), **B-13** (worker
+> capability enforcement), and **B-18** (proper-volume energy accounting)
+> are complete. The API enforces this with 501 responses; see
+> docs/matter-forge-design.md §9.
+
+## Matter Forge tier (v0.2.x)
+
+* **B-18 Proper energy-accounting conventions**: five-part account shipped
+  in v0.2.0 (SI, flat background); remaining work is proper-volume
+  integration on curved backgrounds and the ADM/Bondi question (U-4).
+* **B-19 Gate 3 numerical field evaluation**: stress-energy grids for
+  arbitrary component arrangements (reusing `forge_math.numeric`),
+  weak-field metric perturbations, predicted instrument responses (§20
+  instrument models), resolution studies → C3.
+* **B-20 Electromagnetic path** (Milestone 3): analytical solenoid/toroid/
+  plate models, Maxwell stress contributions, stored-energy and cooling
+  estimates; numerical backend decision (UE-1/UE-2).
+* **B-21 Casimir extended models**: finite conductivity (plasma/Drude),
+  finite temperature, layered materials — each with its own
+  literature-benchmark suite before exposure.
+* **B-22 Campaign engine** (Milestones 5–6): grid/random strategies first,
+  lineage-aware population management, Pareto fronts, motif tracking,
+  human-guided branching. Blocked on the gating items above.
+* **B-23 Geometry matching** (Milestone 7): target stress-energy import
+  from Geometry Forge, weighted mismatch scoring.
+* **B-24 3D configuration preview** in the web UI (component geometry,
+  observation regions, gap structures).
+
 ## Tier 1 — trust and depth (next)
 
 * **B-1 Numeric Kretschmann + curvature maps** for warp metrics (lambdify the

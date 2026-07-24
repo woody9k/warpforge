@@ -1,0 +1,72 @@
+{
+  "compiler_version": "0.1.0",
+  "material_db_version": "0.1.0",
+  "components": [
+    {
+      "id": "shell",
+      "shape_type": "spherical_shell",
+      "shape": {
+        "type": "spherical_shell",
+        "outer_radius_m": 1.0,
+        "thickness_m": 0.02
+      },
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "volume_m3": 0.2463343743630784,
+      "mean_density_kg_m3": 8000.0,
+      "density_source": "material_database:0.1.0",
+      "mass_kg": 1970.674994904627,
+      "rest_energy_j": 1.7711543572776852e+20,
+      "inertia_note": "thick spherical shell, exact I",
+      "motion": "rotation",
+      "angular_velocity_rad_s": 50.0,
+      "moment_of_inertia_kg_m2": 1287.8580007930927,
+      "angular_momentum_kg_m2_s": 64392.90003965464,
+      "rim_speed_m_s": 50.0,
+      "rotational_energy_j": 1609822.5009913659,
+      "hoop_stress_pa": 20000000.0,
+      "hoop_stress_note": "thin-ring approximation sigma = rho w^2 R^2",
+      "safety_factor_required": 2.0,
+      "material_id": "steel_304",
+      "tensile_strength_pa": 515000000.0
+    }
+  ],
+  "plate_systems": [],
+  "observation_regions": [
+    {
+      "id": "center",
+      "type": "point",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius_m": 0.0
+    },
+    {
+      "id": "axial_3m",
+      "type": "point",
+      "position": [
+        0.0,
+        0.0,
+        3.0
+      ],
+      "radius_m": 0.0
+    }
+  ],
+  "totals": {
+    "mass_kg": 1970.674994904627,
+    "rest_energy_j": 1.7711543572776852e+20,
+    "angular_momentum_z_kg_m2_s": 64392.90003965464,
+    "rotational_energy_j": 1609822.5009913659
+  },
+  "approximations": [
+    "shell: hoop stress via thin-ring approximation"
+  ],
+  "warnings": [],
+  "constraints": {},
+  "phenotype_hash": "2d13f79eff4a7a6057f45287c7e5fbc916aa4a0721ca480d79467f9783a8a594"
+}

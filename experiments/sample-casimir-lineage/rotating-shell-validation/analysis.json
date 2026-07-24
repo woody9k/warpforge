@@ -1,0 +1,178 @@
+{
+  "id": "d79235ef1bfa49099c54be2e2bb7d8e9",
+  "configuration_id": "ae6db57fb17d4275bfba6ee0bd077635",
+  "genome_hash": "577b2b84fc52c7a6e88f3a70f2a91e7cf7b9dd59b23a7d1fd3b5c964959545fe",
+  "phenotype_hash": "2d13f79eff4a7a6057f45287c7e5fbc916aa4a0721ca480d79467f9783a8a594",
+  "compiler_version": "0.1.0",
+  "material_db_version": "0.1.0",
+  "highest_gate_completed": 2,
+  "gates": [
+    {
+      "gate": 0,
+      "name": "schema_and_topology",
+      "status": "passed",
+      "checks": [
+        {
+          "name": "compile",
+          "passed": true,
+          "detail": "phenotype hash 2d13f79eff4a",
+          "hard": true
+        }
+      ],
+      "warnings": [],
+      "duration_s": 8.674198761582375e-05
+    },
+    {
+      "gate": 1,
+      "name": "engineering_sanity",
+      "status": "passed",
+      "checks": [
+        {
+          "name": "total_mass",
+          "passed": true,
+          "detail": "1971 kg (no constraint)",
+          "hard": false
+        },
+        {
+          "name": "hoop_stress:shell",
+          "passed": true,
+          "detail": "\u03c3 \u2248 2e+07 Pa vs tensile/2 = 2.575e+08 Pa (steel_304, thin-ring approx)",
+          "hard": true
+        }
+      ],
+      "warnings": [],
+      "duration_s": 8.0460449680686e-06
+    },
+    {
+      "gate": 2,
+      "name": "fast_physical_approximations",
+      "status": "flagged",
+      "checks": [],
+      "warnings": [
+        "center/frame_dragging_rate_rad_s: thin-shell interior formula 4GM\u03c9/(3c\u00b2R); uniform inside the shell",
+        "axial_3m/frame_dragging_rate_rad_s: exterior Lense\u2013Thirring dipole from net J; valid far from the source distribution"
+      ],
+      "duration_s": 0.00017301004845649004
+    }
+  ],
+  "contributions": [
+    {
+      "id": "a0ff79ae939d4f6a9b0d2a3bef465b51",
+      "source_component_id": "shell",
+      "contribution_type": "matter",
+      "tensor_form": "dust: covariant T_00 = rho c^2 (orthonormal rest frame, -+++), pressure terms unmodeled at Gate 2",
+      "tensor_diag_si_j_m3": [
+        7.190041429894541e+20,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "coordinate_frame": "apparatus_rest_frame_cartesian",
+      "units": "SI (J/m^3)",
+      "geometrized_conversion_factor": 8.262717639698037e-45,
+      "spatial_support": {
+        "component": "shell",
+        "volume_m3": 0.2463343743630784
+      },
+      "approximation": "mean-density dust; motion energy tracked separately",
+      "confidence": 2,
+      "warnings": []
+    },
+    {
+      "id": "9e4765076bbe4a3999349a9303cdae10",
+      "source_component_id": "shell",
+      "contribution_type": "motion",
+      "tensor_form": "rotational kinetic energy (integrated scalar at Gate 2; full T^0_i arrives with Gate 3 grids)",
+      "tensor_diag_si_j_m3": null,
+      "coordinate_frame": "apparatus_rest_frame_cartesian",
+      "units": "SI (J/m^3)",
+      "geometrized_conversion_factor": null,
+      "spatial_support": {
+        "component": "shell",
+        "rotational_energy_j": 1609822.5009913659,
+        "angular_momentum_kg_m2_s": 64392.90003965464
+      },
+      "approximation": "rigid rotation",
+      "confidence": 2,
+      "warnings": []
+    }
+  ],
+  "effects": [
+    {
+      "observation_region_id": "center",
+      "effect": "newtonian_g_m_s2",
+      "value": 0.0,
+      "units": "m/s^2",
+      "model": "newtonian_analytic@0.1.0",
+      "confidence": 2,
+      "warnings": []
+    },
+    {
+      "observation_region_id": "axial_3m",
+      "effect": "newtonian_g_m_s2",
+      "value": 1.4614306798324391e-08,
+      "units": "m/s^2",
+      "model": "newtonian_analytic@0.1.0",
+      "confidence": 2,
+      "warnings": []
+    },
+    {
+      "observation_region_id": "center",
+      "effect": "frame_dragging_rate_rad_s",
+      "value": 9.756365567004246e-23,
+      "units": "rad/s",
+      "model": "lense_thirring_shell_interior@0.1.0",
+      "confidence": 2,
+      "warnings": [
+        "thin-shell interior formula 4GM\u03c9/(3c\u00b2R); uniform inside the shell"
+      ]
+    },
+    {
+      "observation_region_id": "axial_3m",
+      "effect": "frame_dragging_rate_rad_s",
+      "value": 3.542162932502319e-24,
+      "units": "rad/s",
+      "model": "lense_thirring_dipole@0.1.0",
+      "confidence": 2,
+      "warnings": [
+        "exterior Lense\u2013Thirring dipole from net J; valid far from the source distribution"
+      ]
+    }
+  ],
+  "energy_account": {
+    "local_min_energy_density_j_m3": null,
+    "integrated_vacuum_energy_j": 0.0,
+    "apparatus_rest_energy_j": 1.7711543572776852e+20,
+    "support_energy_j": 1609822.5009913659,
+    "total_system_energy_j": 1.7711543572777012e+20,
+    "vacuum_reference": "free_space",
+    "warning": "A locally negative renormalized vacuum-energy density does not imply that the complete apparatus has negative total mass-energy."
+  },
+  "scores": {
+    "effect": {
+      "max_frame_dragging_rate_rad_s": 9.756365567004246e-23,
+      "min_vacuum_energy_density_j_m3": 0.0,
+      "integrated_vacuum_energy_j": 0.0
+    },
+    "cost": {
+      "total_mass_kg": 1970.674994904627,
+      "stored_energy_j": 1609822.5009913659
+    },
+    "buildability": {},
+    "safety": {
+      "min_stress_margin": 12.875
+    },
+    "confidence_floor": 2,
+    "novelty": {},
+    "scoring_function_version": "matter-0.1.0"
+  },
+  "status": "completed",
+  "error": null,
+  "random_seed": 0,
+  "warnings": [
+    "center/frame_dragging_rate_rad_s: thin-shell interior formula 4GM\u03c9/(3c\u00b2R); uniform inside the shell",
+    "axial_3m/frame_dragging_rate_rad_s: exterior Lense\u2013Thirring dipole from net J; valid far from the source distribution"
+  ],
+  "created_at": "2026-07-24T05:47:03.028472Z",
+  "completed_at": "2026-07-24T05:47:03.028763Z"
+}

@@ -8,12 +8,13 @@
 </head>
 <body>
 <header>
-  <h1>Metric Forge <span class="version">v0.1</span></h1>
+  <h1>Metric Forge <span class="version">v0.2</span></h1>
   <nav>
     <button data-view="dashboard" class="active">Dashboard</button>
     <button data-view="metrics">Metric Library</button>
     <button data-view="builder">Experiment Builder</button>
     <button data-view="results">Results Explorer</button>
+    <button data-view="matter">Matter</button>
   </nav>
 </header>
 
@@ -75,6 +76,29 @@
     <div id="r-viz-meta" class="viz-meta"></div>
     <canvas id="r-heatmap" width="560" height="480"></canvas>
     <div id="r-warnings"></div>
+  </section>
+  <section id="view-matter" class="view hidden">
+    <h2>Matter Forge</h2>
+    <p class="viz-meta">Physically parameterized configurations → stress-energy →
+      predicted effects. Gates 0–2 (schema, engineering, fast physics) are live;
+      gates 3–5 and search campaigns are explicitly gated — see docs/matter-forge-design.md.</p>
+
+    <h3>Casimir analyzer (ideal parallel plates, T = 0)</h3>
+    <form id="casimir-form">
+      <label>Separation (m) <input id="cz-sep" type="text" value="1e-7"></label>
+      <label>Plate area (m²) <input id="cz-area" type="text" value="1e-4"></label>
+      <label>Plates <input id="cz-count" type="number" value="2" min="2"></label>
+      <label>Temperature (K) <input id="cz-temp" type="text" value="0"></label>
+      <button type="submit">Analyze</button>
+    </form>
+    <div id="cz-result"></div>
+
+    <h3>Configurations</h3>
+    <button id="mc-demo">Create demo plate stack</button>
+    <table id="mc-list"><thead>
+      <tr><th>id</th><th>name</th><th>gen</th><th>state</th><th>actions</th></tr>
+    </thead><tbody></tbody></table>
+    <div id="mc-detail"></div>
   </section>
 </main>
 <footer>

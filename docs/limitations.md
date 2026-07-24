@@ -41,6 +41,26 @@ it does not yet do.
    adding one without a validation suite would violate the platform's own
    trust rules.
 
+## Matter Forge (v0.2.0)
+
+16. **Casimir is ideal-conductor T=0 only.** Finite conductivity (5–15%
+    corrections at sub-µm gaps), finite temperature, roughness, and every
+    cavity geometry return `model_unavailable` rather than numbers.
+    Sub-10 nm separations are classified `speculative`.
+17. **Gate 2 classical models are analytic proxies (C2 ceiling)**:
+    mean-density dust, thin-ring hoop stress, Lense–Thirring dipole/shell
+    formulas. Off-axis near-field torus gravity is *omitted and flagged*
+    (NaN) rather than approximated. Full T^0_i momentum-density grids,
+    geodesics, and tidal tensors arrive with Gate 3 (B-19/B-5).
+18. **No EM path yet** — electromagnetic systems are schema-reserved and
+    rejected by the compiler (B-20).
+19. **Search does not run.** Mutation, lineage, and comparison are
+    implemented and tested; campaign execution is disabled behind the
+    gating items (B-2, B-5, B-7, B-13, B-18) and returns 501.
+20. **Graded densities use a spherically symmetric volume-weighted mean**
+    for mass/inertia — recorded in every phenotype's approximations list;
+    per-point density fields arrive with Gate 3 grids.
+
 ## Engineering
 
 10. **SQLite for local dev vs PostgreSQL in Docker** — schema is identical

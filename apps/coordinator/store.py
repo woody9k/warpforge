@@ -91,6 +91,29 @@ class WorkerRow(Base):
     last_seen = Column(DateTime, nullable=False)
 
 
+class MatterConfigurationRow(Base):
+    __tablename__ = "matter_configurations"
+    id = Column(String(64), primary_key=True)
+    name = Column(String(64), nullable=False, index=True)
+    genome_hash = Column(String(64), nullable=False, index=True)
+    phenotype_hash = Column(String(64), nullable=True)
+    generation = Column(Integer, nullable=False, default=0)
+    parent_ids = Column(JSON, nullable=False, default=list)
+    validation_state = Column(String(16), nullable=False, index=True)
+    payload = Column(JSON, nullable=False)       # full MatterConfiguration dump
+    created_at = Column(DateTime, nullable=False)
+
+
+class MatterAnalysisRow(Base):
+    __tablename__ = "matter_analyses"
+    id = Column(String(64), primary_key=True)
+    configuration_id = Column(String(64), nullable=False, index=True)
+    status = Column(String(32), nullable=False, index=True)
+    highest_gate_completed = Column(Integer, nullable=False, default=-1)
+    payload = Column(JSON, nullable=False)       # full MatterAnalysis dump
+    created_at = Column(DateTime, nullable=False)
+
+
 _engine = None
 _SessionLocal = None
 
@@ -120,6 +143,22 @@ def session() -> Session:
 
 # ------------------------------------------------------------- persistence
 
+def _finite_json(obj):
+    """Replace non-finite floats (NaN/±Inf) with None for JSON columns.
+
+    PostgreSQL's json type rejects them. This is a *transport* concern only:
+    bundles preserve the raw values, and invalid numbers are already flagged
+    semantically (C0 confidence, warnings) before they reach persistence.
+    """
+    if isinstance(obj, float) and (obj != obj or obj in (float("inf"), float("-inf"))):
+        return None
+    if isinstance(obj, dict):
+        return {k: _finite_json(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_finite_json(v) for v in obj]
+    return obj
+
+
 def save_experiment(exp: Experiment) -> None:
     with session() as s:
         row = s.get(ExperimentRow, exp.id)
@@ -131,7 +170,7 @@ def save_experiment(exp: Experiment) -> None:
         row.metric_version = exp.metric_version
         row.metric_hash = exp.metric_hash
         row.status = exp.status.value
-        row.spec = dump
+        row.spec = _finite_json(dump)
         row.spec_hash = exp.spec_hash()
         row.error = exp.error
         row.started_at = exp.started_at.replace(tzinfo=None) if exp.started_at else None
@@ -143,7 +182,7 @@ def save_results(results: list[ComputationResult], validations: list[ValidationR
         for r in results:
             s.merge(ComputationResultRow(
                 id=r.id, experiment_id=r.experiment_id, result_type=r.result_type,
-                quality=r.quality.value, payload=r.model_dump(mode="json"),
+                quality=r.quality.value, payload=_finite_json(r.model_dump(mode="json")),
                 created_at=r.created_at.replace(tzinfo=None),
             ))
         for v in validations:
@@ -151,7 +190,7 @@ def save_results(results: list[ComputationResult], validations: list[ValidationR
                 id=v.id, experiment_id=v.experiment_id,
                 validation_type=v.validation_type, status=v.status.value,
                 residual=None if v.residual is None or v.residual != v.residual else v.residual,
-                payload=v.model_dump(mode="json"),
+                payload=_finite_json(v.model_dump(mode="json")),
                 created_at=v.created_at.replace(tzinfo=None),
             ))
 
@@ -198,6 +237,68 @@ def update_status(experiment_id: str, status: ExperimentStatus, error: str | Non
             if error:
                 spec["error"] = error
             row.spec = spec
+
+
+# ------------------------------------------------------------ matter forge
+
+def save_matter_configuration(config) -> None:
+    """Persist a forge_matter MatterConfiguration (pydantic model)."""
+    with session() as s:
+        s.merge(MatterConfigurationRow(
+            id=config.id, name=config.name, genome_hash=config.genome_hash,
+            phenotype_hash=config.phenotype_hash or None,
+            generation=config.generation, parent_ids=config.parent_ids,
+            validation_state=config.validation_state.value,
+            payload=_finite_json(config.model_dump(mode="json")),
+            created_at=config.created_at.replace(tzinfo=None),
+        ))
+
+
+def load_matter_configuration(config_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(MatterConfigurationRow, config_id)
+        return row.payload if row else None
+
+
+def list_matter_configurations(limit: int = 100) -> list[dict]:
+    with session() as s:
+        rows = (s.query(MatterConfigurationRow)
+                .order_by(MatterConfigurationRow.created_at.desc())
+                .limit(limit).all())
+        return [{
+            "id": r.id, "name": r.name, "genome_hash": r.genome_hash,
+            "generation": r.generation, "parent_ids": r.parent_ids,
+            "validation_state": r.validation_state,
+            "created_at": r.created_at.isoformat(),
+        } for r in rows]
+
+
+def matter_children(config_id: str) -> list[dict]:
+    with session() as s:
+        rows = s.query(MatterConfigurationRow).all()
+        return [{"id": r.id, "generation": r.generation,
+                 "mutations": [m.get("operator") for m in
+                               r.payload.get("mutation_history", [])]}
+                for r in rows if config_id in (r.parent_ids or [])]
+
+
+def save_matter_analysis(analysis) -> None:
+    with session() as s:
+        s.merge(MatterAnalysisRow(
+            id=analysis.id, configuration_id=analysis.configuration_id,
+            status=analysis.status,
+            highest_gate_completed=analysis.highest_gate_completed,
+            payload=_finite_json(analysis.model_dump(mode="json")),
+            created_at=analysis.created_at.replace(tzinfo=None),
+        ))
+
+
+def matter_analyses_for(config_id: str) -> list[dict]:
+    with session() as s:
+        rows = (s.query(MatterAnalysisRow)
+                .filter_by(configuration_id=config_id)
+                .order_by(MatterAnalysisRow.created_at.desc()).all())
+        return [r.payload for r in rows]
 
 
 def heartbeat_worker(worker_id: str, kind: str, capabilities: dict) -> None:

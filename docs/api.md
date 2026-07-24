@@ -24,3 +24,24 @@ running; the JSON schema is at `/openapi.json`. Summary:
 Conventions: JSON only; long-running work is always asynchronous (202 +
 poll); every response that carries numbers is traceable to a bundle;
 `x-trace-id` response header on every request.
+
+## Matter Forge endpoints (v0.2)
+
+| method | path | purpose |
+|---|---|---|
+| GET | `/api/v1/matter/materials` | versioned, sourced material database |
+| GET | `/api/v1/matter/instruments` | instrument models (all scheduled; honest about it) |
+| GET | `/api/v1/matter/casimir/models` | registered vacuum models and availability |
+| POST | `/api/v1/matter/casimir/analyze` | direct ideal-plate calculation with energy account |
+| POST | `/api/v1/matter/configurations` | store a genome (draft/quarantined) |
+| GET | `/api/v1/matter/configurations[/{id}]` | list / fetch |
+| POST | `/api/v1/matter/configurations/{id}/validate` | Gate-0 static validation |
+| POST | `/api/v1/matter/configurations/{id}/compile` | genome → phenotype (deterministic hash) |
+| POST | `/api/v1/matter/configurations/{id}/simulate` | funnel Gates 0–2 inline; Gate 3+ rejected explicitly |
+| GET | `/api/v1/matter/configurations/{id}/stress-energy` | component-level contributions + energy account |
+| POST | `/api/v1/matter/configurations/{id}/mutate` | versioned operator, seeded, lineage-recorded |
+| POST | `/api/v1/matter/configurations/{id}/branch` | clone as a new lineage node |
+| GET | `/api/v1/matter/configurations/{id}/lineage` | ancestors, children, mutation history |
+| GET | `/api/v1/matter/configurations/{id}/compare-parent` | effect/account deltas vs parent |
+| POST | `/api/v1/matter/campaigns` | schema-validates, then 501: execution gated (B-2/B-5/B-7/B-13/B-18) |
+| GET | `/api/v1/matter/campaigns` | empty list + gating status |
