@@ -9,8 +9,11 @@ dispatch table below refuses names outside that registry by construction.
 
 Read tools return JSON-safe dicts of *references and validated records* — the
 model sees record IDs and validated content, never filesystem paths it can
-roam or secrets.  The only write tool in this phase is ``create_hypothesis``
-(planner); plan/submission/claim writes arrive with the runtime (S-3/S-4).
+roam or secrets.  Write tools: ``create_hypothesis`` (planner) plus the
+runtime's execution pair ``mutate_matter_configuration`` /
+``submit_matter_analysis`` (designer, L1+, allowlists fail closed).  Write
+tools accept caller-reserved ids so the runtime's ledger can be written
+*before* the side effect and crashed submissions complete idempotently.
 """
 
 from __future__ import annotations
@@ -233,6 +236,8 @@ def _mutate_matter_configuration(program, args):
                        reason=str(args.get("reason", "sage plan mutation")))
     except MutationError as exc:
         raise ToolExecutionError(str(exc)) from exc
+    if args.get("child_id"):
+        child.id = _safe_id(args["child_id"])  # caller-reserved (ledger-first)
     store.save_matter_configuration(child)
     return {"configuration_id": child.id, "genome_hash": child.genome_hash,
             "generation": child.generation}
@@ -259,8 +264,10 @@ def _submit_matter_analysis(program, args):
         raise ToolExecutionError(
             f"configuration {config_id!r} is neither allowlisted nor a direct "
             f"child of an allowlisted configuration")
+    reserved = _safe_id(args["analysis_id"]) if args.get("analysis_id") else None
     analysis, bundle = analyze_and_bundle(
-        config, max_gate=int(args.get("max_gate", 2)), seed=int(args.get("seed", 0)))
+        config, max_gate=int(args.get("max_gate", 2)),
+        seed=int(args.get("seed", 0)), analysis_id=reserved)
     store.save_matter_analysis(analysis)
     return {"analysis_id": analysis.id, "status": analysis.status,
             "highest_gate_completed": analysis.highest_gate_completed,

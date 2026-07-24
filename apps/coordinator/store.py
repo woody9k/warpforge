@@ -999,6 +999,18 @@ def search_sage_memory(program_id: str, query: str, limit: int = 20) -> list[dic
     return out[:limit]
 
 
+def ledger_keys_for_object(program_id: str, object_id: str) -> list[str]:
+    """Every idempotency-ledger key that maps to ``object_id`` in a program.
+
+    Used by evidence verification to re-prove that an artifact was produced by
+    one of this program's own submissions (reverse ownership lookup).
+    """
+    with session() as s:
+        return [r.idempotency_key for r in
+                s.query(SageIdempotencyRow)
+                .filter_by(program_id=program_id, object_id=object_id).all()]
+
+
 def idempotent_object_id(program_id: str, key: str) -> str | None:
     """Return the object id a prior write recorded for ``key``, if any."""
     with session() as s:

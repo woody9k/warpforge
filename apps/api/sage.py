@@ -311,10 +311,17 @@ def get_claim(claim_id: str) -> dict:
     level = ClaimLevel(payload["level"])
     next_level = (ClaimLevel(int(level) + 1)
                   if int(level) < int(ClaimLevel.EXPERIMENTALLY_SUPPORTED) else None)
+    evidence = store.evidence_for_claim(claim_id)
+    # Critiques attach to the claim itself AND to the artifacts its evidence
+    # cites (plan/result critiques) — the skeptic's record travels with the
+    # claim, not just with the object it originally targeted.
+    critique_targets = [claim_id] + sorted({e["source_id"] for e in evidence})
+    critiques = [c for target in critique_targets
+                 for c in store.critiques_for_target(target)]
     return {
         "claim": payload,
-        "evidence": store.evidence_for_claim(claim_id),
-        "critiques": store.critiques_for_target(claim_id),
+        "evidence": evidence,
+        "critiques": critiques,
         "next_level": int(next_level) if next_level else None,
         "missing_for_next_level": (
             missing_requirements(next_level, {"valid_evidence_link"})

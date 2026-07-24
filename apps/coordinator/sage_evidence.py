@@ -120,13 +120,25 @@ def verify_evidence_link(program: ResearchProgram, link: EvidenceLink) -> None:
     """Re-verify a persisted link from scratch (used before any promotion).
 
     Never trusts the stored fields: ownership, existence, status, and the
-    manifest checksum are all re-derived and compared.
+    manifest checksum are all re-derived and compared.  Ownership is re-proven
+    from the ledger — the analysis must be one this program's own plan
+    submission registered, so a link cannot smuggle foreign work in through a
+    valid-looking bundle.
     """
 
     if link.program_id != program.id:
         raise EvidenceError("evidence link belongs to a different program")
     if link.source_type != "matter_analysis":
         raise EvidenceError(f"unknown evidence source type {link.source_type!r}")
+    keys = store.ledger_keys_for_object(program.id, link.source_id)
+    if not any(k.startswith("plan:") and ":analysis:" in k for k in keys):
+        raise EvidenceError(
+            f"analysis {link.source_id!r} was not submitted by any plan of "
+            f"program {program.id!r} (ownership check failed)")
+    record = store.load_matter_analysis(link.source_id)
+    if record is None or record.get("status") != "completed":
+        raise EvidenceError(
+            f"analysis {link.source_id!r} is missing or not 'completed'")
     bundle = _bundle_dir(link.source_id)
     verify_bundle(link.source_id)
     actual = file_checksum(bundle / "manifest.json")

@@ -36,6 +36,7 @@ from apps.coordinator.sage_tools import ToolExecutionError, call_tool
 from forge_domain.entities import content_hash, new_id, utcnow
 from forge_sage import (
     ApprovalRequest,
+    BudgetExceeded,
     Claim,
     ClaimLevel,
     Critique,
@@ -44,6 +45,7 @@ from forge_sage import (
     EvidenceRelationship,
     ExperimentPlan,
     Hypothesis,
+    IllegalTransition,
     ResearchProgram,
     ResearchRun,
     Role,
@@ -144,8 +146,13 @@ def _h_observe(run: ResearchRun, program: ResearchProgram):
 
 
 def _h_hypothesize(run: ResearchRun, program: ResearchProgram):
-    existing = _pointer(run, "hypothesis")
-    if existing is None:
+    # Reserve the hypothesis id in the ledger BEFORE any model budget is
+    # spent; a crash between the model call and creation resumes by
+    # completing under the same reserved id.
+    hyp_id = _pointer(run, "hypothesis")
+    if hyp_id is None:
+        hyp_id = _set_pointer(run, "hypothesis", "hypothesis", new_id())
+    if store.load_hypothesis(hyp_id) is None:
         decision = authorize(program, Role.PLANNER, "create_hypothesis")
         if not decision.allowed:
             return R.STOP, f"policy denied hypothesis creation: {decision.reason}"
@@ -160,12 +167,10 @@ def _h_hypothesize(run: ResearchRun, program: ResearchProgram):
             program, Role.PLANNER, context, research_run_id=run.id)
         if model_run.status.value != "succeeded":
             return R.STOP, f"planner model run {model_run.status.value}: {model_run.error}"
-        reserved = new_id()
-        effective = _set_pointer(run, "hypothesis", "hypothesis", reserved)
         result = call_tool(program, Role.PLANNER, "create_hypothesis",
                            {"planner_output": model_run.structured_output,
                             "model_run_id": model_run.id,
-                            "hypothesis_id": effective},
+                            "hypothesis_id": hyp_id},
                            model_run_id=model_run.id)
         _decide(run, DecisionType.PROPOSE_HYPOTHESIS,
                 "planner proposed hypothesis", model_run_id=model_run.id,
@@ -243,7 +248,8 @@ def _h_critique_plan(run: ResearchRun, program: ResearchProgram):
     plan = _load_plan(run)
     if plan is None:
         return R.STOP, "plan pointer lost"
-    if _pointer(run, "critique:plan") is None:
+    critique_id = _pointer(run, "critique:plan")
+    if critique_id is None:
         model_run, program = sage_gateway.invoke_role(
             program, Role.SKEPTIC,
             {"plan_rationale": plan.rationale,
@@ -265,16 +271,25 @@ def _h_critique_plan(run: ResearchRun, program: ResearchProgram):
                                    if out["findings"] else ""),
             creator_model_run_id=model_run.id)
         store.save_critique(critique)
-        _set_pointer(run, "critique:plan", "critique", critique.id)
+        critique_id = _set_pointer(run, "critique:plan", "critique", critique.id)
         _decide(run, DecisionType.CRITIQUE_PLAN,
                 f"skeptic verdict: {out['verdict']}", model_run_id=model_run.id,
                 action=critique.id)
-        if out["verdict"] == "veto":
-            # A vetoed plan is superseded; the loop ends this iteration as a
-            # durable negative result rather than silently redesigning.
+
+    # The veto check runs on BOTH the fresh and the crash-resume path: the
+    # persisted critique is the authority, so a restart after the critique was
+    # recorded (but before the state moved) cannot skip a veto.
+    critique_payload = store.load_critique(critique_id)
+    if critique_payload is None:
+        return R.STOP, "plan critique pointer lost"
+    if critique_payload["severity"] == "veto":
+        # A vetoed plan is superseded; the loop ends this iteration as a
+        # durable negative result rather than silently redesigning.  The
+        # transition is guarded for resume (the plan may already be superseded).
+        if plan.status == PlanStatus.DRAFT:
             plan.status = transition(plan.status, PlanStatus.SUPERSEDED)
             store.save_plan(plan)
-            return R.STOP, f"skeptic vetoed plan: {critique.statement}"
+        return R.STOP, f"skeptic vetoed plan: {critique_payload['statement']}"
     return R.POLICY_CHECK, "plan critiqued"
 
 
@@ -346,33 +361,38 @@ def _h_execute(run: ResearchRun, program: ResearchProgram):
     steps = {s["kind"]: s for s in plan.experiment_specs}
     seed = _plan_seed(plan)
 
-    # Baseline analysis (idempotent via ledger key).
-    if store.idempotent_object_id(program.id, f"plan:{plan.id}:analysis:baseline") is None:
-        result = call_tool(program, Role.DESIGNER, "submit_matter_analysis",
-                           {"configuration_id": steps["baseline"]["configuration_id"],
-                            "seed": seed})
-        store.record_idempotent(program.id, f"plan:{plan.id}:analysis:baseline",
-                                "matter_analysis", result["analysis_id"])
+    # Reserve-first execution: every ledger key is written BEFORE its side
+    # effect, holding the id the artifact WILL get.  A crash at any point
+    # resumes by re-checking whether the reserved artifact exists and, if not,
+    # completing it under the same id — a submission can never duplicate.
 
-    # Mutation: create child config once, then analyze it once.
-    child_id = store.idempotent_object_id(program.id, f"plan:{plan.id}:mutation")
-    if child_id is None:
+    def _reserve(name: str, object_type: str) -> str:
+        return store.record_idempotent(
+            program.id, f"plan:{plan.id}:{name}", object_type, new_id())
+
+    baseline_aid = _reserve("analysis:baseline", "matter_analysis")
+    if store.load_matter_analysis(baseline_aid) is None:
+        call_tool(program, Role.DESIGNER, "submit_matter_analysis",
+                  {"configuration_id": steps["baseline"]["configuration_id"],
+                   "seed": seed, "analysis_id": baseline_aid})
+
+    child_id = _reserve("mutation", "matter_configuration")
+    if store.load_matter_configuration(child_id) is None:
         m = steps["mutation"]
-        result = call_tool(program, Role.DESIGNER, "mutate_matter_configuration",
-                           {"configuration_id": m["configuration_id"],
-                            "operator": m["mutation_operator"],
-                            "target": m["mutation_target"],
-                            "parameters": m.get("parameters", {}),
-                            "seed": seed,
-                            "reason": f"plan {plan.id} mutation step"})
-        child_id = store.record_idempotent(
-            program.id, f"plan:{plan.id}:mutation", "matter_configuration",
-            result["configuration_id"])
-    if store.idempotent_object_id(program.id, f"plan:{plan.id}:analysis:mutation") is None:
-        result = call_tool(program, Role.DESIGNER, "submit_matter_analysis",
-                           {"configuration_id": child_id, "seed": seed})
-        store.record_idempotent(program.id, f"plan:{plan.id}:analysis:mutation",
-                                "matter_analysis", result["analysis_id"])
+        call_tool(program, Role.DESIGNER, "mutate_matter_configuration",
+                  {"configuration_id": m["configuration_id"],
+                   "operator": m["mutation_operator"],
+                   "target": m["mutation_target"],
+                   "parameters": m.get("parameters", {}),
+                   "seed": seed,
+                   "child_id": child_id,
+                   "reason": f"plan {plan.id} mutation step"})
+
+    mutation_aid = _reserve("analysis:mutation", "matter_analysis")
+    if store.load_matter_analysis(mutation_aid) is None:
+        call_tool(program, Role.DESIGNER, "submit_matter_analysis",
+                  {"configuration_id": child_id, "seed": seed,
+                   "analysis_id": mutation_aid})
 
     _decide(run, DecisionType.EXECUTE,
             "submitted exactly two analyses (baseline + mutation)",
@@ -616,7 +636,12 @@ def advance(run: ResearchRun) -> dict:
     handler = _HANDLERS[run.state]
     try:
         result = handler(run, program)
-    except (PolicyDenied, ToolExecutionError, sage_evidence.EvidenceError) as exc:
+    except (PolicyDenied, ToolExecutionError, sage_evidence.EvidenceError,
+            IllegalTransition, RuntimeError_, BudgetExceeded,
+            sage_gateway.GatewayError) as exc:
+        # Every classified failure becomes an explicit, persisted STOP with a
+        # reason — a domain/state inconsistency must never 500 the step
+        # endpoint or be swallowed by the reconciler.
         result = (R.STOP, f"{type(exc).__name__}: {exc}")
     if isinstance(result, str):  # blocked, waiting on something external
         return {"run": run, "advanced": False, "waiting_for": result}
