@@ -1,0 +1,67 @@
+
+==========================================================================
+1. Heterogeneous fleet enrollment
+==========================================================================
+The coordinator host auto-registered as a local worker but is
+VALIDATING (no self-tests) — it is NOT assumed schedulable.
+  orca.boblab.net: validating tags=['local', 'coordinator_host']
+  orca.boblab.net  validating tags=['local', 'coordinator_host'] caps=[symbolic_sympy:detected,numerical_numpy:detected]
+  forge-cpu-20     ready      tags=['symbolic', 'campaign_support'] caps=[symbolic_sympy:ready,numerical_numpy:ready]
+  forge-3050-a     ready      tags=['screening', 'gpu'] caps=[symbolic_sympy:ready,numerical_numpy:ready,numerical_jax_cuda:ready]
+  forge-3050-b     ready      tags=['verification', 'gpu'] caps=[symbolic_sympy:ready,numerical_numpy:ready]
+  forge-m1         ready      tags=['arm64', 'verification'] caps=[symbolic_sympy:ready,numerical_numpy:ready]
+
+==========================================================================
+2. Local-first scheduling with remote fallback
+==========================================================================
+Local host is VALIDATING → ineligible; prefer_local falls back to
+an eligible remote worker.
+  scheduled on: forge-m1 (fallback from prefer_local)
+
+==========================================================================
+3. GPU requirement matching
+==========================================================================
+A job requiring numerical_jax_cuda can only land on forge-3050-a.
+  GPU job → forge-3050-a (only host with a ready CUDA capability)
+
+==========================================================================
+4. Independent-verification anti-affinity
+==========================================================================
+A verification job excludes the original host by construction —
+a scientific placement filter, not a throughput preference.
+  eligible verifiers exclude forge-cpu-20: ['forge-3050-a', 'forge-3050-b', 'forge-m1']
+  forge-cpu-20 rejected: excluded by prior attempts or placement
+
+==========================================================================
+5. Drain a worker
+==========================================================================
+  forge-3050-b drained → draining (receives no new offers)
+
+==========================================================================
+6. Worker goes offline; its lease expires; attempt retried elsewhere
+==========================================================================
+  offline sweep: lease grace not yet elapsed
+  job 43c90053 attempts preserved: [('33015acc', 'lease_expired')]
+
+==========================================================================
+7. Complete artifact provenance
+==========================================================================
+  job 1581d260 attempt 8a33f583 on 15c3577f:
+    agent_version: 0.3.0
+    architecture: linux-x86_64
+    cpu_model: x86_64
+    runtime_profile_hash: b6a37b784f63c965f32046cc44106bc0acf9ddc2316b8a4a47ba3a18d68a8fbf
+    precision: float64
+    validation: {'total': 5, 'passed': 5, 'failed': 0}
+    bundle promoted: True
+
+==========================================================================
+Fleet summary
+==========================================================================
+  hosts by state: {'validating': 1, 'ready': 2, 'offline': 1, 'draining': 1}
+  capabilities ready: 9
+  jobs: 2 pending, 1 completed
+
+Demonstrated: heterogeneous inventories, capability-state gating,
+local-first + remote fallback, GPU matching, verification anti-affinity,
+drain, worker loss with preserved attempts, and full provenance.
