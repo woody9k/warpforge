@@ -93,7 +93,9 @@ def list_workers() -> list[dict]:
         h = WorkerHost.model_validate(payload)
         inv = h.inventory
         out.append({
-            "id": h.id, "display_name": h.display_name, "state": h.state.value,
+            "id": h.id, "display_name": h.display_name,
+            "hostname": inv.get("hostname") or "—",
+            "state": h.state.value,
             "tags": h.tags, "architecture": h.architecture,
             "operating_system": h.operating_system,
             "cpu_threads": inv.get("cpu", {}).get("logical_threads"),

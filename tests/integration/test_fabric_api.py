@@ -61,6 +61,7 @@ def test_vertical_slice_remote_execution(env):
     local = client.get("/api/v1/workers").json()[0]
     assert "coordinator_host" in local["tags"]
     assert local["state"] == "validating"  # not schedulable without self-tests
+    assert local["hostname"] not in ("", "—", None)  # real hostname surfaced
 
     agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
     job = client.post("/api/v1/jobs", json={

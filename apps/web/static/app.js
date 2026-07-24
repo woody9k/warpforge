@@ -340,6 +340,7 @@ agents: ${fleet.agent_versions.join(", ") || "—"}</pre></div>`;
     const actions = ["approve", "drain", "pause", "resume", "quarantine"]
       .map(a => `<button onclick="wkAction('${w.id}','${a}')">${a}</button>`).join("");
     return `<tr><td><code>${w.id.slice(0,8)}</code> ${w.display_name}</td>` +
+      `<td><code>${w.hostname}</code></td>` +
       statusCell(w.state) + `<td>${w.tags.join(", ")}</td><td>${w.architecture}</td>` +
       `<td>${w.cpu_threads ?? "—"}</td><td>${w.memory_gb ?? "—"}</td>` +
       `<td>${(w.gpus||[]).filter(Boolean).join(", ") || "—"}</td><td>${caps}</td>` +
@@ -356,7 +357,9 @@ async function wkAction(id, action) {
 async function wkDetail(id) {
   const d = await api(`/workers/${id}`);
   document.getElementById("wk-detail").innerHTML = `<div class="card">
-    <p><b>${d.display_name}</b> · cert <code>${(d.cert_fingerprint||"").slice(0,16)}</code></p>
+    <p><b>${d.display_name}</b> · host <code>${d.inventory.hostname || "unknown"}</code>
+       (${d.operating_system || "?"}) ·
+       cert <code>${(d.cert_fingerprint||"").slice(0,16)}</code></p>
     <p class="viz-meta">roles: ${d.roles.join(", ")} · reservations:
        ${d.reservations.control_plane_cpu_threads} cp-threads,
        ${d.reservations.os_cpu_threads} os-threads</p>
