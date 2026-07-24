@@ -1,0 +1,111 @@
+"""Autonomy levels, risk classes, roles, and the policy entities.
+
+Policy is enforced *outside* the model.  These pure structures and predicates
+are the vocabulary the coordinator uses to decide what an agent may do; the
+coordinator never asks the model whether an action is allowed.
+
+Governing rules encoded here (architecture spec §10, engineering prompt §5):
+
+* R4 and R5 always require human approval, regardless of autonomy level.
+* A model can never approve its own work — approval authority is separate.
+* Autonomy levels gate *what kind* of action an agent may take without a human.
+"""
+
+from __future__ import annotations
+
+from enum import IntEnum, StrEnum
+
+from pydantic import BaseModel, Field
+
+
+class Role(StrEnum):
+    PLANNER = "planner"
+    DESIGNER = "designer"
+    ANALYST = "analyst"
+    SKEPTIC = "skeptic"
+    MANAGER = "manager"
+    ARCHIVIST = "archivist"
+
+
+class AutonomyLevel(IntEnum):
+    """How much an agent may do without a human in the loop (spec §10)."""
+
+    L0_ADVISORY = 0  # inspect and propose only
+    L1_APPROVED_PLAN = 1  # execute an immutable approved plan
+    L2_BOUNDED_CAMPAIGN = 2  # branch/mutate/retry within explicit bounds
+    L3_HYPOTHESIS = 3  # propose/test new hypotheses in an approved program
+    L4_PROGRAM = 4  # allocate resources across hypotheses
+
+
+class RiskClass(IntEnum):
+    R0_READ_ONLY = 0
+    R1_LOW_COST_BASELINE = 1
+    R2_BOUNDED_EXPERIMENT = 2
+    R3_LARGE_CAMPAIGN = 3
+    R4_NEW_ASSET = 4  # new metric/model/solver/provisioning
+    R5_PUBLIC_CLAIM = 5
+
+
+#: Risk classes that always require a human, no matter the autonomy level.
+ALWAYS_HUMAN_RISK = frozenset({RiskClass.R4_NEW_ASSET, RiskClass.R5_PUBLIC_CLAIM})
+
+
+class ModelPolicy(BaseModel):
+    """Which model tier a role may use and the routing rules (spec §11)."""
+
+    local_roles: list[Role] = Field(
+        default_factory=lambda: [Role.ARCHIVIST, Role.MANAGER]
+    )
+    frontier_roles: list[Role] = Field(
+        default_factory=lambda: [Role.PLANNER, Role.DESIGNER, Role.ANALYST, Role.SKEPTIC]
+    )
+    quorum_roles: list[Role] = Field(default_factory=list)
+    max_output_tokens: int = 8192
+    request_timeout_s: float = 120.0
+    max_retries: int = 2
+
+
+class AutonomyPolicy(BaseModel):
+    """The bounded envelope a research program operates within (spec §8, §10)."""
+
+    level: AutonomyLevel = AutonomyLevel.L0_ADVISORY
+    approval_required_risk: list[RiskClass] = Field(
+        default_factory=lambda: [
+            RiskClass.R3_LARGE_CAMPAIGN,
+            RiskClass.R4_NEW_ASSET,
+            RiskClass.R5_PUBLIC_CLAIM,
+        ]
+    )
+    allowed_metric_hashes: list[str] = Field(default_factory=list)
+    allowed_matter_versions: list[str] = Field(default_factory=list)
+    allowed_mutation_operators: list[str] = Field(default_factory=list)
+    allowed_worker_tags: list[str] = Field(default_factory=list)
+    max_loop_iterations: int = 25
+    version: int = 1
+
+
+def requires_human_approval(policy: AutonomyPolicy, risk: RiskClass) -> bool:
+    """True if an action of ``risk`` needs a human under ``policy``.
+
+    R4/R5 always require a human; other classes only if the policy lists them.
+    """
+
+    if risk in ALWAYS_HUMAN_RISK:
+        return True
+    return risk in policy.approval_required_risk
+
+
+def level_permits_submission(level: AutonomyLevel) -> bool:
+    """L0 (advisory) may never submit work; L1+ may execute approved plans."""
+
+    return level >= AutonomyLevel.L1_APPROVED_PLAN
+
+
+def metric_allowed(policy: AutonomyPolicy, metric_hash: str) -> bool:
+    """Empty allowlist means nothing is permitted — fail closed, not open."""
+
+    return metric_hash in policy.allowed_metric_hashes
+
+
+def mutation_allowed(policy: AutonomyPolicy, operator: str) -> bool:
+    return operator in policy.allowed_mutation_operators
