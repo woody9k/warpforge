@@ -24,4 +24,8 @@ ENV FORGE_SOURCE_COMMIT=${FORGE_SOURCE_COMMIT}
 ENV PYTHONPATH=/app
 ENV EXPERIMENTS_DIR=/data/experiments
 
+# the experiments volume mounts at /data; it must be writable by the
+# unprivileged user (named volumes inherit ownership from the image path)
+RUN mkdir -p /data/experiments && chown -R forge:forge /data
+
 USER forge

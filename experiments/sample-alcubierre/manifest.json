@@ -1,0 +1,104 @@
+{
+  "experiment": {
+    "id": "01f1ac2bf7094b58b0f5e2e259ac69cf",
+    "metric_name": "alcubierre",
+    "metric_version": "1.0.0",
+    "metric_hash": "3a039e1556f10eeaec99402b7a15cedd364185af498d4e769832562264f39b32",
+    "parameter_values": {
+      "velocity": 0.5,
+      "radius": 1.0,
+      "wall_steepness": 6.0
+    },
+    "grid": {
+      "bounds": {
+        "x": [
+          -2.0,
+          2.0
+        ],
+        "y": [
+          -2.0,
+          2.0
+        ]
+      },
+      "resolution": {
+        "x": 32,
+        "y": 32
+      },
+      "slice_values": {
+        "t": 0.0,
+        "z": 0.0
+      }
+    },
+    "solver_backend": "sympy",
+    "precision": "float64",
+    "derivative_method": "symbolic",
+    "observers": [],
+    "energy_conditions": {
+      "conditions": [
+        "NEC",
+        "WEC",
+        "SEC",
+        "DEC"
+      ],
+      "observers": [
+        {
+          "kind": "eulerian",
+          "components": null,
+          "samples": 16,
+          "seed": 0
+        },
+        {
+          "kind": "sampled_null",
+          "components": null,
+          "samples": 16,
+          "seed": 0
+        },
+        {
+          "kind": "sampled_timelike",
+          "components": null,
+          "samples": 16,
+          "seed": 0
+        }
+      ],
+      "tolerance": 1e-09,
+      "sample_points": 256
+    },
+    "requested_outputs": [],
+    "software_version": "0.1.0",
+    "source_commit": "",
+    "container_image_digest": "",
+    "random_seed": 0,
+    "status": "completed",
+    "created_at": "2026-07-24T05:03:44.249164Z",
+    "started_at": "2026-07-24T05:03:44.407290Z",
+    "completed_at": "2026-07-24T05:03:57.665435Z",
+    "error": null
+  },
+  "spec_hash": "d483dad35e8a06cdad50272df8cbdc031f66767af1f9b212fca7c0f020ed2ceb",
+  "software_version": "0.1.0",
+  "source_commit": "unknown",
+  "container_image_digest": "not-containerized",
+  "dependency_versions": {
+    "sympy": "1.14.0",
+    "numpy": "2.5.1",
+    "scipy": "1.18.0",
+    "pydantic": "2.13.4",
+    "pyyaml": "6.0.3",
+    "jsonschema": "4.26.0"
+  },
+  "timings": {
+    "numerical_phase_s": 3.95544325793162
+  },
+  "warnings": [],
+  "artifact_checksums": {
+    "metric.json": "85d98c9a9afd15fee2f24962019a066236a771ea847691e1e274fb7ed991e399",
+    "arrays/grid.npz": "12e9527bf2ce9b0191693354b4e5b925c1c886e24addb6347c04663f482c461d",
+    "arrays/energy_density.npz": "12f020c08f82d408c69c82a66526d493d6d6acfd06fc0725e422ffbcb6839a3e",
+    "energy_conditions.json": "54b5eaaecd70b4b0df9f32a7ddb095689ee5251d675f2f675ecc346c9b319ad7"
+  },
+  "validation_summary": {
+    "total": 2,
+    "passed": 2,
+    "failed": 0
+  }
+}

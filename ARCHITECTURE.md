@@ -1,0 +1,271 @@
+# Metric Forge — Architecture
+
+Metric Forge is a computational general-relativity platform for defining,
+analyzing, validating, and (eventually) searching candidate spacetime
+metrics. Its first responsibility is to **reproduce established results
+correctly**; everything else is built on that foundation.
+
+This document describes v0.1. Forward-looking sections are marked as such.
+
+## 1. System overview
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                Web UI (static SPA, served by API)       │
+│   Dashboard | Metric Library | Builder | Results        │
+└──────────────────────────┬──────────────────────────────┘
+                           │ REST /api/v1 (JSON)
+┌──────────────────────────▼──────────────────────────────┐
+│                    API + Coordinator                    │
+│  FastAPI (apps/api) — validation, persistence, enqueue  │
+│  Runner (apps/coordinator) — experiment engine,         │
+│  provenance, bundles, known-answer validation           │
+└──────┬──────────────────────────────────┬───────────────┘
+       │ Celery queue `symbolic`          │ Celery queue `numerical`
+┌──────▼─────────────┐            ┌───────▼──────────────┐
+│  Symbolic worker   │  bundle +  │  Numerical worker    │
+│  SymPy tensor      │──chained──▶│  NumPy grid eval,    │
+│  algebra, suites   │   task     │  energy conditions   │
+└──────┬─────────────┘            └───────┬──────────────┘
+       │                                  │
+┌──────▼──────────────────────────────────▼───────────────┐
+│  PostgreSQL (experiments, results, validations, workers)│
+│  Shared volume /data/experiments (bundles = "object     │
+│  storage" for v0.1; MinIO/S3 is a v0.2 candidate)       │
+│  Redis (broker)                                         │
+└─────────────────────────────────────────────────────────┘
+```
+
+All long-running computation goes through the queue. `FORGE_EAGER=1` runs
+experiments synchronously in-process — an **explicit mode** used by tests and
+broker-less development, never a silent fallback.
+
+### Package layout (monorepo)
+
+| path | role |
+|---|---|
+| `packages/forge_domain` | Pydantic domain entities, hashing, result-quality taxonomy |
+| `packages/forge_math` | symbolic tensor pipeline, numeric grid evaluation, units |
+| `packages/forge_metrics` | restricted parser, JSON-Schema validation, metric loader |
+| `packages/forge_validation` | energy conditions, known-answer validation suites |
+| `packages/forge_scoring` | versioned candidate scoring (framework only in v0.1) |
+| `apps/api` | FastAPI service + static web UI |
+| `apps/coordinator` | experiment runner, provenance, persistence |
+| `apps/worker_symbolic`, `apps/worker_numerical` | Celery workers |
+| `metrics/` | trusted metric library (YAML definitions) |
+| `schemas/` | metric-definition JSON Schema |
+| `tests/` | unit, integration, validation, convergence suites |
+
+Dependencies flow strictly downward: `apps → packages`, never the reverse.
+`forge_math` knows nothing about persistence; `forge_domain` knows nothing
+about SymPy internals beyond expression strings.
+
+## 2. Domain model
+
+```mermaid
+erDiagram
+    MetricDefinition ||--o{ Experiment : "pinned by content hash"
+    Experiment ||--o{ ComputationResult : produces
+    Experiment ||--o{ ValidationResult : produces
+    Experiment ||--o| CandidateScore : "scored (future)"
+    Experiment ||--|| Bundle : "reproducible bundle on disk"
+
+    MetricDefinition {
+        string id
+        string name
+        string version
+        string signature
+        json   parameters
+        json   metric_components
+        string hash "sha256 of canonical content"
+    }
+    Experiment {
+        string id
+        string metric_hash "refuses to run on mismatch"
+        json   parameter_values
+        json   grid
+        string solver_backend
+        int    random_seed
+        string status
+        string spec_hash "identity for reproduction"
+    }
+    ComputationResult {
+        string result_type
+        string quality "exact_symbolic | numerical_approximation | ..."
+        string array_location
+        string checksum
+    }
+    ValidationResult {
+        string validation_type
+        string status "passed | failed | inconclusive | computation_failed"
+        float  residual
+        float  tolerance
+        string evidence
+    }
+```
+
+**Result quality is a first-class enum** (`ResultQuality`): exact symbolic,
+numerical approximation, inferred, unresolved, solver failure,
+coordinate-dependent, invariant. It is stored on every computation result and
+never collapsed.
+
+## 3. Experiment execution sequence
+
+```mermaid
+sequenceDiagram
+    participant UI
+    participant API
+    participant DB as PostgreSQL
+    participant SW as Symbolic worker
+    participant NW as Numerical worker
+    participant FS as Bundle volume
+
+    UI->>API: POST /api/v1/experiments
+    API->>API: validate metric + parameters, pin metric hash
+    API->>DB: save experiment (queued)
+    API->>SW: enqueue forge.run_experiment_symbolic
+    API-->>UI: 202 {id, spec_hash}
+    SW->>FS: write metric.json
+    SW->>SW: tensor pipeline (Christoffel → … → T_μν)
+    SW->>SW: known-answer validation suite
+    SW->>FS: expressions.json, validations.json (checksummed)
+    SW->>DB: results + validations + status
+    alt grid requested
+        SW->>NW: enqueue forge.run_experiment_numerical
+        NW->>FS: read expressions.json (trusted, checksummed)
+        NW->>NW: grid eval, NaN policy, energy conditions
+        NW->>FS: arrays/*.npz, energy_conditions.json, manifest.json
+        NW->>DB: results + status=completed
+    else symbolic only
+        SW->>FS: manifest.json, summary.md
+        SW->>DB: status=completed
+    end
+    UI->>API: GET /experiments/{id}/validations, /visualizations, /export
+```
+
+## 4. Mathematical pipeline
+
+Implemented in `forge_math.pipeline` with MTW sign conventions, documented in
+the module docstring:
+
+validate → inverse (adjugate + `cancel`; Gaussian elimination explodes on
+warp-metric expressions) → determinant → Christoffel → Riemann → Ricci →
+Ricci scalar → Einstein → `T_μν = G_μν/8π` (geometrized) → Kretschmann.
+
+Simplification policy is deterministic and recorded in the manifest: metrics
+under `SIMPLIFY_OP_BUDGET` SymPy ops get `simplify()` per component plus a
+Kretschmann scalar; larger metrics run unsimplified (numeric spot-checks
+validate them instead) with Kretschmann deferred and marked `unresolved`.
+
+**Units.** All computation is geometrized (G = c = 1). SI conversion
+(`c⁴/(8πG)` scale) happens only at presentation/export and is explicit in
+metadata (`forge_math.units`).
+
+**Fail-loud policy.** Degenerate or asymmetric metrics raise. NaN/Inf on a
+grid marks the field failed with the offending fraction recorded; values are
+never masked, clipped, or interpolated. `field_or_raise` refuses to serve
+non-finite fields to downstream consumers.
+
+## 5. Energy conditions and observers
+
+`forge_validation.energy_conditions` evaluates NEC/WEC/SEC/DEC over:
+an Eulerian observer field (full grid — also yields the heatmap energy
+density), plus per-point sampled timelike and null observers built from a
+Gram–Schmidt orthonormal tetrad with seeded random boosts (rapidity ≤ 2).
+
+Because the conditions quantify over *all* observers, sampling can only
+return: `confirmed_violation` (counterexample found), `no_violation_detected`
+(explicitly **not** a proof), `inconclusive` (sparse/dirty sampling), or
+`failed`. That four-way distinction is preserved through the API and UI.
+
+## 6. Solver-backend interface
+
+v0.1 ships two backends behind stable seams:
+
+* **Symbolic** — `compute_geometry(matrix, coords, simplify_level,
+  compute_kretschmann) -> GeometryResult`. Any future backend (e.g. a
+  Cadabra- or xAct-based worker) must return the same `GeometryResult`
+  contract and pass the identical validation suites.
+* **Numerical** — `evaluate_on_grid` / `evaluate_matrix` over a `GridSpec`.
+  NumPy today; JAX is the intended GPU backend (workers already advertise
+  `backends` capability, and `worker_numerical.capabilities()` detects JAX
+  when present).
+
+A result is not trusted because a solver completed: trust comes from the
+validation suites (§8) and, in the future, cross-backend quorum (§9).
+
+## 7. Persistence and provenance
+
+Every experiment writes a self-contained bundle:
+
+```
+experiments/<id>/
+  manifest.json    spec + spec_hash, source commit, image digest,
+                   dependency versions, timings, warnings, artifact checksums
+  metric.json      full metric definition (content-hashed)
+  expressions.json symbolic results (sympy srepr)
+  validations.json known-answer results with residuals and evidence
+  energy_conditions.json, arrays/*.npz   (when a grid was requested)
+  summary.md       human-readable report
+```
+
+Reproducibility contract: same spec hash ⇒ byte-identical
+`expressions.json` (verified in the integration suite). The DB stores the
+queryable projections; the bundle is the archival record. `metric_hash` is
+pinned at submission — if the on-disk definition changes, the run refuses.
+
+## 8. Validation strategy
+
+Four test layers (all in CI scope):
+
+1. **Unit** — parser security, loader schema, pipeline on analytic cases
+   (2-sphere curvature, Rindler flatness — nonzero Christoffels with zero
+   Riemann catches sign errors).
+2. **Known-answer validation** (`tests/validation`) — per-family suites in
+   `forge_validation.suites`:
+   * Minkowski: all five tensors identically zero (exact, tolerance 0).
+   * Schwarzschild: vacuum identities exact; Kretschmann ≡ 48M²/r⁶ exact.
+   * Alcubierre: pipeline Eulerian energy density vs Alcubierre 1994 eq. 19
+     at 64 seeded pseudo-random points, rtol 1e-8 (measured ~1e-13);
+     negative-energy presence; NEC+WEC `confirmed_violation` on grid.
+   * Natário: zero-expansion θ ≡ 0 proven symbolically (with sin/cos(θ)
+     abstracted to avoid polar-axis Piecewise artifacts); WEC violation.
+3. **Integration** — full API path: submit → compute → persist → validate →
+   export → rerun with checksum comparison; hostile-input rejection.
+4. **Convergence** — resolution-doubling drift of the Alcubierre minimum
+   energy density (<2% at finest level), plus a *negative control*: an
+   under-resolved σ=40 wall must show detectable drift, guarding against
+   convergence checks that always pass.
+
+Tolerances are declared in code (`SYM_TOL = 0`, `NUM_RTOL = 1e-8`) and echoed
+in every `ValidationResult`.
+
+## 9. Distributed-computing preparation (design, not v0.1 scope)
+
+Already in place: immutable specs with `spec_hash`, deterministic seeds,
+artifact checksums, worker identity + capability advertisement, per-task time
+and memory limits, `acks_late` retry semantics. Planned (v0.2+): signed job
+manifests, duplicate assignment with quorum comparison of artifact
+checksums, and reputation tracking for incorrect workers. The bundle format
+was designed so two independent workers' outputs are directly comparable.
+
+## 10. Security model (summary — see docs/threat-model.md)
+
+Metric definitions are untrusted input. The restricted parser tokenizes
+before SymPy ever sees a string and rejects any name outside the declared
+symbol set, any attribute access, subscripts, assignments, lambdas, or string
+literals; expression size and file size are capped; the JSON Schema bounds
+structure. Workers run as non-root in containers with task time/memory
+limits. `srepr` expressions are only ever loaded from bundles written by this
+deployment's own symbolic worker.
+
+## 11. Substitution decisions (spec allows, rationale required)
+
+| spec suggestion | v0.1 choice | rationale |
+|---|---|---|
+| Celery/Dramatiq/RQ | **Celery + Redis** | routing, retries, time limits, introspection out of the box |
+| React + TypeScript UI | **static SPA (vanilla JS)** | v0.1 needs a restrained scientific UI; React build tooling deferred to v0.2 with the visualization expansion |
+| Plotly/Three.js | **canvas heatmap** | one 2-D diverging heatmap with full metadata beats a chart library dependency for v0.1's single visualization |
+| Object storage | **shared volume** | single-host deployment; the bundle layout is storage-agnostic, MinIO/S3 is a drop-in v0.2 change |
+| JAX numerical backend | **NumPy now, JAX seam prepared** | grid sizes in v0.1 don't justify GPU; capability advertisement and backend enum already model it |
+| PostgreSQL | **PostgreSQL in compose; SQLite for local dev/tests** | identical SQLAlchemy schema; explicit via DATABASE_URL, never automatic |

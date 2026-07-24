@@ -1,0 +1,242 @@
+{
+  "simplify_level": "full",
+  "metric": [
+    [
+      "Add(Mul(Integer(2), Symbol('M', real=True), Pow(Symbol('r', real=True), Integer(-1))), Integer(-1))",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Pow(Add(Mul(Integer(-1), Integer(2), Symbol('M', real=True), Pow(Symbol('r', real=True), Integer(-1))), Integer(1)), Integer(-1))",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Pow(Symbol('r', real=True), Integer(2))",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Mul(Pow(Symbol('r', real=True), Integer(2)), Pow(sin(Symbol('theta', real=True)), Integer(2)))"
+    ]
+  ],
+  "inverse_metric": [
+    [
+      "Mul(Symbol('r', real=True), Pow(Add(Mul(Integer(2), Symbol('M', real=True)), Mul(Integer(-1), Symbol('r', real=True))), Integer(-1)))",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Mul(Pow(Symbol('r', real=True), Integer(-1)), Add(Mul(Integer(-1), Integer(2), Symbol('M', real=True)), Symbol('r', real=True)))",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Pow(Symbol('r', real=True), Integer(-2))",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Mul(Pow(Symbol('r', real=True), Integer(-2)), Pow(sin(Symbol('theta', real=True)), Integer(-2)))"
+    ]
+  ],
+  "determinant": "Mul(Integer(-1), Pow(Symbol('r', real=True), Integer(4)), Pow(sin(Symbol('theta', real=True)), Integer(2)))",
+  "christoffel": [
+    [
+      [
+        "Integer(0)",
+        "Mul(Symbol('M', real=True), Pow(Symbol('r', real=True), Integer(-1)), Pow(Add(Mul(Integer(-1), Integer(2), Symbol('M', real=True)), Symbol('r', real=True)), Integer(-1)))",
+        "Integer(0)",
+        "Integer(0)"
+      ],
+      [
+        "Mul(Symbol('M', real=True), Pow(Symbol('r', real=True), Integer(-1)), Pow(Add(Mul(Integer(-1), Integer(2), Symbol('M', real=True)), Symbol('r', real=True)), Integer(-1)))",
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)"
+      ],
+      [
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)"
+      ],
+      [
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)"
+      ]
+    ],
+    [
+      [
+        "Mul(Symbol('M', real=True), Pow(Symbol('r', real=True), Integer(-3)), Add(Mul(Integer(-1), Integer(2), Symbol('M', real=True)), Symbol('r', real=True)))",
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)"
+      ],
+      [
+        "Integer(0)",
+        "Mul(Symbol('M', real=True), Pow(Symbol('r', real=True), Integer(-1)), Pow(Add(Mul(Integer(2), Symbol('M', real=True)), Mul(Integer(-1), Symbol('r', real=True))), Integer(-1)))",
+        "Integer(0)",
+        "Integer(0)"
+      ],
+      [
+        "Integer(0)",
+        "Integer(0)",
+        "Add(Mul(Integer(2), Symbol('M', real=True)), Mul(Integer(-1), Symbol('r', real=True)))",
+        "Integer(0)"
+      ],
+      [
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)",
+        "Mul(Add(Mul(Integer(2), Symbol('M', real=True)), Mul(Integer(-1), Symbol('r', real=True))), Pow(sin(Symbol('theta', real=True)), Integer(2)))"
+      ]
+    ],
+    [
+      [
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)"
+      ],
+      [
+        "Integer(0)",
+        "Integer(0)",
+        "Pow(Symbol('r', real=True), Integer(-1))",
+        "Integer(0)"
+      ],
+      [
+        "Integer(0)",
+        "Pow(Symbol('r', real=True), Integer(-1))",
+        "Integer(0)",
+        "Integer(0)"
+      ],
+      [
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)",
+        "Mul(Integer(-1), Rational(1, 2), sin(Mul(Integer(2), Symbol('theta', real=True))))"
+      ]
+    ],
+    [
+      [
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)"
+      ],
+      [
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)",
+        "Pow(Symbol('r', real=True), Integer(-1))"
+      ],
+      [
+        "Integer(0)",
+        "Integer(0)",
+        "Integer(0)",
+        "Pow(tan(Symbol('theta', real=True)), Integer(-1))"
+      ],
+      [
+        "Integer(0)",
+        "Pow(Symbol('r', real=True), Integer(-1))",
+        "Pow(tan(Symbol('theta', real=True)), Integer(-1))",
+        "Integer(0)"
+      ]
+    ]
+  ],
+  "ricci": [
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ]
+  ],
+  "ricci_scalar": "Integer(0)",
+  "einstein": [
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ]
+  ],
+  "stress_energy": [
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ],
+    [
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)",
+      "Integer(0)"
+    ]
+  ],
+  "kretschmann": "Mul(Integer(48), Pow(Symbol('M', real=True), Integer(2)), Pow(Symbol('r', real=True), Integer(-6)))"
+}

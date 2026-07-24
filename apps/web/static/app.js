@@ -206,7 +206,14 @@ function drawHeatmap(field) {
 const loaders = { dashboard: loadDashboard, metrics: loadMetrics,
                   builder: loadBuilder, results: loadResults };
 function load(view) { (loaders[view] || (() => {}))(); }
-load("dashboard");
+
+// hash routing: #metrics, #builder, #results
+const initial = location.hash.slice(1);
+if (loaders[initial]) {
+  document.querySelector(`nav button[data-view="${initial}"]`).click();
+} else {
+  load("dashboard");
+}
 setInterval(() => {
   if (!document.getElementById("view-dashboard").classList.contains("hidden")) loadDashboard();
 }, 5000);

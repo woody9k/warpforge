@@ -1,0 +1,46 @@
+{
+  "NEC": {
+    "condition": "NEC",
+    "status": "confirmed_violation",
+    "min_value": -0.34177075048654204,
+    "violation_fraction": 0.379638671875,
+    "violating_point_fraction": 0.9375,
+    "samples": 4096,
+    "observers": "eulerian+sampled",
+    "tolerance": 1e-09,
+    "notes": []
+  },
+  "WEC": {
+    "condition": "WEC",
+    "status": "confirmed_violation",
+    "min_value": -3.3419173267553384,
+    "violation_fraction": 0.4260110294117647,
+    "violating_point_fraction": 0.984375,
+    "samples": 4352,
+    "observers": "eulerian+sampled",
+    "tolerance": 1e-09,
+    "notes": []
+  },
+  "SEC": {
+    "condition": "SEC",
+    "status": "confirmed_violation",
+    "min_value": -3.3680776937591452,
+    "violation_fraction": 0.30997242647058826,
+    "violating_point_fraction": 0.796875,
+    "samples": 4352,
+    "observers": "eulerian+sampled",
+    "tolerance": 1e-09,
+    "notes": []
+  },
+  "DEC": {
+    "condition": "DEC",
+    "status": "confirmed_violation",
+    "min_value": -3.3419173267553384,
+    "violation_fraction": 0.7952665441176471,
+    "violating_point_fraction": 0.98828125,
+    "samples": 4352,
+    "observers": "eulerian+sampled",
+    "tolerance": 1e-09,
+    "notes": []
+  }
+}

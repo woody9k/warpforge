@@ -1,0 +1,46 @@
+{
+  "NEC": {
+    "condition": "NEC",
+    "status": "no_violation_detected",
+    "min_value": 0.0,
+    "violation_fraction": 0.0,
+    "violating_point_fraction": 0.0,
+    "samples": 8192,
+    "observers": "eulerian+sampled",
+    "tolerance": 1e-09,
+    "notes": []
+  },
+  "WEC": {
+    "condition": "WEC",
+    "status": "no_violation_detected",
+    "min_value": 0.0,
+    "violation_fraction": 0.0,
+    "violating_point_fraction": 0.0,
+    "samples": 8704,
+    "observers": "eulerian+sampled",
+    "tolerance": 1e-09,
+    "notes": []
+  },
+  "SEC": {
+    "condition": "SEC",
+    "status": "no_violation_detected",
+    "min_value": 0.0,
+    "violation_fraction": 0.0,
+    "violating_point_fraction": 0.0,
+    "samples": 8704,
+    "observers": "eulerian+sampled",
+    "tolerance": 1e-09,
+    "notes": []
+  },
+  "DEC": {
+    "condition": "DEC",
+    "status": "no_violation_detected",
+    "min_value": -0.0,
+    "violation_fraction": 0.0,
+    "violating_point_fraction": 0.0,
+    "samples": 8704,
+    "observers": "eulerian+sampled",
+    "tolerance": 1e-09,
+    "notes": []
+  }
+}

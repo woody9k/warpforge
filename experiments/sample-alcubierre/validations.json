@@ -1,0 +1,30 @@
+[
+  {
+    "id": "4705ab8d223a44c295ba78c2db646f0b",
+    "experiment_id": "01f1ac2bf7094b58b0f5e2e259ac69cf",
+    "validation_type": "alcubierre.eulerian_energy_density",
+    "expected": "\u2212(1/8\u03c0)\u00b7v\u00b2(y\u00b2+z\u00b2)/(4 r_s\u00b2)\u00b7(df/dr_s)\u00b2  [Alcubierre 1994 eq. 19]",
+    "computed": "T_{\u03bc\u03bd} n^\u03bc n^\u03bd from pipeline Einstein tensor",
+    "tolerance": 1e-08,
+    "status": "passed",
+    "residual": 1.0239710764509204e-14,
+    "evidence": "max relative residual 1.024e-14 over 64 pseudo-random points, seed 20260724",
+    "solver_backend": "numpy",
+    "independently_verified": false,
+    "created_at": "2026-07-24T05:03:51.084366Z"
+  },
+  {
+    "id": "07807d83ea6f4222a7ebf305d46e2489",
+    "experiment_id": "01f1ac2bf7094b58b0f5e2e259ac69cf",
+    "validation_type": "alcubierre.negative_energy_present",
+    "expected": "min \u03c1 < 0 near bubble wall (known WEC violation)",
+    "computed": "min \u03c1 = -4.489e-03",
+    "tolerance": 0.0,
+    "status": "passed",
+    "residual": -0.004489401426524424,
+    "evidence": "sampled energy density",
+    "solver_backend": "numpy",
+    "independently_verified": false,
+    "created_at": "2026-07-24T05:03:51.084398Z"
+  }
+]

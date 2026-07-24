@@ -1,0 +1,98 @@
+# Metric Forge
+
+An open-source computational general-relativity platform for defining,
+analyzing, validating, and exploring candidate spacetime metrics.
+
+Metric Forge is **not a warp drive**. It is a numerical and symbolic research
+system whose first responsibility is to reproduce established results
+correctly. The v0.1 acceptance criterion: automatically reproduce validated
+results for known warp-metric families, with a reproducible report showing
+agreement within declared tolerances.
+
+## What v0.1 does
+
+* Defines metrics in a restricted, schema-validated YAML format
+  (no code execution — see [docs/threat-model.md](docs/threat-model.md)).
+* Computes the full tensor chain symbolically: inverse metric, determinant,
+  Christoffel symbols, Riemann, Ricci, Ricci scalar, Einstein tensor, implied
+  stress-energy tensor `T_μν = G_μν/8π` (geometrized), Kretschmann scalar.
+* Evaluates NEC / WEC / SEC / DEC over Eulerian and sampled observers, with
+  the honest four-way outcome: confirmed violation / no violation detected /
+  inconclusive / failed.
+* Reproduces published results for four metric families
+  (see [docs/validation-report.md](docs/validation-report.md)):
+  * **Minkowski** — all curvature tensors identically zero (exact).
+  * **Schwarzschild** — vacuum identities exact; Kretschmann ≡ 48 M²/r⁶.
+  * **Alcubierre (1994)** — Eulerian energy density matches eq. 19 to
+    ~1e-13 relative; known NEC/WEC violations confirmed on the grid.
+  * **Natário (2002)** — zero-expansion property proven symbolically;
+    known WEC violation confirmed.
+* Stores every experiment with complete provenance (metric content hash,
+  spec hash, source commit, image digest, dependency versions, seeds,
+  artifact checksums) in a self-contained, exportable bundle.
+* Runs parameter studies through symbolic and numerical workers on a queue.
+* Serves a restrained browser UI: dashboard, metric library, experiment
+  builder, results explorer with an energy-density heatmap.
+
+## Quick start (Docker)
+
+```bash
+git clone <repository>
+cd metric-forge
+docker compose up --build
+```
+
+Then open <http://localhost:8000>. Select a metric, configure parameters and
+a 2-D grid slice, submit, and watch it run through the symbolic and numerical
+workers. Export the reproducible bundle from the Results Explorer.
+
+## Quick start (local, no Docker)
+
+```bash
+python3.12 -m venv .venv && . .venv/bin/activate
+pip install -e ".[service,dev]"
+
+# run the validation suite (states its tolerances in the output records)
+pytest
+
+# run an experiment from the CLI
+python scripts/run_experiment.py schwarzschild -p mass=1.0
+python scripts/run_experiment.py alcubierre -p velocity=0.5 \
+    --bounds x=-2:2 y=-2:2 --resolution 32 --slice t=0 z=0
+
+# or run the API + UI in eager mode (no Redis/Postgres needed)
+FORGE_EAGER=1 uvicorn apps.api.main:app --reload
+```
+
+## What it looks like
+
+Results Explorer with the reproduced Alcubierre negative-energy ring
+(validations with residuals and tolerances, energy-condition report,
+heatmap with full metadata):
+
+![Results Explorer](docs/screenshots/results.png)
+
+More: [dashboard](docs/screenshots/dashboard.png) ·
+[metric library](docs/screenshots/metrics.png) ·
+[experiment builder](docs/screenshots/builder.png)
+
+## Repository map
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
+Key documents:
+
+* [docs/metric-definition-spec.md](docs/metric-definition-spec.md) — metric file format
+* [docs/validation-report.md](docs/validation-report.md) — scientific validation report
+* [docs/threat-model.md](docs/threat-model.md) — security analysis
+* [docs/backlog.md](docs/backlog.md) — v0.2 backlog and open questions
+* [docs/limitations.md](docs/limitations.md) — known limitations, honestly stated
+
+## Principles
+
+Scientific rigor; solver independence; AI is not the authority; explicit
+uncertainty (every result carries a quality label); **fail loudly** — no
+silent coercion of invalid metrics, singular matrices, or NaN grids.
+
+## License
+
+MIT.

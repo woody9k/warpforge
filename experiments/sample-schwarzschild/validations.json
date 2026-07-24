@@ -1,0 +1,72 @@
+[
+  {
+    "id": "352e99abd1c74fa0bd607449ebe601ba",
+    "experiment_id": "0def697831a649a1a46d6c6d3c4f205d",
+    "validation_type": "schwarzschild.ricci_zero_vacuum",
+    "expected": "all components \u2261 0",
+    "computed": "0 nonzero components of 16",
+    "tolerance": 0.0,
+    "status": "passed",
+    "residual": 0.0,
+    "evidence": "sympy.simplify on every independent component",
+    "solver_backend": "sympy",
+    "independently_verified": false,
+    "created_at": "2026-07-24T05:06:21.823096Z"
+  },
+  {
+    "id": "71a4f50a3a834aeb8561504b1931dbec",
+    "experiment_id": "0def697831a649a1a46d6c6d3c4f205d",
+    "validation_type": "schwarzschild.ricci_scalar_zero",
+    "expected": "0",
+    "computed": "0",
+    "tolerance": 0.0,
+    "status": "passed",
+    "residual": 0.0,
+    "evidence": "exact symbolic simplification",
+    "solver_backend": "sympy",
+    "independently_verified": false,
+    "created_at": "2026-07-24T05:06:21.823121Z"
+  },
+  {
+    "id": "87634e43ba13485099c8062d8fde5e1d",
+    "experiment_id": "0def697831a649a1a46d6c6d3c4f205d",
+    "validation_type": "schwarzschild.einstein_zero_vacuum",
+    "expected": "all components \u2261 0",
+    "computed": "0 nonzero components of 16",
+    "tolerance": 0.0,
+    "status": "passed",
+    "residual": 0.0,
+    "evidence": "sympy.simplify on every independent component",
+    "solver_backend": "sympy",
+    "independently_verified": false,
+    "created_at": "2026-07-24T05:06:21.823171Z"
+  },
+  {
+    "id": "32db1262eff24aac8e1dd067b5c0feba",
+    "experiment_id": "0def697831a649a1a46d6c6d3c4f205d",
+    "validation_type": "schwarzschild.riemann_nonzero",
+    "expected": "at least one component \u2260 0",
+    "computed": "24 nonzero components of 256",
+    "tolerance": 0.0,
+    "status": "passed",
+    "residual": 0.0,
+    "evidence": "sympy.simplify on every independent component",
+    "solver_backend": "sympy",
+    "independently_verified": false,
+    "created_at": "2026-07-24T05:06:21.934204Z"
+  },
+  {
+    "id": "610b097ac5744550ad59e12e4005d63b",
+    "experiment_id": "0def697831a649a1a46d6c6d3c4f205d",
+    "validation_type": "schwarzschild.kretschmann",
+    "expected": "48*M**2/r**6",
+    "computed": "48*M**2/r**6",
+    "tolerance": 0.0,
+    "status": "passed",
+    "residual": 0.0,
+    "evidence": "exact symbolic comparison against MTW closed form; also fixes expected r\u207b\u2076 radial falloff of the invariant",
+    "solver_backend": "sympy",
+    "independently_verified": false,
+    "created_at": "2026-07-24T05:06:21.934414Z"
+  }
+]

@@ -1,0 +1,94 @@
+# Scientific validation report — Metric Forge v0.1
+
+Regenerate all numbers in this report with:
+
+```bash
+pytest tests/validation tests/convergence -v
+```
+
+Every check below is also executed automatically for the corresponding
+metric inside every experiment run, and recorded as `ValidationResult`
+records (expected, computed, residual, tolerance, evidence) in the database
+and in the experiment bundle's `validations.json`.
+
+## Tolerances
+
+| class | tolerance | where declared |
+|---|---|---|
+| symbolic identity checks | exact (0) — `sympy.simplify` must reach 0 | `forge_validation.suites.SYM_TOL` |
+| numeric spot-checks vs published closed forms | relative 1e-8 | `forge_validation.suites.NUM_RTOL` |
+| energy-condition sign tests | absolute 1e-9 | `forge_validation.energy_conditions.TOL_DEFAULT` |
+| convergence drift (finest level) | 2 % | `tests/convergence` |
+
+## 1. Minkowski (zero-curvature baseline)
+
+Coordinates (t, x, y, z), signature −+++. All checks **exact symbolic**:
+
+| check | expected | result |
+|---|---|---|
+| Christoffel symbols | all 64 ≡ 0 | passed |
+| Riemann tensor | all 256 ≡ 0 | passed |
+| Ricci tensor | ≡ 0 | passed |
+| Einstein tensor | ≡ 0 | passed |
+| stress-energy tensor | ≡ 0 | passed |
+
+## 2. Schwarzschild (curved-spacetime validation)
+
+Schwarzschild coordinates, exterior region, geometrized units.
+
+| check | expected | result |
+|---|---|---|
+| Ricci tensor (vacuum) | ≡ 0 exactly | passed |
+| Ricci scalar | ≡ 0 exactly | passed |
+| Einstein tensor (vacuum) | ≡ 0 exactly | passed |
+| Riemann tensor | nonzero | passed (nonzero components present) |
+| Kretschmann scalar | ≡ 48 M²/r⁶ (MTW; Henry 2000) | passed — pipeline output simplifies to exactly `48*M**2/r**6`, fixing the expected r⁻⁶ falloff of the curvature invariant |
+| asymptotic flatness | g₀₀ → −1, g₁₁ → 1 as r → ∞ | passed (symbolic limits) |
+| horizon behavior | grid crossing r = 2M flags non-finite g₁₁ | passed — reported as possible coordinate artifact, **not** claimed as a curvature singularity |
+
+## 3. Alcubierre warp metric (1994)
+
+Original tanh wall function; v = 0.5, R = 1, σ = 6–8 (defaults; the suite
+runs at the experiment's parameters).
+
+| check | expected | result |
+|---|---|---|
+| Eulerian energy density | ρ = −(1/8π) v²(y²+z²)/(4r_s²) (df/dr_s)² — Alcubierre 1994 eq. 19 | **passed**, max relative residual ≈ 1e-13 over 64 seeded pseudo-random points (tolerance 1e-8); computed independently through the full pipeline (metric → Christoffel → Riemann → Einstein → T) |
+| negative energy present | min ρ < 0 in bubble wall | passed (e.g. min ρ ≈ −3.3e-3 at v=0.5, σ=8) |
+| NEC / WEC / SEC / DEC on grid | known violations | all four report `confirmed_violation` over Eulerian + sampled observers (256 sample points, seeded) |
+| ρ at bubble center | ≈ 0 (flat interior) | passed (|ρ| < 1e-6) |
+| v → 0 limit | metric reduces to Minkowski exactly | passed (symbolic) |
+| resolution study | min ρ stable < 2 % on doubling at σ=4 | passed (48→96→192 points) |
+| negative control | σ=40 wall on coarse grid must show drift > 5 % | passed — under-resolution is detectable, so "converged" is a meaningful claim |
+
+## 4. Natário-style zero-expansion warp metric (2002)
+
+Divergence-free axisymmetric shift from a Stokes stream function; smooth
+wall f(r) = (1 + tanh σ(r−R))/4 with Natário's boundary values (0 inside,
+1/2 outside).
+
+| check | expected | result |
+|---|---|---|
+| zero expansion | θ = ∇·n ≡ 0 (the paper's headline property) | **passed** — exact symbolic proof, with sin/cos θ abstracted as free algebraic symbols so the polar-axis chart artifact cannot mask or fake the result |
+| WEC violation | min ρ < 0 near wall | passed (min ρ ≈ −0.36 at defaults, 48 seeded points through the full pipeline) |
+
+## 5. End-to-end reproducibility
+
+The integration suite (`tests/integration`) verifies on every run:
+
+* identical experiment specs reproduce **byte-identical** symbolic artifacts
+  (`expressions.json` compared across rerun);
+* every artifact checksum in the manifest matches the file on disk;
+* hostile metric definitions (code-injection payloads) are rejected;
+* the same experiment executed via Docker Celery workers (PostgreSQL,
+  chained symbolic → numerical tasks) reproduces the eq.-19 validation with
+  residual ~1e-14 — verified manually on 2026-07-24 during release
+  validation; automating cross-deployment comparison is backlog item B-3.
+
+## Known validation gaps
+
+Honest gaps, tracked in [limitations.md](limitations.md): no independent
+second symbolic backend yet (quorum validation is designed, not built); the
+Natário full curvature-tensor chain is validated only through the energy
+density and expansion checks, not against published component tables;
+energy-condition sampling proves violations but can never prove satisfaction.
