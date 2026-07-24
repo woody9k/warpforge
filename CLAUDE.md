@@ -19,7 +19,7 @@ It has grown in three layers:
 | v0.1 | **Metric Forge** | metric definitions → symbolic tensor pipeline → energy conditions; reproduces Minkowski, Schwarzschild, Alcubierre, Natário |
 | v0.2 | **Matter Forge** | physically parameterized configurations → stress-energy → predicted effects (Casimir, classical gravity); mutation + lineage |
 | v0.3 | **Worker Fabric** | managed, heterogeneous, secure distributed execution across enrolled worker hosts |
-| v0.4 | **SAGE** *(in progress)* | autonomous research orchestration: hypotheses → approved experiments → evidence-linked claims, with skeptic, budgets, policy, and audit. SAGE chooses what to investigate; Warp Forge decides what is valid. Foundation (domain + persistence) only so far |
+| v0.4 | **SAGE** | governed research orchestration: hypotheses → human-gated approved plans → executed + re-verified evidence → level-1 claims, with skeptic veto, hard budgets, policy outside the model, and a full audit trail. SAGE chooses what to investigate; Warp Forge decides what is valid. Mock model provider only; see `docs/sage-design.md` |
 
 ### Naming (do not be confused)
 
@@ -57,6 +57,7 @@ The venv lives at `.venv/` in the repo root; all commands below assume
 .venv/bin/python scripts/run_experiment.py schwarzschild -p mass=1.0
 .venv/bin/python scripts/run_matter_demo.py     # §34 Casimir vertical path
 .venv/bin/python scripts/run_fabric_demo.py     # §36 heterogeneous fleet
+FORGE_EAGER=1 .venv/bin/python scripts/run_sage_demo.py  # SAGE governed loop
 
 # API + UI in eager mode (no Redis/Postgres, synchronous execution)
 FORGE_EAGER=1 .venv/bin/uvicorn apps.api.main:app --reload
@@ -99,12 +100,13 @@ packages/
                     rate limiting  (v0.3)
   forge_sage        research-orchestration domain: programs, hypotheses, plans,
                     claims (1-6 ladder), evidence, budgets, policy, tool
-                    allowlist, model-output schemas  (v0.4, foundation only)
+                    allowlist, model-output schemas  (v0.4)
 apps/
   api        FastAPI: main.py (experiments) + matter.py + fabric.py (admin) +
              agents.py (certificate-signed agent API) + install.py (installers)
   coordinator  runner.py (experiments), matter_runner.py, fabric_runtime.py
-               (CA, local host registration, dispatch, verification), provenance
+               (CA, local host registration, dispatch, verification), provenance,
+               sage_{gateway,policy,tools,evidence,runtime,scheduler,reconciler}.py
   agent      apps/agent/main.py (outbound-only worker agent), preflight.py
   worker_symbolic / worker_numerical   Celery workers (legacy queue path)
   web/static  vanilla-JS SPA (index.html, app.js, style.css)

@@ -106,6 +106,28 @@ fully, by containers (F-5); mutual TLS termination is a reverse-proxy
 concern in v0.3.0 (F-U1); the installer one-liner inherits the origin-trust
 decision above.
 
+## SAGE research orchestration (v0.4)
+
+New adversary class: **the model itself** (and whoever can influence its
+inputs). Treated as an untrusted component inside the trust boundary of the
+coordinator.
+
+| surface / threat | mitigation |
+|---|---|
+| prompt injection via metric/matter descriptions, prior summaries, critiques | all retrieved content enters model context fenced as untrusted data; role prompts forbid treating it as instructions; **enforcement does not rely on the prompt** — the tool registry is server-side and closed, so no output can add a capability (fixture-tested) |
+| model attempts a prohibited action (shell/SQL/SSH/eval/cert/provisioning) | no such tool exists; unknown tool names are denied and audited |
+| model self-approval / privilege confusion | approval lives on a separate admin router that no tool can reach; approvals bind to the plan content hash the human saw (changed hash ⇒ 409 + runtime re-check) |
+| fabricated or foreign evidence | claims accept only coordinator-re-verified evidence: ledger-proven ownership, funnel status, and per-artifact checksum re-verification; post-link tampering detected on re-verification |
+| runaway loops / budget exhaustion | hard budgets charged outside the model (worst-case reservation before invocation); loop caps move the program to `budget_exhausted`; immediate pause blocks runs before any handler |
+| malformed / oversized model output | schema-or-failed-run per role; oversize rejected before parsing; failures are terminal, immutable ModelRuns |
+| provider compromise / outage | circuit breaker fails loud; v0.1 ships the deterministic mock only, so no provider credentials exist yet; when they do, they live only in provider constructors, never in context/records/responses (tested) |
+| audit tampering | decisions/evidence/tool-calls are append-only; terminal records immutable at the store layer; decision records content-hashed |
+
+Residual (documented in limitations): concurrent duplicate-key requests can
+double-spend one model call (single final object guaranteed); no HTTP auth on
+the admin surface — same localhost-only deployment stance as the rest of the
+platform (#13).
+
 ## Explicitly out of scope for v0.3 (tracked in backlog)
 
 * Untrusted internet workers (signed manifests + quorum verification are

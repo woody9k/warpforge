@@ -27,7 +27,7 @@ from forge_metrics import builtin_metrics, load_metric_definition, load_metric_f
 from forge_metrics.loader import MetricLoadError
 
 log = logging.getLogger("forge.api")
-app = FastAPI(title="Metric Forge", version="0.3.0",
+app = FastAPI(title="Metric Forge", version="0.4.0",
               description="Computational GR platform — v1 API")
 
 EAGER = os.environ.get("FORGE_EAGER") == "1"
@@ -258,7 +258,7 @@ def health() -> dict:
     checks["experiments_dir"] = runner.experiments_dir().is_dir()
     ok = checks["database"] and checks["experiments_dir"]
     return {"status": "ok" if ok else "degraded", "checks": checks,
-            "eager_mode": EAGER, "version": "0.3.0"}
+            "eager_mode": EAGER, "version": "0.4.0"}
 
 
 # ------------------------------------------------------------- matter forge
