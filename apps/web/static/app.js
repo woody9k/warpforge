@@ -542,9 +542,22 @@ async function sgDetail(id) {
     .join("") || "<p class='viz-meta'>no runs</p>";
   const claimRows = (await Promise.all(claims.map(async c => {
     const d = await api(`/sage/claims/${c.id}`);
-    return `<p><b>Level ${c.level}</b> ${esc(c.statement.slice(0, 110))}…<br>
+    // The repeat outcome is a coordinator-computed record, but it is rendered
+    // beside model-authored text — escape everything, no exceptions.
+    const rep = d.reproduction;
+    const repLine = rep
+      ? `<br><span class="viz-meta">repeat (rel ${esc(rep.tolerance.relative)} /
+         abs ${esc(rep.tolerance.absolute)}): ${rep.agrees
+           ? "reproduced — promoted to level 2"
+           : `did NOT reproduce — ${esc(rep.failure ||
+               rep.mismatches.slice(0, 4).join(", "))}`}</span>`
+      : (c.level === 1
+        ? ` <button onclick="sgRepeat('${c.id}','${id}')">repeat → level 2</button>`
+        : "");
+    return `<p><b>Level ${c.level}</b> ${esc(c.statement.slice(0, 110))}…
+      <span class="viz-meta">[${esc(c.status)}]</span>${repLine}<br>
       <span class="viz-meta">evidence: ${d.evidence.map(e =>
-        `${esc(e.relationship)}→<code>${e.source_id.slice(0,10)}</code>`).join(", ")}
+        `${esc(e.relationship)}→<code>${esc(e.source_id.slice(0,10))}</code>`).join(", ")}
       · limitations: ${esc(c.limitations.join("; "))}
       · missing for L${d.next_level}: ${esc(d.missing_for_next_level.join(", "))}</span></p>`;
   }))).join("") || "<p class='viz-meta'>no claims</p>";
@@ -559,9 +572,24 @@ async function sgDetail(id) {
     <p class="viz-meta">${esc(decisions.map(d => d.decision_type).join(" → ")) || "—"}</p>
   </div>`;
 }
+// Re-run the claim's plan and let the coordinator decide, in code, whether the
+// observables reproduce within the declared tolerance.  The UI never asserts
+// the verdict — it reports what the server computed.
+async function sgRepeat(claimId, programId) {
+  sgFlash(`repeating claim ${claimId.slice(0,8)} — re-running both analyses…`);
+  const r = await sagePost(`/claims/${claimId}/repeat`, {});
+  if (!r.ok) { sgFlash(r.body.detail); return; }
+  const out = r.body.repeat;
+  sgFlash(out.promoted
+    ? `claim ${claimId.slice(0,8)} reproduced within tolerance → level ${out.level_after}`
+    : `claim ${claimId.slice(0,8)} did NOT reproduce — ${out.failure ||
+       out.mismatches.join(", ")} (recorded as counterevidence)`);
+  sgDetail(programId);
+}
+
 window.sgAdminAct = sgAdminAct; window.sgDecide = sgDecide;
 window.sgReview = sgReview; window.sgRun = sgRun;
-window.sgStep = sgStep; window.sgDetail = sgDetail;
+window.sgStep = sgStep; window.sgDetail = sgDetail; window.sgRepeat = sgRepeat;
 
 // Remember the director's name across sessions (client-side convenience;
 // the trust model is still localhost/no-auth — see the runbook).

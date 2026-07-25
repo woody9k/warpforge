@@ -845,6 +845,14 @@ def save_decision(decision) -> None:
                  decision_type=decision.decision_type.value, hash=decision.hash)
 
 
+def load_decision(decision_id: str) -> dict | None:
+    """A single decision record — the durable "did this step already run?" probe
+    for reserve-first steps whose outcome *is* a DecisionRecord."""
+    with session() as s:
+        row = s.get(SageDecisionRow, decision_id)
+        return row.payload if row else None
+
+
 def decisions_for_program(program_id: str, limit: int = 500) -> list[dict]:
     with session() as s:
         return [r.payload for r in s.query(SageDecisionRow)
@@ -909,6 +917,12 @@ def approvals_for_program(program_id: str) -> list[dict]:
 def save_evidence_link(link) -> None:
     _sage_insert(SageEvidenceLinkRow, link, program_id=link.program_id,
                  claim_id=link.claim_id, relationship=link.relationship.value)
+
+
+def load_evidence_link(link_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(SageEvidenceLinkRow, link_id)
+        return row.payload if row else None
 
 
 def evidence_for_claim(claim_id: str) -> list[dict]:

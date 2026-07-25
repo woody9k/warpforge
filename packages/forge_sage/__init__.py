@@ -20,6 +20,8 @@ from forge_sage.budgets import (
 from forge_sage.claims import (
     ClaimLevel,
     ClaimStatus,
+    DEFAULT_REPEAT_ABSOLUTE_TOLERANCE,
+    DEFAULT_REPEAT_RELATIVE_TOLERANCE,
     INCREMENTAL_REQUIREMENTS,
     LEVEL_REQUIREMENTS,
     PromotionError,
@@ -102,7 +104,9 @@ __all__ = [
     "Budget", "BudgetExceeded", "BudgetLimits", "BudgetUsage",
     "can_afford", "charge", "exceeded", "within_concurrency",
     # claims
-    "ClaimLevel", "ClaimStatus", "INCREMENTAL_REQUIREMENTS", "LEVEL_REQUIREMENTS",
+    "ClaimLevel", "ClaimStatus", "DEFAULT_REPEAT_ABSOLUTE_TOLERANCE",
+    "DEFAULT_REPEAT_RELATIVE_TOLERANCE",
+    "INCREMENTAL_REQUIREMENTS", "LEVEL_REQUIREMENTS",
     "PromotionError", "assert_can_promote", "cumulative_requirements",
     "missing_requirements", "requirements_for",
     # decisions

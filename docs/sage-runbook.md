@@ -75,7 +75,20 @@ curl -X POST localhost:8000/api/v1/sage-admin/hypotheses/<hyp-id>/review …
 # 4. gate 2 — plan approval (check the plan hash you are approving!)
 curl localhost:8000/api/v1/sage-admin/approvals
 curl -X POST localhost:8000/api/v1/sage-admin/approvals/<id>/decide …
+
+# 5. optional — repeat the finished plan; promotes the claim 1 → 2 only if
+#    the observables reproduce within the declared tolerance (decided in
+#    code, no model involved).  Safe to re-issue: one repeat per plan.
+curl -X POST localhost:8000/api/v1/sage/claims/<claim-id>/repeat \
+  -H 'x-idempotency-key: rep1' -H 'content-type: application/json' \
+  -d '{"relative_tolerance":1e-9,"absolute_tolerance":0.0}'
 ```
+
+A repeat that returns `"promoted": false` is a result, not a failure: read
+`repeat.failure` or `repeat.mismatches`, and expect the claim to be
+`contested` with a reproducibility critique attached. Do not widen the
+tolerance to make it pass — the tolerance you send is recorded in the
+decision trail.
 
 A 409 on decide means the plan changed after the approval was requested —
 inspect the new plan and expect a fresh approval request. Never work around
