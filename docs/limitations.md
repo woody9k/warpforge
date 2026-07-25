@@ -149,9 +149,11 @@ S1. **Human-gated loop; claims cap at level 2.** The persisted research loop
     produces those requirement keys, so `assert_can_promote` refuses them.
     Two protocol surfaces reach this loop — native REST and the MCP
     adapter (S-5, see S5 below) — and neither carries approval authority.
-    The UI ships a director tab
-    (programs, both gates, runs, claims + repeat, decision trail) — research
-    graph, timeline, and model-run views are still S-8.
+    The UI ships a director tab (programs, both gates, runs, claims +
+    repeat, decision trail) plus the research graph, timeline, model-run
+    provenance and budget/policy sub-views. The graph cannot show
+    **contradiction records**: they are persisted but no read endpoint
+    exposes them yet (S-8 remainder).
 S1e. **A level-2 repeat is weak evidence, deliberately.** The repeat re-runs
     the same code on the same host in the same container with the same
     plan-derived seed, so it can only show that a result is a deterministic

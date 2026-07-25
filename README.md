@@ -162,7 +162,9 @@ More: [dashboard](docs/screenshots/dashboard.png) ·
 [metric library](docs/screenshots/metrics.png) ·
 [experiment builder](docs/screenshots/builder.png) ·
 [Matter Forge](docs/screenshots/matter.png) ·
-[Worker Fabric](docs/screenshots/workers.png)
+[Worker Fabric](docs/screenshots/workers.png) ·
+[SAGE research graph](docs/screenshots/sage-graph.png) ·
+[SAGE timeline](docs/screenshots/sage-timeline.png)
 
 ## Repository map
 

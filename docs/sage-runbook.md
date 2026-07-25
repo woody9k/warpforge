@@ -114,6 +114,24 @@ hash/tokens/cost), `tool-calls` (every attempt incl. denials), `plans`,
 `claims` (+ `/api/v1/sage/claims/<id>` for verified evidence and unmet
 promotion requirements), `critiques`, `approvals`, `budget`, `runs`.
 
+The **SAGE tab covers all of these without curl.** Press *detail* on a
+program and use the four sub-views under "Program views":
+
+| sub-view | what it answers | endpoints it composes |
+|---|---|---|
+| Research graph | how the records link: program → hypotheses → plans → experiments → claims → critiques, with each evidence link drawn as a labelled edge; click a node for the raw record | `hypotheses`, `plans`, `claims`, `/claims/{id}`, `critiques` |
+| Timeline | what happened when — model runs, decisions, tool calls (including denials), approvals, critiques, claims and run transitions in one chronological stream | `runs`, `hypotheses`, `plans`, `model-runs`, `tool-calls`, `approvals`, `critiques`, `claims`, `decisions` |
+| Model runs | the provenance audit: provider, exact model version, prompt path + hash, tokens, cost, latency, status, and the stored structured output | `model-runs` |
+| Budget & policy | limits vs. usage per dimension, autonomy level, which risk classes need a human, and every allowlist | `budget`, `policy` |
+
+Two things the UI deliberately does not do: it never re-computes or asserts a
+verdict (every number is a verbatim server read), and it renders all model-
+authored text escaped — hostile planner output is stored verbatim by design
+and stays inert in the browser. Contradiction records are the one persisted
+entity the graph cannot draw; no read endpoint exposes them yet.
+
+![SAGE research graph](screenshots/sage-graph.png)
+
 ## Demo
 
 ```bash

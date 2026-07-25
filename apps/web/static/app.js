@@ -2,9 +2,12 @@
 const api = (p) => fetch(`/api/v1${p}`).then(r => r.json());
 
 // ------------------------------------------------------------- navigation
-document.querySelectorAll("nav button").forEach(btn => {
+// Scoped to the header: views own sub-navigation of their own (SAGE has one),
+// and an unscoped `nav button` selector would wire those to the top-level
+// router and hide every view on click.
+document.querySelectorAll("header nav button").forEach(btn => {
   btn.addEventListener("click", () => {
-    document.querySelectorAll("nav button").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll("header nav button").forEach(b => b.classList.remove("active"));
     btn.classList.add("active");
     document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
     document.getElementById(`view-${btn.dataset.view}`).classList.remove("hidden");
@@ -485,6 +488,7 @@ async function loadSage() {
          <button onclick="sgRun('${p.id}')">start run</button>
          <button onclick="sgDetail('${p.id}')">detail</button></td></tr>`)
     .join("") || `<tr><td colspan="7">no research programs yet</td></tr>`;
+  if (!sgData) sgRenderSub();   // show the sub-view placeholder on first paint
 }
 
 async function sgAdminAct(id, action) {
@@ -523,12 +527,51 @@ function sgFlash(msg) {
     typeof msg === "string" ? msg : JSON.stringify(msg);
 }
 
-async function sgDetail(id) {
-  const [prog, hyps, runs, claims, decisions] = await Promise.all([
+// The whole audit surface of one program, fetched once and shared by the
+// overview card and every sub-view.  Nothing here is authoritative — these are
+// verbatim server reads, and every string in them may have been written by a
+// model, so rendering goes through esc() without exception.
+let sgSelected = null;   // program id the sub-views describe
+let sgSub = "graph";     // active sub-view
+let sgData = null;       // cached bundle for sgSelected
+
+/** Tolerate an error body where a list was expected — an empty program must
+ *  render empty states, never throw. */
+const sgList = (v) => (Array.isArray(v) ? v : []);
+
+async function sgFetch(id) {
+  const [program, hypotheses, plans, runs, claims, critiques, approvals,
+         decisions, modelRuns, toolCalls, budget, policy] = await Promise.all([
     api(`/sage/programs/${id}`), api(`/sage/programs/${id}/hypotheses`),
-    api(`/sage/programs/${id}/runs`), api(`/sage/programs/${id}/claims`),
-    api(`/sage/programs/${id}/decisions`),
+    api(`/sage/programs/${id}/plans`), api(`/sage/programs/${id}/runs`),
+    api(`/sage/programs/${id}/claims`), api(`/sage/programs/${id}/critiques`),
+    api(`/sage/programs/${id}/approvals`), api(`/sage/programs/${id}/decisions`),
+    api(`/sage/programs/${id}/model-runs`), api(`/sage/programs/${id}/tool-calls`),
+    api(`/sage/programs/${id}/budget`), api(`/sage/programs/${id}/policy`),
   ]);
+  // Evidence links live on the claim detail, not on the claim row — the graph's
+  // claim↔experiment edges come from here.
+  const claimDetails = await Promise.all(
+    sgList(claims).map(c => api(`/sage/claims/${c.id}`)));
+  return { id, program, hypotheses: sgList(hypotheses), plans: sgList(plans),
+           runs: sgList(runs), claims: sgList(claims),
+           critiques: sgList(critiques), approvals: sgList(approvals),
+           decisions: sgList(decisions), modelRuns: sgList(modelRuns),
+           toolCalls: sgList(toolCalls), budget, policy,
+           claimDetails: sgList(claimDetails) };
+}
+
+async function sgDetail(id) {
+  sgSelected = id;
+  sgData = await sgFetch(id);
+  sgRenderOverview();
+  sgRenderSub();
+}
+
+function sgRenderOverview() {
+  const { program: prog, hypotheses: hyps, runs, decisions,
+          claimDetails } = sgData;
+  const id = sgData.id;
   const hypRows = hyps.map(h => `<p>
     <span class="status-${h.status === "supported" ? "passed" : "inconclusive"}">[${esc(h.status)}]</span>
     ${esc(h.statement.slice(0, 110))}…
@@ -541,8 +584,8 @@ async function sgDetail(id) {
     ${r.stop_reason ? `— <span class="viz-meta">${esc(r.stop_reason)}</span>` : ""}
     <button onclick="sgStep('${r.id}','${id}')">step</button></p>`)
     .join("") || "<p class='viz-meta'>no runs</p>";
-  const claimRows = (await Promise.all(claims.map(async c => {
-    const d = await api(`/sage/claims/${c.id}`);
+  const claimRows = claimDetails.map(d => {
+    const c = d.claim;
     // The repeat outcome is a coordinator-computed record, but it is rendered
     // beside model-authored text — escape everything, no exceptions.
     const rep = d.reproduction;
@@ -561,17 +604,21 @@ async function sgDetail(id) {
         `${esc(e.relationship)}→<code>${esc(e.source_id.slice(0,10))}</code>`).join(", ")}
       · limitations: ${esc(c.limitations.join("; "))}
       · missing for L${d.next_level}: ${esc(d.missing_for_next_level.join(", "))}</span></p>`;
-  }))).join("") || "<p class='viz-meta'>no claims</p>";
+  }).join("") || "<p class='viz-meta'>no claims</p>";
   document.getElementById("sg-detail").innerHTML = `<div class="card">
-    <p><b>${esc(prog.name)}</b> <code>${prog.id.slice(0,12)}</code> — ${esc(prog.status)}
-       · summary v${prog.summary_version}: <span class="viz-meta">
+    <p><b>${esc(prog.name)}</b> <code>${esc(String(prog.id).slice(0,12))}</code> — ${esc(prog.status)}
+       · summary v${esc(prog.summary_version)}: <span class="viz-meta">
        ${esc(prog.current_summary || "—")}</span></p>
     <h4>Hypotheses</h4>${hypRows}
     <h4>Runs</h4>${runRows}
     <h4>Claims</h4>${claimRows}
     <h4>Decision trail (${decisions.length})</h4>
     <p class="viz-meta">${esc(decisions.map(d => d.decision_type).join(" → ")) || "—"}</p>
+    <p class="viz-meta">The timeline sub-view below expands this trail with the
+      model runs, tool calls, approvals, critiques and promotions interleaved.</p>
   </div>`;
+  document.getElementById("sg-selected").innerHTML =
+    `— <b>${esc(prog.name)}</b> <code>${esc(String(prog.id).slice(0,12))}</code>`;
 }
 // Re-run the claim's plan and let the coordinator decide, in code, whether the
 // observables reproduce within the declared tolerance.  The UI never asserts
@@ -588,9 +635,525 @@ async function sgRepeat(claimId, programId) {
   sgDetail(programId);
 }
 
+// ------------------------------------------------------- sage sub-views
+// Graph, timeline, model runs and budget/policy, all composed client-side from
+// the read-only audit endpoints (spec §15).  Same rule as above and it matters
+// more here, because these views render *more* model-authored text than the
+// director card does: nothing reaches innerHTML except through esc().
+
+/** Timestamps arrive both with and without the UTC marker (the tool-call audit
+ *  serialises naive datetimes).  An unsuffixed string would be read as *local*
+ *  time and land its event hours away from its neighbours, silently corrupting
+ *  the order of the timeline — so normalise before parsing, and return 0 (not
+ *  NaN) for anything unparseable so sorting stays total. */
+function sgTime(s) {
+  if (!s) return 0;
+  const ms = Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(s) ? s : `${s}Z`);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+const sgClock = (ms) => ms
+  ? new Date(ms).toISOString().slice(11, 23).replace("T", " ") : "—";
+const sgDay = (ms) => ms ? new Date(ms).toISOString().slice(0, 10) : "—";
+
+/** Compact number for audit tables; non-finite values are shown, never hidden. */
+function sgNum(v, digits = 3) {
+  if (v === null || v === undefined || v === "") return "—";
+  if (typeof v !== "number") return String(v);
+  if (!Number.isFinite(v)) return String(v);
+  if (v === 0) return "0";
+  const a = Math.abs(v);
+  return (a >= 1e-3 && a < 1e7)
+    ? String(Number(v.toFixed(digits))) : v.toExponential(2);
+}
+
+const sgSubRender = {};   // filled in below, one renderer per sub-view
+
+function sgRenderSub() {
+  const host = document.getElementById("sg-sub");
+  if (!sgSelected || !sgData) {
+    host.innerHTML = "<p class='viz-meta'>no program selected — press "
+      + "<em>detail</em> on a program above.</p>";
+    return;
+  }
+  host.innerHTML = (sgSubRender[sgSub] || (() => ""))(sgData);
+}
+
+document.querySelectorAll("#sg-subnav button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#sg-subnav button")
+      .forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    sgSub = btn.dataset.sub;
+    sgRenderSub();
+  });
+});
+
+// ------------------------------------------------------- research graph
+// Program → hypotheses → plans → experiments/analyses → claims → critiques,
+// with the evidence links as labelled edges.  Hand-drawn SVG in the same
+// spirit as drawHeatmap: no library, no build step, and every label escaped.
+
+const SG_GRAPH_ROWS = [
+  ["program", "program"],
+  ["hypothesis", "hypotheses"],
+  ["plan", "plans"],
+  ["analysis", "experiments"],
+  ["claim", "claims"],
+  ["critique", "critiques"],
+];
+const SG_GW = 940, SG_GUTTER = 108, SG_ROW_H = 104, SG_NODE_H = 58;
+let sgNodes = [];   // last rendered graph, indexed by the node's onclick arg
+
+/** Word-wrap into at most ``maxLines`` lines of ``perLine`` characters,
+ *  marking truncation with an ellipsis so a clipped label never reads as the
+ *  whole statement. */
+function sgWrap(text, perLine, maxLines) {
+  const words = String(text ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return ["—"];
+  const out = [];
+  let cur = "", i = 0;
+  for (; i < words.length; i++) {
+    const w = words[i].length > perLine ? words[i].slice(0, perLine) : words[i];
+    if (!cur) { cur = w; continue; }
+    if (cur.length + 1 + w.length <= perLine) { cur += ` ${w}`; continue; }
+    out.push(cur); cur = w;
+    if (out.length === maxLines) break;
+  }
+  if (out.length < maxLines && cur) { out.push(cur); i = words.length; }
+  if (i < words.length && out.length) {
+    const last = out[out.length - 1];
+    out[out.length - 1] =
+      (last.length >= perLine ? last.slice(0, perLine - 1) : last) + "…";
+  }
+  return out;
+}
+
+const sgTone = (s) => ({
+  supported: "ok", approved: "ok", completed: "ok", active: "ok",
+  reproduced: "ok",
+  rejected: "bad", failed: "bad", refuted: "bad", contested: "bad",
+  veto: "bad", cancelled: "bad",
+  proposed: "warn", pending: "warn", under_review: "warn", open: "warn",
+  draft: "warn", paused: "warn", major: "warn",
+}[String(s ?? "").toLowerCase()] || "");
+
+/** Build the node/edge lists from one program's audit reads. */
+function sgBuildGraph(d) {
+  const nodes = [], edges = [];
+  const add = (kind, key, title, sub, tone, raw) => {
+    nodes.push({ kind, key, title, sub, tone, raw,
+                 row: SG_GRAPH_ROWS.findIndex(r => r[0] === kind) });
+    return nodes.length - 1;
+  };
+  const index = new Map();   // entity id -> node index
+  const link = (kind, key, i) => index.set(`${kind}:${key}`, i);
+  const at = (kind, key) => index.get(`${kind}:${key}`);
+  const edge = (from, to, label, cls) => {
+    if (from === undefined || to === undefined) return;
+    edges.push({ from, to, label: label || "", cls: cls || "" });
+  };
+
+  const prog = d.program || {};
+  const pi = add("program", prog.id, prog.name || "(unnamed program)",
+                 `${prog.status ?? "?"} · L${prog.policy?.level ?? "?"}`,
+                 sgTone(prog.status), prog);
+  link("program", prog.id, pi);
+
+  for (const h of d.hypotheses) {
+    const i = add("hypothesis", h.id, h.statement, `[${h.status}]`,
+                  sgTone(h.status), h);
+    link("hypothesis", h.id, i);
+    edge(pi, i, "proposes");
+  }
+  for (const p of d.plans) {
+    const i = add("plan", p.id,
+                  `plan ${String(p.plan_hash || p.id).slice(0, 10)}…`,
+                  `[${p.status}] R${p.risk_class} · `
+                  + `${(p.experiment_specs || []).length} spec(s)`,
+                  sgTone(p.status), p);
+    link("plan", p.id, i);
+    edge(at("hypothesis", p.hypothesis_id), i, "tests");
+  }
+  // Experiments/analyses are only named by the evidence links — that is the
+  // point: a node exists here because a *verified artefact* points at it.
+  const analyses = new Map();
+  for (const det of d.claimDetails) {
+    for (const e of sgList(det.evidence)) {
+      if (!analyses.has(e.source_id)) analyses.set(e.source_id, e);
+    }
+  }
+  for (const [sid, e] of analyses) {
+    const i = add("analysis", sid,
+                  `${e.source_type} ${String(sid).slice(0, 10)}…`,
+                  `checksum ${String(e.artifact_checksum || "—").slice(0, 10)}…`,
+                  "", e);
+    link("analysis", sid, i);
+  }
+  for (const det of d.claimDetails) {
+    const c = det.claim || {};
+    const i = add("claim", c.id, c.statement,
+                  `level ${c.level} [${c.status}]`, sgTone(c.status), c);
+    link("claim", c.id, i);
+    edge(at("hypothesis", c.hypothesis_id), i, "concludes");
+    for (const e of sgList(det.evidence)) {
+      edge(at("analysis", e.source_id), i, e.relationship, "evidence");
+    }
+  }
+  for (const c of d.critiques) {
+    const i = add("critique", c.id, c.statement,
+                  `[${c.severity}] ${c.critique_type} → ${c.target_type}`,
+                  sgTone(c.severity), c);
+    // A critique targets a plan, a claim, or a result (= an analysis id).
+    const target = at("plan", c.target_id) ?? at("claim", c.target_id)
+                   ?? at("analysis", c.target_id);
+    edge(i, target, c.severity, "critique");
+  }
+  return { nodes, edges };
+}
+
+function sgGraphSvg(d) {
+  const { nodes, edges } = sgBuildGraph(d);
+  sgNodes = nodes;
+  const byRow = SG_GRAPH_ROWS.map((_, r) => nodes
+    .map((n, i) => ({ n, i })).filter(x => x.n.row === r));
+  const avail = SG_GW - SG_GUTTER - 24;
+  byRow.forEach((row, r) => {
+    const n = row.length || 1;
+    const gap = 14;
+    const w = Math.max(96, Math.min(250, (avail - gap * (n - 1)) / n));
+    const span = w * n + gap * (n - 1);
+    const x0 = SG_GUTTER + Math.max(0, (avail - span) / 2);
+    row.forEach((x, k) => {
+      x.n.w = w; x.n.h = SG_NODE_H;
+      x.n.x = x0 + k * (w + gap);
+      x.n.y = 26 + r * SG_ROW_H;
+    });
+  });
+  const height = 26 + SG_GRAPH_ROWS.length * SG_ROW_H + 10;
+
+  const rowLabels = SG_GRAPH_ROWS.map(([, label], r) =>
+    `<text class="rowlabel" x="8" y="${26 + r * SG_ROW_H + 20}">${esc(label)}</text>`
+    + `<line class="rowrule" x1="0" y1="${26 + r * SG_ROW_H - 12}"
+        x2="${SG_GW}" y2="${26 + r * SG_ROW_H - 12}"/>`).join("");
+
+  const paths = edges.map((e, k) => {
+    const a = nodes[e.from], b = nodes[e.to];
+    if (!a || !b || a.x === undefined || b.x === undefined) return "";
+    const down = b.y > a.y;
+    const x1 = a.x + a.w / 2, y1 = down ? a.y + a.h : a.y;
+    const x2 = b.x + b.w / 2, y2 = down ? b.y : b.y + b.h;
+    const dy = (y2 - y1) / 2;
+    // Stagger the labels: sibling edges converging on one node would otherwise
+    // stack their captions on top of each other at the midpoint.
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2 - 3 + (k % 2 ? 10 : 0);
+    return `<path class="edge ${esc(e.cls)}" d="M${x1},${y1} C${x1},${y1 + dy}
+             ${x2},${y2 - dy} ${x2},${y2}"/>`
+      + (e.label ? `<text class="elabel" text-anchor="middle" x="${mx}"
+             y="${my}">${esc(e.label)}</text>` : "");
+  }).join("");
+
+  const boxes = nodes.map((n, i) => {
+    const cx = n.x + n.w / 2;
+    const perLine = Math.max(10, Math.floor(n.w / 5.6));
+    const lines = sgWrap(n.title, perLine, 2);
+    const tspans = lines.map((l, k) =>
+      `<tspan x="${cx}" y="${n.y + 21 + k * 13}">${esc(l)}</tspan>`).join("");
+    return `<g class="gnode" onclick="sgNode(${i})">
+      <title>${esc(n.title)}</title>
+      <rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="5"/>
+      <text text-anchor="middle">${tspans}</text>
+      <text class="sub ${esc(n.tone)}" text-anchor="middle" x="${cx}"
+            y="${n.y + n.h - 8}">${esc(sgWrap(n.sub, perLine, 1)[0])}</text>
+    </g>`;
+  }).join("");
+
+  const empty = SG_GRAPH_ROWS.map(([kind, label], r) => byRow[r].length ? ""
+    : `<text class="sub" x="${SG_GUTTER + 4}" y="${26 + r * SG_ROW_H + 22}"
+        >no ${esc(label)} yet</text>`).join("");
+
+  return `<svg class="graph" viewBox="0 0 ${SG_GW} ${height}"
+      preserveAspectRatio="xMidYMin meet" role="img"
+      aria-label="research graph">
+      ${rowLabels}${empty}${paths}${boxes}</svg>`;
+}
+
+sgSubRender["graph"] = (d) => `
+  <p class="viz-meta">Every node is a persisted record and every edge a stored
+    relationship — a hypothesis links to a plan because the plan names it, and a
+    claim links to an experiment because a verified <b>evidence link</b> (green,
+    labelled with its relationship) says so. Red dashed edges are skeptic
+    critiques pointing at what they challenge. Click any node for the record.
+    Contradiction records are persisted but have no read endpoint yet, so they
+    cannot be drawn (S-8 follow-on).</p>
+  ${sgGraphSvg(d)}
+  <div id="sg-node"></div>`;
+
+/** Show the raw persisted record behind a graph node.  The JSON is
+ *  model-authored in part, so it is escaped like any other untrusted text. */
+function sgNode(i) {
+  const n = sgNodes[i];
+  const el = document.getElementById("sg-node");
+  if (!n || !el) return;
+  document.querySelectorAll("#sg-sub .gnode").forEach((g, k) =>
+    g.classList.toggle("sel", k === i));
+  el.innerHTML = `<div class="card">
+    <p><b>${esc(n.kind)}</b> <code>${esc(String(n.key ?? "").slice(0, 16))}</code>
+       · <span class="viz-meta">${esc(n.sub)}</span></p>
+    <p>${esc(n.title)}</p>
+    <pre>${esc(JSON.stringify(n.raw, null, 1))}</pre></div>`;
+}
+
+// ------------------------------------------------------------ timeline
+// One chronological stream: model runs, decisions, tool calls, approvals,
+// critiques, claims and promotions, so a director can reconstruct what
+// happened when instead of reading five tables side by side.
+
+function sgEvents(d) {
+  const ev = [];
+  const push = (at, kind, title, detail) =>
+    ev.push({ at: sgTime(at), kind, title, detail: detail || "" });
+
+  for (const r of d.runs) {
+    push(r.created_at, "run", `run started — iteration ${esc(r.iteration)}`,
+         `<code>${esc(String(r.id).slice(0, 12))}</code>`);
+    if (r.stop_reason)
+      push(r.updated_at, "run", `run halted in state ${esc(r.state)}`,
+           esc(r.stop_reason));
+  }
+  for (const h of d.hypotheses)
+    push(h.created_at, "hypothesis", "hypothesis proposed",
+         `<span class="status-${esc(sgTone(h.status) === "ok" ? "passed"
+            : "inconclusive")}">[${esc(h.status)}]</span> ${esc(h.statement)}`);
+  for (const p of d.plans)
+    push(p.created_at, "plan",
+         `plan drafted — hash <code>${esc(String(p.plan_hash).slice(0, 12))}</code>`,
+         `R${esc(p.risk_class)} · ${esc(p.comparison_strategy)}`);
+  for (const m of d.modelRuns)
+    push(m.created_at, "model", `model run — ${esc(m.role)}`,
+         `${esc(m.provider)}/${esc(m.model)} v${esc(m.model_version)} · `
+         + `${esc(m.prompt_tokens + m.completion_tokens)} tok · `
+         + `${esc(m.latency_ms)} ms · <span class="status-${
+             m.status === "succeeded" ? "passed" : "failed"}">${esc(m.status)}</span>`
+         + (m.error ? ` — ${esc(m.error)}` : ""));
+  for (const t of d.toolCalls) {
+    const why = (t.detail && t.detail.policy && t.detail.policy.reason) || "";
+    push(t.created_at, "tool", `tool ${esc(t.tool)} — ${esc(t.role)}`,
+         `<span class="status-${t.allowed ? "passed" : "failed"}">${
+            t.allowed ? "allowed" : "denied"}</span>`
+         + (t.detail && t.detail.outcome ? ` · ${esc(t.detail.outcome)}` : "")
+         // A denial's reason is the interesting part; "allowed · allowed" is not.
+         + (why && why !== "allowed" ? ` · ${esc(why)}` : ""));
+  }
+  for (const a of d.approvals) {
+    push(a.created_at, "approval", `approval requested — ${esc(a.action)}`,
+         `R${esc(a.risk_class)} · target <code>${esc(String(a.target_hash).slice(0, 12))}</code>`
+         + ` · ${esc(a.reason)}`);
+    if (a.decided_at)
+      push(a.decided_at, "approval", `approval ${esc(a.status)}`,
+           `by ${esc(a.decision_maker || "—")}${a.notes ? ` — ${esc(a.notes)}` : ""}`);
+  }
+  for (const c of d.critiques)
+    push(c.created_at, "critique",
+         `critique [${esc(c.severity)}] on ${esc(c.target_type)}`,
+         `${esc(c.statement)}${c.proposed_counter_test
+            ? ` <span class="viz-meta">counter-test: ${esc(c.proposed_counter_test)}</span>` : ""}`);
+  for (const c of d.claims)
+    push(c.created_at, "claim", `claim recorded at level ${esc(c.level)}`,
+         `<span class="viz-meta">[${esc(c.status)}]</span> ${esc(c.statement)}`);
+  for (const r of d.decisions)
+    push(r.created_at, "decision", `decision — ${esc(r.decision_type)}`,
+         `${esc(r.summary)}`
+         + (r.policy_checks && r.policy_checks.decided_by
+            ? ` <span class="viz-meta">by ${esc(r.policy_checks.decided_by)}</span>` : "")
+         + (r.rationale ? ` <span class="viz-meta">${esc(r.rationale)}</span>` : "")
+         + ` <span class="viz-meta">hash <code>${
+              esc(String(r.hash ?? "").slice(0, 10))}</code></span>`);
+  return ev.sort((a, b) => a.at - b.at);
+}
+
+sgSubRender["timeline"] = (d) => {
+  const ev = sgEvents(d);
+  if (!ev.length)
+    return "<p class='viz-meta'>nothing has happened in this program yet.</p>";
+  let day = "";
+  const rows = ev.map(e => {
+    const head = sgDay(e.at) !== day
+      ? `<li class="tl-day">${esc(day = sgDay(e.at))}</li>` : "";
+    // e.title/e.detail are pre-escaped fragments assembled above.
+    return `${head}<li><time>${esc(sgClock(e.at))}</time>
+      <span class="kind kind-${esc(e.kind)}">${esc(e.kind)}</span>
+      <span>${e.title}${e.detail ? `<br><span class="viz-meta">${e.detail}</span>` : ""}</span>
+      </li>`;
+  }).join("");
+  return `<p class="viz-meta">${ev.length} events, oldest first. Timestamps are
+    UTC as persisted. Model runs, decisions, tool calls (including denials),
+    approvals, critiques, claims and run transitions are interleaved — this is
+    the reconstruction surface, not a summary.</p>
+    <ul class="tl">${rows}</ul>`;
+};
+
+// ---------------------------------------------------------- model runs
+// The provenance surface: which model, which exact version, which prompt (path
+// + hash), what it cost, how long it took, and whether it succeeded.
+
+let sgModelCache = [];   // last rendered model-run table, by row index
+
+sgSubRender["model-runs"] = (d) => {
+  const runs = d.modelRuns.slice().sort((a, b) =>
+    sgTime(a.created_at) - sgTime(b.created_at));
+  const tot = runs.reduce((s, m) => ({
+    tokens: s.tokens + (m.prompt_tokens || 0) + (m.completion_tokens || 0),
+    cost: s.cost + (m.cost_usd || 0),
+    ms: s.ms + (m.latency_ms || 0),
+    bad: s.bad + (m.status === "succeeded" ? 0 : 1),
+  }), { tokens: 0, cost: 0, ms: 0, bad: 0 });
+  const rows = runs.map((m, i) => `<tr>
+    <td><span class="viz-meta">${esc(sgClock(sgTime(m.created_at)))}</span></td>
+    <td>${esc(m.role)}</td>
+    <td>${esc(m.provider)}</td>
+    <td>${esc(m.model)} <span class="viz-meta">v${esc(m.model_version)}</span></td>
+    <td><code>${esc(m.prompt_path || "—")}</code><br>
+        <span class="viz-meta">${esc(String(m.prompt_hash || "—").slice(0, 16))}…
+        · schema v${esc(m.schema_version || "—")}</span></td>
+    <td>${esc(m.prompt_tokens)} / ${esc(m.completion_tokens)}</td>
+    <td>$${esc(sgNum(m.cost_usd, 4))}</td>
+    <td>${esc(m.latency_ms)}</td>
+    <td class="status-${m.status === "succeeded" ? "passed" : "failed"}">${esc(m.status)}
+        ${m.error ? `<br><span class="viz-meta">${esc(m.error)}</span>` : ""}</td>
+    <td><button onclick="sgModelOutput(${i})">output</button></td>
+  </tr>`).join("") || `<tr><td colspan="10">no model runs recorded</td></tr>`;
+  sgModelCache = runs;
+  return `<p class="viz-meta">Append-only record of every model invocation:
+    provider, exact model version, the prompt file and its hash, tokens, cost,
+    latency and outcome. Structured output is stored; hidden chain-of-thought
+    never is. Totals: ${esc(runs.length)} run(s), ${esc(tot.tokens)} tokens,
+    $${esc(sgNum(tot.cost, 4))}, ${esc(tot.ms)} ms, ${esc(tot.bad)} not
+    succeeded.</p>
+    <table class="wide"><thead><tr><th>time</th><th>role</th><th>provider</th>
+      <th>model</th><th>prompt</th><th>tok in/out</th><th>cost</th>
+      <th>ms</th><th>status</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table>
+    <div id="sg-model-out"></div>`;
+};
+
+/** Show one model run's structured output — the most directly untrusted blob
+ *  on the page, so it is escaped and rendered as text, never as markup. */
+function sgModelOutput(i) {
+  const m = sgModelCache[i];
+  const el = document.getElementById("sg-model-out");
+  if (!m || !el) return;
+  el.innerHTML = `<div class="card">
+    <p><b>${esc(m.role)}</b> · <code>${esc(String(m.id).slice(0, 12))}</code>
+       · run <code>${esc(String(m.research_run_id ?? "—").slice(0, 12))}</code>
+       · inputs: ${esc((m.input_refs || []).join(", ") || "none")}</p>
+    <pre>${esc(JSON.stringify(m.structured_output, null, 1))}</pre></div>`;
+}
+
+// ------------------------------------------------------ budget + policy
+// Hard limits versus usage per dimension, plus the envelope the program is
+// allowed to act inside.  Budgets are coordinator-enforced: nothing here is
+// advisory, and an unset limit is shown as unset rather than as "fine".
+
+const SG_BUDGET_DIMS = [
+  ["model_tokens", "model_tokens", "model tokens", 0],
+  ["model_cost_usd", "model_cost_usd", "model cost (USD)", 4],
+  ["cpu_core_hours", "cpu_core_hours", "CPU core-hours", 3],
+  ["wall_time_s", "wall_time_s", "wall time (s)", 1],
+  ["storage_bytes", "storage_bytes", "storage (bytes)", 0],
+  ["experiment_count", "experiment_count", "experiments", 0],
+  ["max_loop_iterations", "loop_iterations", "loop iterations", 0],
+];
+
+function sgMeter(used, limit) {
+  if (limit === null || limit === undefined)
+    return `<span class="viz-meta">no limit set</span>`;
+  const frac = limit > 0 ? used / limit : (used > 0 ? 1 : 0);
+  const pct = Math.max(0, Math.min(100, frac * 100));
+  return `<span class="meter${frac > 1 ? " over" : ""}"
+    ><span style="width:${pct.toFixed(1)}%"></span></span>
+    <span class="viz-meta">${(frac * 100).toFixed(1)}%${frac > 1
+      ? " — <b>over limit</b>" : ""}</span>`;
+}
+
+sgSubRender["budget"] = (d) => {
+  const budget = d.budget || {};
+  const limits = budget.limits || {}, usage = budget.usage || {};
+  const rows = SG_BUDGET_DIMS.map(([lk, uk, label, digits]) => `<tr>
+    <td>${esc(label)}</td>
+    <td>${esc(sgNum(usage[uk], digits))}</td>
+    <td>${limits[lk] === null || limits[lk] === undefined
+          ? "—" : esc(sgNum(limits[lk], digits))}</td>
+    <td>${sgMeter(usage[uk] || 0, limits[lk])}</td></tr>`).join("");
+  const gpuClasses = Array.from(new Set([
+    ...Object.keys(limits.gpu_hours || {}), ...Object.keys(usage.gpu_hours || {})]));
+  const gpuRows = gpuClasses.map(g => `<tr>
+    <td>GPU hours [${esc(g)}]</td>
+    <td>${esc(sgNum((usage.gpu_hours || {})[g], 3))}</td>
+    <td>${esc(sgNum((limits.gpu_hours || {})[g], 3))}</td>
+    <td>${sgMeter((usage.gpu_hours || {})[g] || 0,
+                  (limits.gpu_hours || {})[g])}</td></tr>`).join("");
+  const point = [
+    ["max concurrency", limits.max_concurrency],
+    ["max single job cost (USD)", limits.max_single_job_cost_usd],
+  ].map(([k, v]) => `${esc(k)}: ${v === null || v === undefined
+      ? "unset" : esc(sgNum(v, 4))}`).join(" · ");
+
+  const autonomy = (d.policy && d.policy.autonomy) || {};
+  const model = (d.policy && d.policy.model_policy) || {};
+  const levels = ["L0 advisory (inspect and propose only)",
+    "L1 approved-plan execution", "L2 bounded campaign",
+    "L3 hypothesis", "L4 program"];
+  const allow = (label, list, note) => `<p><b>${esc(label)}</b> —
+    ${(list && list.length)
+      ? list.map(x => `<code>${esc(x)}</code>`).join(" ")
+      : `<span class="viz-meta">empty${note ? ` — ${esc(note)}` : ""}</span>`}</p>`;
+
+  return `<h4>Budget — hard limits, enforced by the coordinator</h4>
+    <p class="viz-meta">A model can never widen these; a charge that would
+      breach any dimension is refused before the work starts. An unset limit is
+      unconstrained for that dimension, not zero.</p>
+    <table><thead><tr><th>dimension</th><th>used</th><th>limit</th>
+      <th>consumed</th></tr></thead>
+      <tbody>${rows}${gpuRows}</tbody></table>
+    <p class="viz-meta">Point-in-time caps (not cumulative): ${point}</p>
+
+    <h4>Autonomy policy</h4>
+    <p><b>Level ${esc(autonomy.level)}</b> —
+      ${esc(levels[autonomy.level] || "unknown level")} ·
+      policy version ${esc(autonomy.version)} ·
+      max loop iterations ${esc(autonomy.max_loop_iterations)}
+      <span class="viz-meta">(the policy cap and the budget cap above are
+      independent; whichever is lower stops the loop first)</span></p>
+    <p><b>Risk classes needing a human</b> —
+      ${(autonomy.approval_required_risk || []).map(r => `R${esc(r)}`).join(", ") || "none listed"}
+      <span class="viz-meta">(R4 new asset and R5 public claim always require a
+      human regardless of level)</span></p>
+    ${allow("Allowed metric hashes", autonomy.allowed_metric_hashes,
+            "nothing permitted (allowlists fail closed)")}
+    ${allow("Allowed matter versions", autonomy.allowed_matter_versions,
+            "nothing permitted (allowlists fail closed)")}
+    ${allow("Allowed mutation operators", autonomy.allowed_mutation_operators,
+            "nothing permitted (allowlists fail closed)")}
+    ${allow("Allowed worker tags", autonomy.allowed_worker_tags,
+            "unrestricted placement")}
+
+    <h4>Model policy</h4>
+    ${allow("Local-tier roles", model.local_roles)}
+    ${allow("Frontier-tier roles", model.frontier_roles)}
+    ${allow("Quorum roles", model.quorum_roles, "no quorum configured")}
+    <p class="viz-meta">max output tokens ${esc(model.max_output_tokens)} ·
+      request timeout ${esc(model.request_timeout_s)} s ·
+      max retries ${esc(model.max_retries)}</p>
+
+    <h4>Stop / success conditions</h4>
+    ${allow("Stop conditions", (d.program || {}).stop_conditions, "none declared")}
+    ${allow("Success conditions", (d.program || {}).success_conditions, "none declared")}`;
+};
+
 window.sgAdminAct = sgAdminAct; window.sgDecide = sgDecide;
 window.sgReview = sgReview; window.sgRun = sgRun;
 window.sgStep = sgStep; window.sgDetail = sgDetail; window.sgRepeat = sgRepeat;
+window.sgNode = sgNode; window.sgModelOutput = sgModelOutput;
 
 // Remember the director's name across sessions (client-side convenience;
 // the trust model is still localhost/no-auth — see the runbook).
@@ -627,7 +1190,7 @@ function load(view) { (loaders[view] || (() => {}))(); }
 // hash routing: #metrics, #builder, #results
 const initial = location.hash.slice(1);
 if (loaders[initial]) {
-  document.querySelector(`nav button[data-view="${initial}"]`).click();
+  document.querySelector(`header nav button[data-view="${initial}"]`).click();
 } else {
   load("dashboard");
 }
