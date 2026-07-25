@@ -234,9 +234,34 @@ S2b. **Version attribution is best-effort.** The `actor` column is set from a
 S3. **Spec modules `planner.py` / `critic.py` / `memory.py` are deferred.**
     Their logic depends on the model gateway and runtime and lands with
     S-1…S-4; the architecture file list (§5.1) names them ahead of code.
-S4. **No semantic research memory.** v0.1 will use Postgres text search over
-    hypotheses/decisions/critiques/negative results; vector/embedding search
-    is S-7.
+S4. **Memory search is lexical similarity, not semantic.** Search over
+    hypotheses/claims/critiques/decisions ranks by vector similarity (S-7,
+    `apps/coordinator/sage_memory.py`), which does surface a rephrased
+    duplicate of a falsified hypothesis that the previous SQL `LIKE` scan
+    missed. But the default embedder is a hashing-trick vector over word
+    unigrams and in-word character 4-grams: it measures **shared vocabulary
+    and shared morphology, not meaning**. A genuine paraphrase with disjoint
+    vocabulary ("shrinking the void between the mirrors" vs "narrowing the gap
+    between the Casimir plates") scores ~0 and will not surface — there is a
+    test asserting exactly that, so the limitation is measured rather than
+    assumed. Treat the result as a strictly better substring search, not as
+    recall over meaning. A hosted embedder that *is* semantic is opt-in
+    (`FORGE_SAGE_EMBEDDER=voyage`).
+S4a. **The hosted embedder has never been run.** `VoyageEmbedder` exists so
+    the pluggable interface has a second implementation, and its failure paths
+    (missing SDK, missing credential, missing model id, non-finite output) are
+    tested — but no request has ever been made against the live service, for
+    the same reason as S1a: CI has no key and no network. The SDK call shape
+    (`Client().embed(texts, model=…, input_type=…).embeddings`) is unverified.
+    Treat the first hosted run as an integration test.
+S4b. **Vectors are an in-process cache, not an index.** No table, no
+    migration, nothing persisted: every query scans all of a program's memory
+    rows and embeds the misses, and a process restart re-embeds from scratch.
+    That is correct (the source records are authoritative and the cache is
+    pure derivative) and cheap at the scale a research program reaches, but it
+    is O(records) per query and does not share work between API processes.
+    pgvector, and the schema question of where a vector lives, are deliberately
+    a later step.
 S5. **MCP adapter has never been run against a real MCP client.** `apps/mcp/`
     implements the spec §13 tool/resource/prompt surface and is tested by
     driving its handlers directly, because the `mcp` SDK is an optional

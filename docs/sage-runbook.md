@@ -15,6 +15,9 @@ SAGE is additive and always mounted; with no programs it does nothing.
 | `FORGE_SAGE_MODEL` | hosted model id; default `claude-opus-5` |
 | `ANTHROPIC_API_KEY` | credential for `anthropic`; read by the SDK only |
 | `FORGE_SAGE_MOCK_SCRIPT` | JSON file scripting mock responses (tests/demos) |
+| `FORGE_SAGE_EMBEDDER` | research-memory embedder: `local` (default, keyless) or `voyage` |
+| `FORGE_SAGE_EMBED_MODEL` | embedding model id; **required** for `voyage`, no default |
+| `VOYAGE_API_KEY` | credential for `voyage`; read by the SDK only |
 
 The default deployment needs no credentials. Selecting `anthropic` requires
 the optional extra (`pip install -e ".[llm]"`) **and** a credential; a missing
@@ -22,6 +25,27 @@ SDK, a missing credential, an unpriced `FORGE_SAGE_MODEL`, or an unknown
 provider name all fail loud at first use — the gateway never falls back to the
 mock. Credential values never appear in logs, ModelRun records, or API
 responses (error text from the provider is scrubbed).
+
+### Research-memory search
+
+The default embedder (`local`) is deterministic, keyless and offline: hashed
+word + character-4-gram vectors held in an in-process cache, no table and no
+migration. It ranks by **lexical** similarity — it surfaces a rephrasing that
+shares vocabulary with a falsified hypothesis, and misses a paraphrase that
+does not (`limitations.md` S4). Nothing needs configuring to use it.
+
+Selecting `voyage` requires the optional extra (`pip install -e ".[embeddings]"`),
+a `VOYAGE_API_KEY`, **and** an explicit `FORGE_SAGE_EMBED_MODEL`. Any of those
+missing fails loud at first use: the search never falls back to the local
+embedder, because a silent switch would change what "similar" means without
+anyone being told. Switching embedders invalidates nothing — the cache is
+keyed by embedder name and the source records are untouched — but results will
+differ, so change it deliberately, not mid-program.
+
+To answer "why did/didn't that surface?", `apps.coordinator.sage_memory.debug_index(program_id, query)`
+prints the per-record similarity, the negative-result flag, and the indexed
+text. There is no cache-invalidation step to run: the index is derived, and
+`sage_memory.clear_index()` is always safe.
 
 Cost control before enabling a hosted provider: program budgets are enforced
 by the coordinator (worst-case reservation before the call, actual usage

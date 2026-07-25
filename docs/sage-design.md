@@ -208,6 +208,63 @@ Neither requirement key has a producer anywhere in the platform, so
 `sage_repeat` satisfies exactly one key, `repeated_result_within_tolerance`,
 and refuses to act on a claim that is not at level 1.
 
+### 5.3 Research memory search (S-7)
+
+Durable memory is the four record types the archivist reads back —
+hypotheses, claims, critiques, decisions — and the criterion that matters
+(acceptance plan §12) is that **a similar future proposal surfaces the
+falsified work it duplicates**. The previous search was `LIKE '%query%'`: one
+contiguous substring of the serialized payload, so a rephrased duplicate of an
+already-falsified hypothesis was invisible — precisely the failure the
+archivist exists to prevent.
+
+`apps/coordinator/sage_memory.py` ranks the same source rows by vector
+similarity instead. The shape mirrors the model gateway: a pluggable
+`Embedder` interface, a deterministic keyless default, hosted implementations
+opt-in behind the same interface and never substituted silently.
+
+- **Default embedder (`local`)** — hashed word unigrams plus in-word character
+  4-grams, sublinear term weighting, L2-normalized, over the numpy the
+  platform already depends on. No network, no key, no model download. Buckets
+  come from `blake2b`, not `hash()`, because Python's string hash is salted
+  per process and a `hash()`-based index would silently disagree with itself
+  after a restart (there is a cross-process test for exactly this).
+- **What it is not.** It measures shared vocabulary and shared morphology, not
+  meaning. It matches "reducing the plate separation deepens the negative
+  energy density" against "narrowing the gap between the Casimir plates
+  increases the magnitude of the negative energy density" (four content words
+  in common, plus inflections), and it will *not* match a true paraphrase with
+  disjoint vocabulary. That limitation is asserted by a test, not just written
+  down. Calling this "semantic search" without the caveat would overstate it;
+  `limitations.md` S4 states it in the same terms.
+- **Hosted (`voyage`)** — `FORGE_SAGE_EMBEDDER=voyage` plus the optional
+  `embeddings` extra, a `VOYAGE_API_KEY`, and an explicit
+  `FORGE_SAGE_EMBED_MODEL` (no default model id: the model *is* the definition
+  of "similar", so it is the operator's choice). A missing SDK, credential, or
+  model name raises with an install/config hint. It never degrades to the
+  local embedder — silently changing what "similar" means would corrupt the
+  archivist's judgement invisibly, and unlike a wrong answer it would leave no
+  trace.
+- **Negative results are weighted up, visibly.** A falsified hypothesis, a
+  retracted or contested claim, an upheld or vetoing critique, and a
+  rejecting/pausing decision each carry an explicit `NEGATIVE_RESULT_WEIGHT`
+  multiplier applied *after* the relevance floor — so the weight reorders
+  records that already matched and can never inject an irrelevant one. Every
+  result carries its `score` and a `negative_result` flag, so the ranking is
+  auditable rather than a hidden thumb on the scale.
+- **The index has no authority.** Vectors are an in-process cache keyed by
+  `(embedder, kind, sha256(text))` — no schema change, no migration, nothing
+  persisted. Clearing it loses nothing and the next query rebuilds from the
+  source rows; a cached vector that fails its invariants (wrong dimension,
+  non-finite) is discarded with a WARNING and recomputed. A non-finite vector
+  from an embedder is refused outright rather than cached, because a NaN in
+  the index poisons every comparison against it silently. Spec §16: *search
+  indexes never override source records*.
+
+The tool contract is unchanged: `search_research_memory` still returns
+`{"kind", "id", "record"}` with the source payload byte-for-byte, now ordered
+by similarity and with `score`/`negative_result` added.
+
 ## 6. Budgets and policy
 
 Enforced by the coordinator, outside the model, at three points: worst-case
@@ -322,7 +379,11 @@ against a real MCP client (S5).
   has only ever been driven by its own handlers, never by an MCP client.
 - **Local model provider and multi-model routing/quorum (S-1 rest, S-6)** —
   the hosted Anthropic provider ships; nothing runs offline but the mock.
-- **Semantic research memory (S-7)** — memory search is SQL text-match.
+- **Meaning-aware research memory (S-7 remainder)** — memory search is now
+  vector similarity (§5.3), but the default embedder is lexical: it catches
+  rephrasings that share vocabulary, not paraphrases that do not. Persistent
+  vectors (pgvector), a program summary, and contradiction detection from
+  spec §16 are still absent.
 - **SAGE UI (S-8)** — API-only; audit reads exist for all records.
 - **Geometry-experiment execution** — the slice runs the matter path.
 - **Campaign-scale autonomy** — the platform's campaign gates (B-2, B-5,
