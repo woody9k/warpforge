@@ -218,3 +218,17 @@ their content hash; client-supplied arguments are fenced as untrusted data.
 
 See `docs/sage-protocol.md` for the full client contract and
 `docs/limitations.md` S5 for what is not yet verified.
+
+### SAGE provider configuration (`/api/v1/sage-admin/providers`)
+
+Credential management is on the **admin** surface, never the research one: a
+model driving SAGE must not be able to read or rotate the keys it runs on.
+Secrets are write-only — supplied in plaintext, encrypted before storage, and
+never returned by any endpoint.
+
+| method | path | purpose |
+|---|---|---|
+| GET | `/providers` | available providers (from the gateway registry), the active one, and stored config redacted to last-4 + fingerprint |
+| PUT | `/providers/{provider}` | create/update model, base URL, credential, enabled. Omit `secret` to keep the stored key; pass `""` to clear it |
+| DELETE | `/providers/{provider}` | forget the configuration including the credential |
+| POST | `/providers/{provider}/test` | construct the provider with its stored config and report success/failure — surfaces a missing SDK, bad key, or unreachable base URL without spending a model call or writing a ModelRun |

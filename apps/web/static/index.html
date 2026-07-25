@@ -162,6 +162,32 @@
       <span class="viz-meta">— client-supplied; meaningful under the
       localhost/no-auth trust model only</span></p>
 
+    <details id="sg-provider-panel">
+      <summary><b>Model providers &amp; credentials</b> <span class="viz-meta"
+        >— which model SAGE runs on</span></summary>
+      <p class="viz-meta" id="sg-provider-warning"></p>
+      <table id="sg-providers"><thead>
+        <tr><th>provider</th><th>model</th><th>base URL</th><th>credential</th>
+            <th>enabled</th><th>updated</th><th>actions</th></tr>
+      </thead><tbody></tbody></table>
+      <form id="sg-provider-form">
+        <label>Provider <select id="pv-provider"></select></label>
+        <label>Model <input id="pv-model" type="text" size="22"
+          placeholder="provider-specific id"></label>
+        <label>Base URL <input id="pv-base" type="text" size="26"
+          placeholder="local providers only, e.g. http://localhost:11434/v1"></label>
+        <label>API key <input id="pv-secret" type="password" size="26"
+          autocomplete="off" placeholder="leave blank to keep the stored key"></label>
+        <label><input id="pv-enabled" type="checkbox" checked> enabled</label>
+        <button type="submit">Save</button>
+        <span id="pv-status" class="viz-meta"></span>
+      </form>
+      <p class="viz-meta">The key is write-only: it is encrypted before it is
+        stored and no endpoint ever returns it — the table shows only the last
+        four characters and a fingerprint. Leaving the field blank keeps the
+        stored key; clearing it requires the <em>clear key</em> action.</p>
+    </details>
+
     <h3>Pending approvals (director gates)</h3>
     <table id="sg-approvals"><thead>
       <tr><th>program</th><th>action</th><th>target hash</th><th>risk</th><th>reason</th><th>decide</th></tr>

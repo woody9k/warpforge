@@ -227,38 +227,35 @@ S1a. **Hosted provider is wired but unexercised against the live API.** The
     shapes, field names on the usage object) are unconfirmed, and the
     per-model price table is a hand-maintained constant that will drift.
     Treat the first live run as an integration test, not a regression.
-    One known functional gap: role schemas containing an open mapping
+    Two known functional gaps: role schemas containing an open mapping
     (`DesignerOutput.steps[].parameters`) cannot be expressed in the API's
     structured-output subset, so those calls send no schema and rely on the
-    role prompt plus post-validation.
+    role prompt plus post-validation; and no local/OpenAI-compatible
+    provider exists yet (remaining S-1 work), so there is still no offline
+    inference path.
+S1f. **Provider credentials can now be stored, and that is a deliberate
+    weakening.** The original stance was that credentials are never
+    persisted — read from the environment inside a provider constructor and
+    nowhere else. The admin provider screen relaxes that so an operator can
+    configure a model without restarting the process. What protects it: the
+    secret is encrypted (Fernet) before it reaches the database, the master
+    key lives under `FORGE_DATA_DIR` mode 600 and never in the database, no
+    endpoint returns a stored secret (reads expose only last-4 and a
+    fingerprint), decryption happens in exactly one function, the
+    credential-scrubber that guards ModelRuns and error text covers
+    stored credentials as well as environment ones, and the
+    environment still wins so existing deployments are unaffected. What it
+    does **not** protect: there is still no HTTP auth (#13), so anyone who
+    can reach the admin port can write a credential and cause it to be used,
+    and can delete one. Encryption at rest protects the artifact — the
+    database file, a backup, a `pg_dump` — not the endpoint. Bind to
+    localhost. Losing the master-key file makes stored credentials
+    unrecoverable by design; they are re-enterable, and the code refuses to
+    regenerate the key rather than silently orphaning them.
+
 S1b. **Single-process gateway state.** The circuit breaker and provider cache
     are per-process; multi-worker deployments each track failures
     independently until the runtime phase centralizes reconciliation.
-S1c. **The local provider has never talked to a real model server.** There is
-    now an offline inference path — `FORGE_SAGE_PROVIDER=local` against any
-    OpenAI-compatible server (Ollama, LM Studio, llama.cpp, vLLM) at
-    `FORGE_SAGE_LOCAL_BASE_URL`, at zero marginal cost — but **no Ollama or
-    LM Studio instance was ever started while building it**. Every test runs
-    against an `httpx.MockTransport`, in-process, with no socket opened. What
-    is verified: request construction (URL, system/user split, `max_tokens`,
-    `response_format`, optional bearer header), the `json_object` degradation
-    path and its recording, HTTP/transport error classification, refusal
-    signals, usage parsing (present, partial, absent, garbage), secret
-    scrubbing, fail-loud config, and end-to-end budget charging at zero cost.
-    What is **not** verified: that any real server's response actually matches
-    the shape those fakes return. Specific unknowns — whether a given server
-    honours `response_format=json_object` (Ollama does, LM Studio does,
-    llama.cpp's server historically did not) and what status it returns when
-    it does not; whether it reports a `usage` block at all; whether it emits
-    `finish_reason: "content_filter"` or a `refusal` field, which are OpenAI
-    conventions a local server may simply never produce. Treat the first live
-    run as an integration test.
-    Two consequences of a weak local model that no code change can remove:
-    role output must still validate against the pydantic schema, so a small
-    model produces *more failed runs*, not looser science; and token counts
-    from an unpriced server are charged at cost 0.0, so a `model_cost_usd`
-    budget limit does nothing offline — bound offline programs with
-    `model_tokens` and the loop cap.
 S2. **Scientific history is schema, not convention — against application
     paths only.** (S-9, shipped.) Every substantive change to a research
     program, hypothesis, plan, or claim appends an immutable snapshot to

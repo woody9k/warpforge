@@ -148,18 +148,62 @@ class QuorumUnresolved(GatewayError):
         self.report = report
 
 
+#: A credential shorter than this is not substituted: replacing a short string
+#: would corrupt unrelated error text far more often than it would protect a
+#: key (see the ``ollama`` placeholder case in the threat model).
+MIN_REDACTABLE_LEN = 8
+
+
+def _stored_credential_values() -> list[str]:
+    """Decrypted operator-stored credentials, for scrubbing only.
+
+    Credentials configured through the admin UI live in the database rather
+    than the environment, so scrubbing that only consults
+    ``CREDENTIAL_ENV_VARS`` would let a stored key survive into a persisted
+    ModelRun or an API error — exactly the leak the scrubber exists to stop.
+
+    Never raises: this runs on error paths, and a scrubber that throws would
+    replace a leak with a crash. A failure here means *less* redaction, so the
+    callers that matter (provider construction, request errors) must not
+    depend on it for correctness — it is defence in depth, not the primary
+    control, which remains "never read the credential in the first place".
+    """
+
+    try:
+        from apps.coordinator import store
+        values: list[str] = []
+        for cfg in store.list_provider_configs():
+            if not (cfg.get("secret") or {}).get("stored"):
+                continue
+            try:
+                value = store.resolved_provider_credential(cfg["provider"])
+            except Exception:  # unreadable master key, etc.
+                continue
+            if value:
+                values.append(value)
+        return values
+    except Exception:  # no DB, table absent on a fresh checkout, …
+        return []
+
+
 def redact_secrets(text: str) -> str:
     """Replace any configured credential value found in ``text``.
 
     Defence in depth for principle "secrets never leak": provider SDK errors
     are attacker-adjacent strings that end up on a persisted ModelRun and in
     API responses, so they are scrubbed before they get there.
+
+    Covers both credential sources — environment variables *and* credentials
+    stored through the admin provider screen.
     """
 
     for var in CREDENTIAL_ENV_VARS:
         value = os.environ.get(var)
-        if value and len(value) >= 8:
+        if value and len(value) >= MIN_REDACTABLE_LEN:
             text = text.replace(value, f"<{var}:redacted>")
+    for value in _stored_credential_values():
+        if len(value) >= MIN_REDACTABLE_LEN and value in text:
+            text = text.replace(value, "<stored-credential:redacted>")
     return text
 
 
@@ -491,10 +535,16 @@ class AnthropicProvider:
                 "MODEL_PRICES_USD_PER_MTOK (budgets cannot charge an unpriced "
                 f"model). Priced models: {sorted(MODEL_PRICES_USD_PER_MTOK)}")
 
+        # Credential precedence: the environment wins.  An operator-supplied
+        # key from the admin screen is used only when ANTHROPIC_API_KEY is
+        # unset, so stored credentials cannot change the behaviour of a
+        # deployment that already configures the environment.
+        stored = None
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            stored = stored_provider_credential(self.name)
         try:
-            # The SDK resolves the credential from the environment itself; the
-            # value is never read, copied, or logged by this process.
-            self._client = anthropic.Anthropic(max_retries=0)
+            self._client = (anthropic.Anthropic(api_key=stored, max_retries=0)
+                            if stored else anthropic.Anthropic(max_retries=0))
         except Exception as exc:  # missing/invalid credential, bad config
             raise GatewayError(
                 "could not construct the Anthropic client (is ANTHROPIC_API_KEY "
@@ -943,7 +993,39 @@ def parse_provider_spec(spec: str) -> tuple[str, str | None]:
     return name, (model or None)
 
 
-def get_provider(spec: str | None = None) -> ModelProvider:
+def stored_provider_settings(name: str) -> dict:
+    """Non-secret provider settings an operator saved through the admin UI."""
+
+    try:
+        from apps.coordinator import store
+        return store.resolved_provider_settings(name)
+    except Exception:
+        return {}
+
+
+def stored_provider_credential(name: str) -> str | None:
+    """Decrypt an operator-supplied credential, if one is stored.
+
+    Never logged, never returned by an endpoint, never written to a ModelRun.
+    A decryption failure is *not* swallowed: a stored-but-unreadable key means
+    the master key is wrong, and silently falling through to the environment
+    would hide that behind a confusing auth error later.
+    """
+
+    from apps.coordinator import sage_secrets
+    try:
+        from apps.coordinator import store
+    except Exception:
+        return None
+    try:
+        return store.resolved_provider_credential(name)
+    except sage_secrets.SecretError:
+        raise
+    except Exception:
+        return None
+
+
+def get_provider(spec: str | None = None, *, fresh: bool = False) -> ModelProvider:
     """Resolve a provider by spec (memoized); unknown names fail loud.
 
     ``None`` means the process default ``FORGE_SAGE_PROVIDER``.  Memoization is
@@ -951,15 +1033,27 @@ def get_provider(spec: str | None = None) -> ModelProvider:
     which is what keeps per-instance state (e.g. the mock's scripted response
     queue) separate between quorum seats.  A provider that fails to construct
     (missing SDK or credential) is not cached and never substituted.
+
+    ``fresh=True`` bypasses and refreshes the cache — used by the admin
+    "test provider" action so an operator who just saved a credential is not
+    told about the previous one.
+
+    Precedence: an explicit spec/env model wins over a stored one, so adding
+    the admin provider screen cannot change the behaviour of an existing
+    env-configured deployment.  Stored settings fill in only what was unset.
     """
 
     key = spec if spec is not None else os.environ.get("FORGE_SAGE_PROVIDER", "mock")
+    if fresh:
+        _provider_cache.pop(key, None)
     if key not in _provider_cache:
         name, model = parse_provider_spec(key)
         factory = _PROVIDERS.get(name)
         if factory is None:
             raise GatewayError(
                 f"unknown model provider {name!r}; available: {sorted(_PROVIDERS)}")
+        if model is None:
+            model = stored_provider_settings(name).get("model")
         _provider_cache[key] = factory(model)
     return _provider_cache[key]
 

@@ -15,6 +15,11 @@ dependencies = [
     "pydantic>=2.7",
     "pyyaml>=6.0",
     "jsonschema>=4.21",
+    # forge_fabric.identity (Ed25519 CA, agent request signing) and the SAGE
+    # provider-credential store (Fernet) both need this. It is a *base*
+    # dependency, not a service extra: `pip install -e ".[dev]"` must be able
+    # to import forge_fabric.
+    "cryptography>=42.0",
 ]
 
 [project.optional-dependencies]
