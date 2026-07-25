@@ -39,7 +39,7 @@ git clone git@github.com:woody9k/warpforge.git
 cd warpforge   # directory may be named WarpForge
 python3.12 -m venv .venv
 .venv/bin/pip install -e ".[service,dev]"   # or just ".[dev]" for math-only work
-.venv/bin/python -m pytest -q                # expect ~278 passing
+.venv/bin/python -m pytest -q                # expect 484 passing
 ```
 
 The venv lives at `.venv/` in the repo root; all commands below assume
@@ -48,10 +48,10 @@ The venv lives at `.venv/` in the repo root; all commands below assume
 ## 3. Everyday commands
 
 ```bash
-# tests (all layers). ~2 min 40 s. Warp-metric symbolic work dominates:
-# the two slow-marked cross-backend comparisons alone are ~70 s.
+# tests (all layers). ~3 min 50 s. Warp-metric symbolic work dominates:
+# the two slow-marked cross-backend comparisons alone are ~65 s.
 .venv/bin/python -m pytest -q
-.venv/bin/python -m pytest -q -m "not slow"                    # ~1 min 30 s
+.venv/bin/python -m pytest -q -m "not slow"    # 482 tests, ~2 min 45 s
 .venv/bin/python -m pytest tests/unit tests/validation -q      # faster subset
 .venv/bin/python -m pytest tests/integration/test_fabric_api.py -q
 
@@ -279,8 +279,8 @@ point at the gating list. That framing is explicitly out of scope.
 
 ## 9. Current state (as of v0.4, 2026-07)
 
-Done and validated: the four layers above. **~278 tests pass (~2 min 40 s;
-≈1 min 30 s with `-m "not slow"`, which drops the two warp-metric
+Done and validated: the four layers above. **484 tests pass (~3 min 50 s;
+~2 min 45 s with `-m "not slow"`, which drops the two warp-metric
 cross-backend comparisons).** The full
 stack runs in Docker; the agent installer works end-to-end on Linux (verified
 live) and is CI-verified for Windows syntax/cmdlet flow (physical-Windows run

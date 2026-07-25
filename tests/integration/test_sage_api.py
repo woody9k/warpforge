@@ -384,6 +384,33 @@ def test_health_reports_sage_state(env):
     assert health["sage"]["pending_approvals"] == 0
 
 
+def test_health_degrades_when_experiments_dir_is_unusable(env, monkeypatch):
+    """A broken experiments directory must be *reported*, not raised.
+
+    ``experiments_dir()`` creates the directory, so it can fail on an
+    unwritable or misconfigured path. That call used to sit outside the
+    handler's guard, so the health endpoint answered 500 — the one response
+    that tells an operator nothing and takes the service out of a load
+    balancer for the same reason it is trying to describe.
+    """
+    client, _ = env
+    from apps.coordinator import runner
+
+    def _boom():
+        raise PermissionError("[Errno 13] Permission denied: '/data/experiments'")
+
+    monkeypatch.setattr(runner, "experiments_dir", _boom)
+    response = client.get("/api/v1/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "degraded"
+    assert body["checks"]["experiments_dir"] is False
+    assert "Permission denied" in body["checks"]["experiments_dir_error"]
+    # The database check is independent and must still be reported.
+    assert body["checks"]["database"] is True
+
+
 def test_admin_actions_land_in_decision_trail(env):
     """Activate/pause/resume and gate decisions are audited with who/when —
     not just reflected as a new status."""

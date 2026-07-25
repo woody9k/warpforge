@@ -124,8 +124,22 @@ it does not yet do.
     (same SQLAlchemy metadata) but JSON-query behavior differs; production
     analytics should use the compose stack.
 11. **`create_all` runs alongside Alembic.** Dev convenience; the migration
-    chain is authoritative for Postgres. Risk: schema drift if someone edits
-    models without generating a migration (CI check is backlog).
+    chain is authoritative for Postgres. Two distinct risks, the second worse
+    than it used to read here:
+    * schema drift, if someone edits models without generating a migration
+      (CI check is backlog);
+    * **an unstamped schema Alembic then refuses to migrate.**
+      `store.engine()` calls `Base.metadata.create_all()` on first connection,
+      writing no `alembic_version` row. Any process that opens the database
+      before `alembic upgrade head` therefore creates the full schema with no
+      history, and the next upgrade starts from base and dies with
+      `(psycopg2.errors.DuplicateTable) relation "sage_approvals" already
+      exists`, stranding `alembic_version` mid-chain. Observed once on
+      2026-07-25 and **not reproduced since**; `docker-compose.yml` orders
+      `migrate` ahead of the API and workers via
+      `service_completed_successfully`, and `migrations/env.py` imports only
+      `Base`, so the compose path is safe. A hand-rolled Postgres deployment
+      is not. The root cause is unfixed — see backlog B-25.
 12. **Cancel is cooperative.** Cancelling marks the DB row; a task already
     executing finishes its phase (Celery time limits still bound it).
 13. **No auth.** Bind to localhost only.

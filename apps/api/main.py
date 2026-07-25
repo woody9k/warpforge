@@ -255,7 +255,14 @@ def health() -> dict:
         checks["database"] = True
     except Exception as exc:
         checks["database_error"] = str(exc)
-    checks["experiments_dir"] = runner.experiments_dir().is_dir()
+    try:
+        # experiments_dir() creates the directory, so it can raise on an
+        # unwritable or misconfigured EXPERIMENTS_DIR. Outside this guard that
+        # turned the health endpoint into a 500 — exactly the failure mode a
+        # health check exists to report rather than reproduce.
+        checks["experiments_dir"] = runner.experiments_dir().is_dir()
+    except Exception as exc:
+        checks["experiments_dir_error"] = str(exc)
     ok = checks["database"] and checks["experiments_dir"]
     sage: dict = {"provider": os.environ.get("FORGE_SAGE_PROVIDER", "mock")}
     try:
