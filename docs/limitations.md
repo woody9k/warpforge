@@ -1,6 +1,7 @@
-# Known limitations and unresolved issues — v0.3
+# Known limitations and unresolved issues — v0.4
 
-Items 1–15 date from v0.1 and remain accurate; items 16–20 are Matter Forge.
+Items 1–15 date from v0.1 and remain accurate; items 16–20 are Matter Forge;
+the numbered fabric items are v0.3; the S-entries are SAGE (v0.4).
 
 Stated plainly, because the platform's value depends on knowing exactly what
 it does not yet do.

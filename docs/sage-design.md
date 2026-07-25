@@ -123,9 +123,13 @@ themselves: the admin surface is a separate router that no tool can reach.
 
 `sage_reconciler.reconcile()` expires stale approvals and re-drives every
 non-terminal run through the same `advance()` as the live path. Because side
-effects are ledger-guarded and state moves go through the domain state
-machine, recovery is idempotent: no duplicate submissions, no double
-charges, explicit `waiting_for`/`stop_reason` on every run.
+effects are ledger-guarded (reserve-first: every key is written before its
+side effect) and state moves go through the domain state machine, recovery is
+idempotent: no duplicate submissions or objects, and explicit
+`waiting_for`/`stop_reason` on every run. One residual, stated honestly: two
+*truly concurrent* identical write requests can each spend one model call
+before the ledger settles — the final object is still unique
+(`limitations.md` S1d; threat model).
 
 ## 8. Deliberately absent in v0.1
 
@@ -137,5 +141,7 @@ charges, explicit `waiting_for`/`stop_reason` on every run.
 - **Campaign-scale autonomy** — the platform's campaign gates (B-2, B-5,
   B-7, B-13, B-18) still stand; SAGE does not open them.
 
-See `docs/limitations.md` (S-entries) for the candid list, and
-`docs/sage-runbook.md` for operations including the disable procedure.
+See `docs/limitations.md` (S-entries) for the candid list,
+`docs/sage-protocol.md` for the wire contract (identity split, idempotency,
+blocking, error semantics), and `docs/sage-runbook.md` for operations
+including the disable procedure.

@@ -39,7 +39,7 @@ git clone git@github.com:woody9k/warpforge.git
 cd warpforge   # directory may be named WarpForge
 python3.12 -m venv .venv
 .venv/bin/pip install -e ".[service,dev]"   # or just ".[dev]" for math-only work
-.venv/bin/python -m pytest -q                # expect ~148 passing
+.venv/bin/python -m pytest -q                # expect ~240 passing
 ```
 
 The venv lives at `.venv/` in the repo root; all commands below assume
@@ -220,18 +220,22 @@ point at the gating list. That framing is explicitly out of scope.
 - **Screenshots** live in `docs/screenshots/` (headless chromium against the
   running UI). Sample bundles in `experiments/sample-*`.
 
-## 9. Current state (as of v0.3, 2026-07)
+## 9. Current state (as of v0.4, 2026-07)
 
-Done and validated: the three layers above. **~148 tests pass.** The full
+Done and validated: the four layers above. **~240 tests pass.** The full
 stack runs in Docker; the agent installer works end-to-end on Linux (verified
 live) and is CI-verified for Windows syntax/cmdlet flow (physical-Windows run
-pending — that closes backlog F-10).
+pending — that closes backlog F-10). SAGE v0.1 runs its full governed loop
+(the §21 vertical slice) in CI on the deterministic mock model — human-gated,
+matter-path only, level-1 claims only.
 
 What's next lives in **`docs/backlog.md`**: the B-series (platform: numerical
 Gate 3, EM path, independent solver B-2, then the campaign engine B-22 behind
-its gates) and the F-series (fabric: container runtime adapters F-5, MinIO data
-plane F-8, cross-arch verification F-9, signed agent updates F-11). Unresolved
-scientific/engineering questions are catalogued there too (U-, US-, UE-, F-U-).
+its gates), the F-series (fabric: container runtime adapters F-5, MinIO data
+plane F-8, cross-arch verification F-9, signed agent updates F-11), and the
+S-series (SAGE: real model providers, MCP S-5, routing/quorum S-6, semantic
+memory S-7, UI S-8, versioned-entity history S-9). Unresolved questions are
+catalogued there too (U-, US-, UE-, F-U-).
 
 Read `docs/limitations.md` for the honest list of what each layer does *not*
 yet do — it is deliberately candid and should stay that way.
