@@ -334,8 +334,6 @@ first), `…/{version}` (the full snapshot at that version), and
 `GET /api/v1/sage/programs/{id}/history` (the whole program, optionally
 filtered by `entity_type`).
 
-## 8. Deliberately absent in v0.1
-
 ## 8. Protocol surfaces: REST and MCP
 
 Two surfaces, one set of services. `apps/mcp/` (S-5) serves the architecture
@@ -375,7 +373,7 @@ against a real MCP client (S5).
 
 ## 9. Deliberately absent in v0.1
 
-- **A real MCP client session (S-5 remainder)** — the adapter ships (§9) but
+- **A real MCP client session (S-5 remainder)** — the adapter ships (§8) but
   has only ever been driven by its own handlers, never by an MCP client.
 - **Local model provider and multi-model routing/quorum (S-1 rest, S-6)** —
   the hosted Anthropic provider ships; nothing runs offline but the mock.
@@ -384,7 +382,10 @@ against a real MCP client (S5).
   rephrasings that share vocabulary, not paraphrases that do not. Persistent
   vectors (pgvector), a program summary, and contradiction detection from
   spec §16 are still absent.
-- **SAGE UI (S-8)** — API-only; audit reads exist for all records.
+- **Contradiction records in the UI (S-8 remainder)** — the director tab
+  ships the research graph, timeline, model-run provenance and
+  budget/policy views, but contradictions are persisted with no read
+  endpoint, so the graph cannot draw them.
 - **Geometry-experiment execution** — the slice runs the matter path.
 - **Campaign-scale autonomy** — the platform's campaign gates (B-2, B-5,
   B-7, B-13, B-18) still stand; SAGE does not open them.
