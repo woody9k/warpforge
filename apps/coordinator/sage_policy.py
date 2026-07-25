@@ -39,10 +39,12 @@ from forge_sage import (
 from forge_sage.states import ProgramStatus
 from forge_sage.tools import ToolKind
 
-#: Tools that submit work to Warp Forge — gated on autonomy Level 1+.
+#: Tools that act on the platform (submit work / create derived configurations)
+#: — gated on autonomy Level 1+.  Level 0 proposes only.
 SUBMISSION_TOOLS = frozenset({
     "submit_geometry_experiment",
     "submit_matter_analysis",
+    "mutate_matter_configuration",
     "request_independent_verification",
 })
 

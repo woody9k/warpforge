@@ -489,6 +489,12 @@ def save_matter_analysis(analysis) -> None:
         ))
 
 
+def load_matter_analysis(analysis_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(MatterAnalysisRow, analysis_id)
+        return row.payload if row else None
+
+
 def matter_analyses_for(config_id: str) -> list[dict]:
     with session() as s:
         rows = (s.query(MatterAnalysisRow)
@@ -879,6 +885,26 @@ def critiques_for_target(target_id: str) -> list[dict]:
                 .order_by(SageCritiqueRow.created_at).all()]
 
 
+def load_critique(critique_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(SageCritiqueRow, critique_id)
+        return row.payload if row else None
+
+
+def critiques_for_program(program_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageCritiqueRow)
+                .filter_by(program_id=program_id)
+                .order_by(SageCritiqueRow.created_at).all()]
+
+
+def approvals_for_program(program_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(SageApprovalRow)
+                .filter_by(program_id=program_id)
+                .order_by(SageApprovalRow.created_at).all()]
+
+
 def save_evidence_link(link) -> None:
     _sage_insert(SageEvidenceLinkRow, link, program_id=link.program_id,
                  claim_id=link.claim_id, relationship=link.relationship.value)
@@ -971,6 +997,18 @@ def search_sage_memory(program_id: str, query: str, limit: int = 20) -> list[dic
             out.extend({"kind": kind, "id": r.id, "record": r.payload}
                        for r in rows)
     return out[:limit]
+
+
+def ledger_keys_for_object(program_id: str, object_id: str) -> list[str]:
+    """Every idempotency-ledger key that maps to ``object_id`` in a program.
+
+    Used by evidence verification to re-prove that an artifact was produced by
+    one of this program's own submissions (reverse ownership lookup).
+    """
+    with session() as s:
+        return [r.idempotency_key for r in
+                s.query(SageIdempotencyRow)
+                .filter_by(program_id=program_id, object_id=object_id).all()]
 
 
 def idempotent_object_id(program_id: str, key: str) -> str | None:

@@ -90,3 +90,26 @@ approval or admin action is reachable from it.
 | GET | `/api/v1/sage/programs/{id}/tool-calls` | append-only tool-call audit (allowed and denied) |
 | GET | `/api/v1/sage/programs/{id}/budget` | budget limits + usage |
 | GET | `/api/v1/sage/programs/{id}/policy` | autonomy + model policy |
+
+### SAGE research runs (S-3)
+
+| method | path | purpose |
+|---|---|---|
+| POST | `/api/v1/sage/programs/{id}/runs` | start the next loop iteration (idempotent; 409 when the program is not active or caps are reached) |
+| POST | `/api/v1/sage/runs/{id}/step` | advance until blocked/terminal; returns the state trace and what the run is waiting for |
+| GET | `/api/v1/sage/runs/{id}`, `…/programs/{id}/runs` | run inspection |
+| GET | `…/programs/{id}/plans`, `/claims`, `/critiques`, `/approvals` | scientific records |
+| GET | `/api/v1/sage/claims/{id}` | claim detail: verified evidence, critiques, and the unmet requirements for the next ladder level |
+
+### SAGE admin (`/api/v1/sage-admin`) — human research director only
+
+Structurally separate from the research surface; nothing in the SAGE tool
+registry can reach these endpoints, so a model can never approve its own work.
+
+| method | path | purpose |
+|---|---|---|
+| POST | `/programs/{id}/activate` \| `/pause` \| `/resume` \| `/stop` | program lifecycle (pause blocks runs immediately) |
+| POST | `/hypotheses/{id}/review` | approve/reject a proposed hypothesis |
+| GET | `/approvals` | pending approval queue |
+| POST | `/approvals/{id}/decide` | approve/reject; approval binds to the plan hash the human saw — a changed hash returns 409 |
+| POST | `/reconcile` | expire stale approvals + resume incomplete runs |
