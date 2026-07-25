@@ -133,8 +133,24 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
   Gate 3 work); level 4 needs B-2 + F-9. Repeat-on-a-different-host would
   strengthen level 2 materially and is a natural F-series follow-on once the
   fabric can pin a job to a foreign architecture.
-* **S-5 MCP adapter**: tools/resources/prompts mirroring the native API; MCP
-  identity never grants admin authority.
+* **S-5 MCP adapter** — *shipped*: `apps/mcp/` serves the spec §13 surface —
+  18 tools, 7 `warpforge://` resource templates, 6 versioned role prompts —
+  over stdio behind the optional `mcp` extra (`pip install
+  'metric-forge[mcp]'`), imported lazily so the package and the whole suite
+  run without the SDK. Every tool is *statically* bound to one
+  `(registry tool, role)` pair and dispatched through
+  `sage_tools.call_tool`, so policy, the append-only audit, and the honest
+  "not available in this phase" failure are identical to REST; the two
+  operations with no registry tool (program creation, run step) call the
+  same `apps/api/sage.py` handler objects. Writes reserve their id in the
+  ledger before the side effect. **MCP is never admin identity**: no module
+  in `apps/mcp` imports the admin surface, no tool name approves anything,
+  and a test drives the whole surface with every admin entry point
+  booby-trapped. **Remaining:** never exercised against a real MCP client
+  (see limitations S5); spec tools bound to unimplemented registry entries
+  (`experiments.create`, `matter.configurations.create`, `plans.create`,
+  `claims.create`, `critiques.create`, `run.pause`) fail loud until their
+  service impls land.
 * **S-6 Multi-model routing + quorum** for anomalies/promotions.
 * **S-7 Semantic research memory**: pgvector/embeddings over hypotheses,
   decisions, critiques, negative results (v0.1 uses Postgres text search).

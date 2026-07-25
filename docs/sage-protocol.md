@@ -3,20 +3,65 @@
 The wire-level contract for the SAGE surfaces, in the spirit of
 `fabric-protocol.md`. Endpoint-by-endpoint reference lives in
 [`docs/api.md`](api.md) (§SAGE); this note pins the cross-cutting rules a
-client must honor. SAGE v0.1 has exactly one protocol surface — native REST
-over `/api/v1` JSON; MCP (S-5) will adapt these same services, never bypass
-them.
+client must honor. SAGE has **two protocol surfaces** — native REST over
+`/api/v1` JSON, and the MCP adapter (S-5) — but only one set of services:
+MCP adapts them, never bypasses them.
 
 ## Identity split (structural, not configurational)
 
-| surface | prefix | who | may |
+| surface | prefix / transport | who | may |
 |---|---|---|---|
 | research | `/api/v1/sage` | model-adjacent / operators | create programs, propose hypotheses, start/step runs, read every record |
+| research (MCP) | `apps/mcp` over stdio | MCP-speaking clients | the spec §13 tool/resource/prompt surface — a strict subset of research identity |
 | admin | `/api/v1/sage-admin` | human research director | activate/pause/resume/stop programs, review hypotheses, decide approvals, reconcile |
 
 No SAGE tool can reach the admin surface; approval authority never shares a
 router with model-driven identity. Transport auth is the platform-wide story
 (none in v0.x — localhost only, limitations #13).
+
+## MCP surface (adapter, never a second source of truth)
+
+Run it with `pip install 'metric-forge[mcp]'` then `python -m apps.mcp.server`
+(stdio). Without the SDK the package still imports and starting fails loud
+with the install hint.
+
+Rules a client must expect:
+
+- **Tools are statically bound.** Each of the 18 spec §13 tool names maps, in
+  server code, to exactly one `(registry tool, role)` pair. A client never
+  supplies a role; the registry's per-role allowlist keeps its meaning here.
+- **Everything routes through the same choke point.** Tool calls go to
+  `sage_tools.call_tool` — same policy evaluation, same append-only
+  `sage_tool_calls` row, same errors. The two operations with no registry
+  tool (`research.programs.create`, `research.run.step`) call the same
+  `apps/api/sage.py` handler objects the REST routes expose.
+- **Writes require `idempotency_key`** as a tool argument, with identical
+  reserve-first semantics to the REST header (duplicates replay; a crashed
+  attempt completes under its reserved id).
+- **`additionalProperties: false` is enforced.** An undeclared argument is
+  refused with an error naming the accepted keys, and handlers additionally
+  project arguments down to what they declared.
+- **Unimplemented spec tools fail loud.** `experiments.create`,
+  `matter.configurations.create`, `plans.create`, `claims.create`,
+  `critiques.create`, and `run.pause` name registry tools this phase has not
+  wired; they error with "not available in this phase" and leave an audit row
+  with outcome `unavailable`. Nothing is stubbed.
+- **Errors carry the same detail as REST.** A policy denial surfaces as a tool
+  error whose payload is the full auditable decision (the 403 body).
+- **Resources** (`warpforge://metrics/{name}`, `…/experiments/{id}`,
+  `…/experiments/{id}/manifest`, `…/research-programs/{id}`,
+  `…/hypotheses/{id}`, `…/claims/{id}`, `…/policies/{id}`) mirror the REST GET
+  surface and are unaudited R0 reads (limitations S5a).
+- **Prompts** (`sage-plan-research-program`, `sage-design-experiment`,
+  `sage-analyze-results`, `sage-criticize-plan`, `sage-challenge-claim`,
+  `sage-summarize-program`) return the versioned `prompts/sage/*.md` files
+  with their content hash. Client-supplied prompt arguments are embedded as
+  **fenced untrusted data**, never as instructions.
+- **No admin action exists on this surface.** No approve, reject, activate,
+  resume, stop, hypothesis review, or reconcile — `apps/mcp` does not import
+  the admin modules at all.
+
+Not yet verified: a real MCP client session (limitations S5).
 
 ## Idempotency
 
