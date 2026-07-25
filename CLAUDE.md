@@ -81,9 +81,12 @@ execution — used by tests and no-broker dev), `DATABASE_URL` (defaults to
 output), `FORGE_DATA_DIR` (fabric CA key + artifact secret + staging),
 `FORGE_PORT` (compose host port), `FORGE_DISABLE_LOCAL_WORKER=1`,
 `FORGE_SAGE_PROVIDER` (SAGE model provider: `mock` (default, keyless — the CI
-spine) or `anthropic`), `FORGE_SAGE_MODEL` (hosted model id, default
+spine), `anthropic`, or `local`), `FORGE_SAGE_MODEL` (hosted model id, default
 `claude-opus-5`; must be present in `MODEL_PRICES_USD_PER_MTOK`),
 `ANTHROPIC_API_KEY` (read by the SDK only, never logged or persisted),
+`FORGE_SAGE_LOCAL_BASE_URL` + `FORGE_SAGE_LOCAL_MODEL` (OpenAI-compatible
+endpoint including `/v1`, and model id — both **required** for the `local`
+provider, no defaults) and optional `FORGE_SAGE_LOCAL_API_KEY`,
 `FORGE_SAGE_MOCK_SCRIPT` (JSON file scripting mock responses in tests),
 `FORGE_SAGE_CLAIM_LEASE_S` / `FORGE_SAGE_CLAIM_WAIT_S` /
 `FORGE_SAGE_CLAIM_POLL_S` (idempotency-claim lease, wait budget, poll
@@ -91,7 +94,12 @@ interval — defaults 900 / 30 / 0.05 s; see `docs/sage-design.md` §7).
 
 The `anthropic` provider needs the optional extra: `.venv/bin/pip install
 -e ".[llm]"`. It is deliberately not installed in the test environment — the
-whole suite must pass with no key and no network.
+whole suite must pass with no key and no network. The `local` provider needs
+no extra (plain `httpx`) but does need a running OpenAI-compatible server;
+its tests use `httpx.MockTransport`, so the suite still passes with no server
+running. Neither HTTP provider has ever made a real request — see
+`docs/limitations.md` S1a/S1c before trusting either against live wire
+formats.
 
 ## 4. Architecture map
 

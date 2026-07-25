@@ -108,17 +108,25 @@ state machines, autonomy/risk policy, budgets, the 1–6 claim ladder, evidence
 rules, tool allowlist, model-output schemas) + persistence + Alembic migration
 `afd4a495a7c7` + `sage_idempotency` ledger. Remaining, in order:
 
-* **S-1 Model gateway** — *shipped (mock + hosted Anthropic provider)*:
+* **S-1 Model gateway** — *shipped (mock + hosted Anthropic + local
+  OpenAI-compatible providers)*:
   provider-neutral gateway with structured-output-or-failed-ModelRun, retries,
   timeout classification, circuit breaker, budget gating, token/cost/
   model-version provenance, and prompt hashes; deterministic mock is the
   default and the CI path. The `anthropic` provider (`FORGE_SAGE_PROVIDER=
   anthropic`, optional `[llm]` extra) adds structured output derived from the
   role's pydantic schema, refusal → rejected run, error classification, and
-  priced usage. **Remaining:** a live-API smoke run (the hosted provider is
-  only tested against a fake SDK — limitations S1a), a local
-  OpenAI-compatible provider (`FORGE_SAGE_LOCAL_BASE_URL`) for offline
-  inference. Multi-model routing/quorum landed separately as S-6.
+  priced usage. The `local` provider (`FORGE_SAGE_PROVIDER=local`,
+  `FORGE_SAGE_LOCAL_BASE_URL` + `FORGE_SAGE_LOCAL_MODEL`, both required)
+  closes the offline path: any OpenAI-compatible server (Ollama, LM Studio,
+  llama.cpp, vLLM) over `httpx` — no vendor SDK, no new dependency — with
+  `response_format=json_object` structured output whose degradation is
+  *recorded* on the run, cost fixed at 0.0 while tokens are still charged to
+  the budget, and the credential scrubbed from error text.
+  **Remaining:** a live smoke run of *either* HTTP provider — neither has ever
+  made a real request (limitations S1a for hosted, S1c for local; the local
+  suite runs against `httpx.MockTransport`). Multi-model routing/quorum landed
+  separately as S-6.
 * **S-2 Policy engine + read-only copilot** — *shipped*: coordinator-enforced
   autonomy (L0–L4), risk (R0–R5), role tool allowlists, program-status and
   loop-cap gates; 17 read tools + planner hypothesis proposal; `/api/v1/sage`

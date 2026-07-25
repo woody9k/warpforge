@@ -11,9 +11,12 @@ SAGE is additive and always mounted; with no programs it does nothing.
 
 | env | meaning |
 |---|---|
-| `FORGE_SAGE_PROVIDER` | default model provider: `mock` (default, keyless) or `anthropic` |
+| `FORGE_SAGE_PROVIDER` | default model provider: `mock` (default, keyless), `anthropic` (hosted) or `local` (self-hosted, OpenAI-compatible) |
 | `FORGE_SAGE_MODEL` | hosted model id; default `claude-opus-5` |
 | `ANTHROPIC_API_KEY` | credential for `anthropic`; read by the SDK only |
+| `FORGE_SAGE_LOCAL_BASE_URL` | OpenAI-compatible endpoint for `local`, **including** the `/v1` prefix; **required, no default** |
+| `FORGE_SAGE_LOCAL_MODEL` | model id for `local` (e.g. `llama3.1:8b`); **required, no default** — or name it in the spec, `local:<model>` |
+| `FORGE_SAGE_LOCAL_API_KEY` | optional bearer token for `local`; most servers ignore auth, some want a placeholder |
 | `FORGE_SAGE_MOCK_SCRIPT` | JSON file scripting mock responses (tests/demos) |
 | `FORGE_SAGE_LOCAL_PROVIDER` | provider spec backing the **local** tier; defaults to `FORGE_SAGE_PROVIDER` |
 | `FORGE_SAGE_FRONTIER_PROVIDER` | provider spec backing the **frontier** tier; defaults to `FORGE_SAGE_PROVIDER` |
@@ -37,6 +40,69 @@ SDK, a missing credential, an unpriced `FORGE_SAGE_MODEL`, or an unknown
 provider name all fail loud at first use — the gateway never falls back to the
 mock. Credential values never appear in logs, ModelRun records, or API
 responses (error text from the provider is scrubbed).
+
+> **Two different "local"s.** `FORGE_SAGE_LOCAL_PROVIDER` names the provider
+> spec backing the **local routing tier** (a policy concept, §11 — it can
+> perfectly well point at a hosted model). `FORGE_SAGE_LOCAL_BASE_URL` /
+> `_MODEL` / `_API_KEY` configure the **`local` provider** (a self-hosted
+> server). To route the local tier at your own server:
+> `FORGE_SAGE_LOCAL_PROVIDER=local:llama3.1:8b`.
+
+### Running SAGE offline with Ollama
+
+Zero marginal cost, no egress, works on a disconnected host. Any
+OpenAI-compatible server does — LM Studio (`http://localhost:1234/v1`),
+llama.cpp's server, vLLM (`http://localhost:8000/v1`); Ollama below because it
+is the shortest path.
+
+```bash
+ollama serve &                       # exposes /v1 on port 11434
+ollama pull llama3.1:8b
+curl -s http://localhost:11434/v1/models   # sanity: the endpoint answers
+
+export FORGE_SAGE_PROVIDER=local
+export FORGE_SAGE_LOCAL_BASE_URL=http://localhost:11434/v1   # include /v1
+export FORGE_SAGE_LOCAL_MODEL=llama3.1:8b
+# export FORGE_SAGE_LOCAL_API_KEY=…    # only if a proxy in front demands one
+FORGE_EAGER=1 .venv/bin/uvicorn apps.api.main:app --reload
+```
+
+Then create a program with a small `model_tokens` budget and step one
+iteration, exactly as with any other provider. What to expect:
+
+- **Both env vars are mandatory.** No base URL and no model id are guessed:
+  either missing fails loud at first use naming the variable. A wrong port
+  would otherwise surface as a connection error minutes later instead of the
+  configuration error it is.
+- **A stopped server is transient, not fatal.** Construction never contacts
+  the server, so `ollama serve` being down means retries, then a `timeout`
+  ModelRun, then the circuit breaker after three — restart the server and
+  `sage_gateway.reset_circuit()` (or restart the API) to close it.
+- **Cost is 0.0, tokens are not.** Every run charges the tokens the server
+  reported, so `model_tokens` limits and loop caps still bind. A
+  `model_cost_usd` limit does nothing here — bound offline programs by tokens
+  and iterations.
+- **Small models fail schema validation more often.** Structured output is
+  requested as `response_format={"type":"json_object"}`; validation against
+  the role's pydantic schema is unchanged, so a weak model yields more
+  `failed` runs rather than lower-quality accepted science. If a role fails
+  repeatedly, use a larger model for it — routing is per role
+  (`FORGE_SAGE_FRONTIER_PROVIDER=anthropic:claude-opus-5` with
+  `FORGE_SAGE_LOCAL_PROVIDER=local:llama3.1:8b` is a legitimate mixed
+  deployment).
+- **Degradation is visible, never silent.** If the server rejects
+  `response_format`, the gateway retries the call once without it and records
+  that on the run: `model_version` reads
+  `llama3.1:8b [unconstrained: server rejected response_format=json_object]`,
+  with a matching `WARNING` in the log. A server that reports no `usage` block
+  is recorded the same way (`usage-not-reported: …`, zero tokens charged —
+  never an invented estimate). Read both at
+  `GET /api/v1/sage/programs/{id}/model-runs`.
+
+**Honest status:** the `local` provider has never been run against a real
+model server — every test drives an in-process fake transport
+(`limitations.md` S1c). Treat your first offline program as an integration
+test: one program, a small budget, and read the model runs.
 
 ### Research-memory search
 
@@ -238,3 +304,7 @@ prints the audit trail (decisions, critiques, claim, evidence, bundles).
 | run stops `evidence verification failed …` | a bundle failed re-verification — treat as an integrity incident, inspect the bundle on disk |
 | 429 on propose | model-token budget exhausted; raise limits on a *new* program version or accept the stop |
 | 503 `circuit open` | provider failing repeatedly; fix the provider, restart (or `reset_circuit()`), reconcile |
+| `cannot reach the local model server … (is it running?)` | `local` provider: server down or wrong port; runs land `timeout`, then the circuit opens |
+| `requires FORGE_SAGE_LOCAL_BASE_URL` / `_MODEL` | `local` provider selected with nothing to talk to; both are mandatory, nothing is guessed, and it never falls back to the mock |
+| `model_version` contains `unconstrained: …` | the local server rejected `response_format`; the call ran without the JSON constraint — expect more `failed` runs, and consider a server that supports JSON mode |
+| `model_version` contains `usage-not-reported` | the local server sent no token counts; zero was charged, so that program's `model_tokens` ledger under-counts |

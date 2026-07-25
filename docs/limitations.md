@@ -227,15 +227,38 @@ S1a. **Hosted provider is wired but unexercised against the live API.** The
     shapes, field names on the usage object) are unconfirmed, and the
     per-model price table is a hand-maintained constant that will drift.
     Treat the first live run as an integration test, not a regression.
-    Two known functional gaps: role schemas containing an open mapping
+    One known functional gap: role schemas containing an open mapping
     (`DesignerOutput.steps[].parameters`) cannot be expressed in the API's
     structured-output subset, so those calls send no schema and rely on the
-    role prompt plus post-validation; and no local/OpenAI-compatible
-    provider exists yet (remaining S-1 work), so there is still no offline
-    inference path.
+    role prompt plus post-validation.
 S1b. **Single-process gateway state.** The circuit breaker and provider cache
     are per-process; multi-worker deployments each track failures
     independently until the runtime phase centralizes reconciliation.
+S1c. **The local provider has never talked to a real model server.** There is
+    now an offline inference path — `FORGE_SAGE_PROVIDER=local` against any
+    OpenAI-compatible server (Ollama, LM Studio, llama.cpp, vLLM) at
+    `FORGE_SAGE_LOCAL_BASE_URL`, at zero marginal cost — but **no Ollama or
+    LM Studio instance was ever started while building it**. Every test runs
+    against an `httpx.MockTransport`, in-process, with no socket opened. What
+    is verified: request construction (URL, system/user split, `max_tokens`,
+    `response_format`, optional bearer header), the `json_object` degradation
+    path and its recording, HTTP/transport error classification, refusal
+    signals, usage parsing (present, partial, absent, garbage), secret
+    scrubbing, fail-loud config, and end-to-end budget charging at zero cost.
+    What is **not** verified: that any real server's response actually matches
+    the shape those fakes return. Specific unknowns — whether a given server
+    honours `response_format=json_object` (Ollama does, LM Studio does,
+    llama.cpp's server historically did not) and what status it returns when
+    it does not; whether it reports a `usage` block at all; whether it emits
+    `finish_reason: "content_filter"` or a `refusal` field, which are OpenAI
+    conventions a local server may simply never produce. Treat the first live
+    run as an integration test.
+    Two consequences of a weak local model that no code change can remove:
+    role output must still validate against the pydantic schema, so a small
+    model produces *more failed runs*, not looser science; and token counts
+    from an unpriced server are charged at cost 0.0, so a `model_cost_usd`
+    budget limit does nothing offline — bound offline programs with
+    `model_tokens` and the loop cap.
 S2. **Scientific history is schema, not convention — against application
     paths only.** (S-9, shipped.) Every substantive change to a research
     program, hypothesis, plan, or claim appends an immutable snapshot to
