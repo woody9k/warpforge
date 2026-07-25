@@ -94,9 +94,14 @@ POST /api/v1/agents/leases/{id}/accept   (signed)
 POST /api/v1/agents/leases/{id}/reject   (signed)
      { "reason": "insufficient_current_vram",
        "requested_vram_gb": 12, "available_vram_gb": 9.4 }
-POST /api/v1/agents/leases/{id}/renew    (signed)
-POST /api/v1/agents/leases/{id}/release  (signed)
 ```
+
+**Renew and release have no routes of their own in v0.3.** Renewal is the
+`lease_renewals` field on the heartbeat (§3): the coordinator drives
+`active → renewing → active` and extends the expiry for each lease the host
+still owns. Release is driven by the attempt-status transition (§6) rather
+than by the agent asking for it. Both were specified as endpoints in the
+design and implemented as fields; the state machine below is unchanged.
 
 An offer contains: attempt id, job type, experiment payload reference,
 requirements, runtime profile (hash + definition), lease TTL, artifact
