@@ -102,7 +102,8 @@ def create_program(req: ProgramCreateRequest,
         stop_conditions=req.stop_conditions,
         success_conditions=req.success_conditions,
     )
-    store.save_program(program)
+    with store.acting_as(f"api:create_program:{req.owner or 'anonymous'}"):
+        store.save_program(program)
     store.record_idempotent(_GLOBAL_SCOPE, key, "program", program.id)
     return {"program": program.model_dump(mode="json"), "replayed": False}
 
@@ -172,11 +173,12 @@ def propose_hypothesis(program_id: str,
             "model_run_id": run.id, "status": run.status.value, "error": run.error})
 
     try:
-        result = call_tool(program, Role.PLANNER, "create_hypothesis",
-                           {"planner_output": run.structured_output,
-                            "model_run_id": run.id,
-                            "hypothesis_id": reserved_id},
-                           model_run_id=run.id, idempotency_key=key)
+        with store.acting_as(f"api:propose_hypothesis:{Role.PLANNER.value}"):
+            result = call_tool(program, Role.PLANNER, "create_hypothesis",
+                               {"planner_output": run.structured_output,
+                                "model_run_id": run.id,
+                                "hypothesis_id": reserved_id},
+                               model_run_id=run.id, idempotency_key=key)
     except PolicyDenied as exc:
         raise HTTPException(403, exc.decision.to_payload()) from exc
     except ToolExecutionError as exc:
@@ -402,10 +404,11 @@ def repeat_claim(claim_id: str, req: RepeatRequest | None = None,
             f"operation in this program"))
 
     try:
-        outcome = sage_repeat.run_repeat(
-            program, claim, plan, decision_id=outcome_id,
-            relative_tolerance=req.relative_tolerance,
-            absolute_tolerance=req.absolute_tolerance)
+        with store.acting_as("api:repeat_claim"):
+            outcome = sage_repeat.run_repeat(
+                program, claim, plan, decision_id=outcome_id,
+                relative_tolerance=req.relative_tolerance,
+                absolute_tolerance=req.absolute_tolerance)
     except sage_repeat.RepeatNotPossible as exc:
         raise HTTPException(409, str(exc)) from exc
     except PolicyDenied as exc:
@@ -414,6 +417,49 @@ def repeat_claim(claim_id: str, req: RepeatRequest | None = None,
         raise HTTPException(502, str(exc)) from exc
 
     return {"repeat": outcome, "claim": store.load_claim(claim_id)}
+
+
+# ------------------------------------------------------------ version history
+#
+# GET only, by construction: history is append-only in the store (there is no
+# update or delete path to expose), so there is nothing here but reads.
+
+@router.get("/programs/{program_id}/history")
+def program_history(program_id: str, entity_type: str | None = None,
+                    limit: int = 1000) -> list[dict]:
+    """Every recorded version of this program's scientific entities, in order."""
+    _load_program(program_id)
+    try:
+        return store.versions_for_program(program_id, entity_type=entity_type,
+                                          limit=min(limit, 2000))
+    except store.UnknownVersionedEntity as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/history/{entity_type}/{entity_id}")
+def entity_history(entity_type: str, entity_id: str, limit: int = 500) -> list[dict]:
+    """Version history of one entity (program | hypothesis | plan | claim)."""
+    try:
+        versions = store.entity_versions(entity_type, entity_id,
+                                         limit=min(limit, 2000))
+    except store.UnknownVersionedEntity as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not versions:
+        raise HTTPException(404, f"no version history for {entity_type} {entity_id!r}")
+    return versions
+
+
+@router.get("/history/{entity_type}/{entity_id}/{version}")
+def entity_history_version(entity_type: str, entity_id: str, version: int) -> dict:
+    """The full snapshot of one entity as it was at ``version``."""
+    try:
+        snapshot = store.entity_version(entity_type, entity_id, version)
+    except store.UnknownVersionedEntity as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if snapshot is None:
+        raise HTTPException(
+            404, f"{entity_type} {entity_id!r} has no version {version}")
+    return snapshot
 
 
 @router.get("/programs/{program_id}/critiques")

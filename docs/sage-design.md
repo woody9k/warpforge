@@ -231,6 +231,54 @@ idempotent: no duplicate submissions or objects, and explicit
 before the ledger settles — the final object is still unique
 (`limitations.md` S1d; threat model).
 
+## 7.1 Never rewriting history (S-9)
+
+The principle is that scientific history is append-only. Making that true
+required schema, not discipline.
+
+`sage_entity_versions` is one append-only table, discriminated by
+`entity_type`, holding every substantive version of the four entities whose
+*substance* is history: `ResearchProgram`, `Hypothesis`, `ExperimentPlan`,
+`Claim`. Each row carries the entity id, a store-assigned monotonic `version`
+(starting at 1; the schema does not trust the entity's own `version` field),
+the full payload snapshot, its `content_hash`, the `previous_hash` it chains
+to, the top-level `changed_fields`, the `actor`, and the timestamp.
+
+One table rather than four `sage_*_versions` tables, deliberately:
+
+- **The write path is one function.** `_sage_merge` calls `_append_version`
+  for every versioned row class, in the *same transaction* as the upsert, so
+  current state and history can never disagree and a fifth versioned entity
+  is a dict entry rather than a migration plus a forgotten call site. A
+  guarantee that each caller must remember is not a guarantee.
+- **History reads chronologically across entities.** "What happened in this
+  program, in order" is one indexed query on `program_id`; with per-entity
+  tables it is a four-way union.
+- **The payload is opaque JSON either way**, so splitting the table would buy
+  no query power for four times the schema.
+
+A change is *substantive* when the persisted payload differs. The runtime
+replays steps idempotently on resume and re-saves entities unchanged; those
+re-saves append nothing, so a restart never inflates history (asserted
+end-to-end in `test_sage_slice.py`: the recorded history is identical before
+and after a replay).
+
+Append-only is enforced, not promised: the store exposes no update or delete
+for version rows, ORM `before_update`/`before_delete` events reject the flush
+path, and a session-level `do_orm_execute` guard rejects bulk
+`UPDATE`/`DELETE`. Terminal-record immutability is unchanged and still fires
+first — a refused mutation of a terminal record leaves no version row, because
+a rejected write is not history. What this does *not* stop is direct database
+access; see `limitations.md` S2 for that and the rest of the honest boundary.
+
+Reads are GET-only by construction:
+`GET /api/v1/sage/history/{entity_type}/{entity_id}` (summaries, oldest
+first), `…/{version}` (the full snapshot at that version), and
+`GET /api/v1/sage/programs/{id}/history` (the whole program, optionally
+filtered by `entity_type`).
+
+## 8. Deliberately absent in v0.1
+
 ## 8. Protocol surfaces: REST and MCP
 
 Two surfaces, one set of services. `apps/mcp/` (S-5) serves the architecture

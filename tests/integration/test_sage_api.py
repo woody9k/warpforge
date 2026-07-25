@@ -182,6 +182,52 @@ def test_unknown_program_404s(env):
     assert r.status_code == 404
 
 
+# ------------------------------------------------------- version history (S-9)
+
+def test_history_endpoints_return_the_right_snapshot(env):
+    client, _ = env
+    prog = _create_program(client, key="k-history")
+
+    # Creation is version 1; the director's activation is version 2.
+    client.post(f"/api/v1/sage-admin/programs/{prog['id']}/activate",
+                json={"decision": "approve", "decided_by": "director@example.org"})
+
+    history = client.get(f"/api/v1/sage/history/program/{prog['id']}").json()
+    assert [v["version"] for v in history] == [1, 2]
+    assert history[0]["actor"].startswith("api:create_program")
+    assert history[1]["actor"] == "director:director@example.org"
+    assert "status" in history[1]["changed_fields"]
+
+    # Each version reads back as the entity was at that version, not as it is.
+    v1 = client.get(f"/api/v1/sage/history/program/{prog['id']}/1").json()
+    v2 = client.get(f"/api/v1/sage/history/program/{prog['id']}/2").json()
+    assert v1["payload"]["status"] == "draft"
+    assert v2["payload"]["status"] == "active"
+    assert v2["previous_hash"] == v1["content_hash"]
+
+    # The program-scoped view is the same history, filterable by entity type.
+    scoped = client.get(f"/api/v1/sage/programs/{prog['id']}/history").json()
+    assert scoped == history
+    assert client.get(f"/api/v1/sage/programs/{prog['id']}/history",
+                      params={"entity_type": "claim"}).json() == []
+
+
+def test_history_endpoints_are_read_only_and_fail_loud(env):
+    client, _ = env
+    prog = _create_program(client, key="k-history-2")
+    # No write verb exists on any history route — history only ever grows.
+    for method in (client.post, client.put, client.patch, client.delete):
+        assert method(f"/api/v1/sage/history/program/{prog['id']}"
+                      ).status_code == 405
+    assert client.get(f"/api/v1/sage/history/program/{prog['id']}/9"
+                      ).status_code == 404
+    assert client.get("/api/v1/sage/history/program/nope").status_code == 404
+    # An entity kind that carries no history is a 422, never an empty list.
+    assert client.get("/api/v1/sage/history/model_run/x").status_code == 422
+    assert client.get(f"/api/v1/sage/programs/{prog['id']}/history",
+                      params={"entity_type": "decision"}).status_code == 422
+
+
 # ------------------------------------------------------------------ security
 
 def test_prompt_injection_becomes_inert_data(env, tmp_path, monkeypatch):

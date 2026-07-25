@@ -102,6 +102,25 @@ approval or admin action is reachable from it.
 | GET | `/api/v1/sage/claims/{id}` | claim detail: verified evidence, critiques, satisfied + unmet ladder requirements, and the `reproduction` report (null until repeated) |
 | POST | `/api/v1/sage/claims/{id}/repeat` | re-run the claim's plan and promote level 1 → 2 if it reproduces within tolerance (see below) |
 
+#### Version history (S-9)
+
+| method | path | purpose |
+|---|---|---|
+| GET | `/api/v1/sage/history/{entity_type}/{entity_id}` | every recorded version of one entity, oldest first (summaries: version, content hash, previous hash, changed fields, actor, timestamp); 404 when the entity has no history, 422 on an unversioned `entity_type` |
+| GET | `/api/v1/sage/history/{entity_type}/{entity_id}/{version}` | that version's full payload snapshot; 404 when the version does not exist |
+| GET | `/api/v1/sage/programs/{id}/history` | the program's whole scientific history in write order; optional `?entity_type=` filter |
+
+`entity_type` is one of `program`, `hypothesis`, `plan`, `claim` — the four
+entities whose substance is history. Every substantive change appends an
+immutable row; identical re-saves (runtime replays) append nothing.
+
+**GET only, by construction.** There is no write, edit, or delete route here
+and there will not be one: the store has no update or delete path for version
+rows, so nothing to expose. Any other verb returns 405. See
+`docs/sage-design.md` §7.1 for the design and `docs/limitations.md` S2 for
+what the guarantee does and does not cover (in short: it binds application
+paths, not direct database access).
+
 #### Repeat within tolerance (level-2 promotion)
 
 ```

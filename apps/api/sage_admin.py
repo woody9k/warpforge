@@ -48,6 +48,12 @@ def _record_admin_action(program_id: str, decision_type: DecisionType,
         policy_checks={"decided_by": body.decided_by, "surface": "sage-admin"}))
 
 
+def _director(body: AdminDecision):
+    """Attribute the version rows an admin action appends to the human who
+    decided it — the history should name the director, not the process."""
+    return store.acting_as(f"director:{body.decided_by}")
+
+
 def _guard(fn):
     try:
         return fn()
@@ -75,7 +81,8 @@ def activate_program(program_id: str, body: AdminDecision) -> dict:
     program.status = _guard(lambda: transition(program.status, ProgramStatus.ACTIVE))
     program.owner = program.owner or body.decided_by
     program.updated_at = utcnow()
-    store.save_program(program)
+    with _director(body):
+        store.save_program(program)
     _record_admin_action(program.id, DecisionType.ACTIVATE,
                          "program activated by director", body, "activate")
     return {"id": program.id, "status": program.status.value}
@@ -88,7 +95,8 @@ def pause_program(program_id: str, body: AdminDecision) -> dict:
     program = _load_program(program_id)
     program.status = _guard(lambda: transition(program.status, ProgramStatus.PAUSED))
     program.updated_at = utcnow()
-    store.save_program(program)
+    with _director(body):
+        store.save_program(program)
     _record_admin_action(program.id, DecisionType.PAUSE,
                          "program paused by director", body, "pause")
     return {"id": program.id, "status": program.status.value}
@@ -99,7 +107,8 @@ def resume_program(program_id: str, body: AdminDecision) -> dict:
     program = _load_program(program_id)
     program.status = _guard(lambda: transition(program.status, ProgramStatus.ACTIVE))
     program.updated_at = utcnow()
-    store.save_program(program)
+    with _director(body):
+        store.save_program(program)
     _record_admin_action(program.id, DecisionType.RESUME,
                          "program resumed by director", body, "resume")
     return {"id": program.id, "status": program.status.value}
@@ -112,7 +121,8 @@ def stop_program(program_id: str, body: AdminDecision) -> dict:
     program = _load_program(program_id)
     program.status = _guard(lambda: transition(program.status, ProgramStatus.CANCELLED))
     program.updated_at = utcnow()
-    store.save_program(program)
+    with _director(body):
+        store.save_program(program)
     _record_admin_action(program.id, DecisionType.STOP,
                          "program stopped by director", body, "stop")
     return {"id": program.id, "status": program.status.value}
@@ -135,7 +145,8 @@ def review_hypothesis(hypothesis_id: str, body: AdminDecision) -> dict:
         hyp.status = _guard(lambda: transition(hyp.status, HypothesisStatus.REJECTED))
     else:
         raise HTTPException(422, f"decision must be approve|reject, got {body.decision!r}")
-    store.save_hypothesis(hyp)
+    with _director(body):
+        store.save_hypothesis(hyp)
     _record_admin_action(hyp.program_id, DecisionType.HUMAN_REVIEW,
                          f"hypothesis {body.decision}d by director", body,
                          hyp.id)
