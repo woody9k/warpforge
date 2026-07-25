@@ -38,6 +38,12 @@ dev = [
 llm = [
     "anthropic>=0.40",
 ]
+# Hosted embedding provider for SAGE research-memory search. Optional for the
+# same reason as `llm`: the default embedder is the deterministic, keyless,
+# numpy-only local one, and the whole test suite runs with this uninstalled.
+embeddings = [
+    "voyageai>=0.3",
+]
 # The Model Context Protocol SDK, needed only to *serve* the SAGE MCP adapter
 # (`python -m apps.mcp.server`).  Deliberately optional for the same reason as
 # `llm`: `apps/mcp/*` imports and the whole test suite run without it.

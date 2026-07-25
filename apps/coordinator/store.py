@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     JSON, Column, DateTime, Float, Integer, String, Text, UniqueConstraint,
-    create_engine, event, func,
+    create_engine, event,
 )
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -1228,29 +1228,53 @@ def versions_for_program(program_id: str, entity_type: str | None = None,
                            SageEntityVersionRow.version).limit(limit).all()]
 
 
-def search_sage_memory(program_id: str, query: str, limit: int = 20) -> list[dict]:
-    """Plain-text search over durable research memory (v0.1: SQL LIKE).
+#: The four durable-memory entities (architecture spec §16).  One tuple, used
+#: by both the raw reader and (through it) the similarity index, so the two can
+#: never disagree about what "research memory" contains.
+SAGE_MEMORY_ROWS: tuple[tuple[type, str], ...] = (
+    (SageHypothesisRow, "hypothesis"),
+    (SageClaimRow, "claim"),
+    (SageCritiqueRow, "critique"),
+    (SageDecisionRow, "decision"),
+)
 
-    Scans hypotheses, claims, critiques, and decisions — including falsified
-    hypotheses and negative results, which must remain searchable (acceptance
-    plan §12).  Semantic/vector search is backlog S-7; this index-free scan
-    never overrides the source records it returns.
+
+def sage_memory_records(program_id: str, limit: int = 5000) -> list[dict]:
+    """Every durable-memory record for a program, newest first per kind.
+
+    The authoritative source rows, unfiltered and unranked — including
+    falsified hypotheses and other negative results, which must remain
+    searchable (acceptance plan §12).  Ranking lives in
+    ``apps.coordinator.sage_memory``; this function is deliberately dumb so
+    that the search index stays a pure derivative of these rows and never
+    becomes a second copy of them (spec §16: "Search indexes never override
+    source records").
     """
-    from sqlalchemy import cast, Text as _Text
-    needle = f"%{query.lower()}%"
     out: list[dict] = []
     with session() as s:
-        for row_cls, kind in ((SageHypothesisRow, "hypothesis"),
-                              (SageClaimRow, "claim"),
-                              (SageCritiqueRow, "critique"),
-                              (SageDecisionRow, "decision")):
-            rows = (s.query(row_cls)
-                    .filter_by(program_id=program_id)
-                    .filter(func.lower(cast(row_cls.payload, _Text)).like(needle))
+        for row_cls, kind in SAGE_MEMORY_ROWS:
+            rows = (s.query(row_cls).filter_by(program_id=program_id)
                     .order_by(row_cls.created_at.desc()).limit(limit).all())
             out.extend({"kind": kind, "id": r.id, "record": r.payload}
                        for r in rows)
-    return out[:limit]
+    return out
+
+
+def search_sage_memory(program_id: str, query: str, limit: int = 20) -> list[dict]:
+    """Similarity search over durable research memory (backlog S-7).
+
+    Delegates to :mod:`apps.coordinator.sage_memory`, which ranks the records
+    :func:`sage_memory_records` returns by embedding similarity — so a
+    rephrased proposal surfaces the falsified work it duplicates, which the
+    previous SQL ``LIKE`` scan (one contiguous substring) could not do.  The
+    returned shape is unchanged (``kind``/``id``/``record``, with the source
+    payload untouched) plus the additive ``score``/``negative_result`` fields
+    that make the ranking auditable.
+
+    Imported inside the function because ``sage_memory`` imports this module.
+    """
+    from apps.coordinator import sage_memory
+    return sage_memory.search(program_id, query, limit=limit)
 
 
 def ledger_keys_for_object(program_id: str, object_id: str) -> list[str]:

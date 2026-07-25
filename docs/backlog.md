@@ -173,8 +173,18 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
   `claims.create`, `critiques.create`, `run.pause`) fail loud until their
   service impls land.
 * **S-6 Multi-model routing + quorum** for anomalies/promotions.
-* **S-7 Semantic research memory**: pgvector/embeddings over hypotheses,
-  decisions, critiques, negative results (v0.1 uses Postgres text search).
+* **S-7 Semantic research memory** — *partially shipped*: similarity search
+  over hypotheses, claims, critiques and decisions replaces the SQL `LIKE`
+  scan, so a rephrased proposal surfaces the falsified work it duplicates
+  (acceptance plan §12). A pluggable `Embedder` interface with a deterministic,
+  keyless, numpy-only default (hashed word + character-4-gram vectors) and an
+  opt-in hosted provider that fails loud rather than degrading; negative
+  results weighted up explicitly; vectors held in a derived in-process cache
+  so the source rows keep sole authority. **Remaining:** the default embedder
+  is lexical, not meaning-aware — a paraphrase with disjoint vocabulary is
+  missed (limitations S4); persistent vectors / pgvector and the schema for
+  them (S4b); the hosted embedder unexercised against a live service (S4a);
+  and spec §16's versioned program summary and contradiction detection.
 * **S-8 SAGE UI** — *shipped*: the director tab covers programs, program
   creation, both human gates (approval queue + hypothesis review), run
   start/step with waiting/stop reasons, claim detail with verified evidence,
@@ -189,8 +199,6 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
   **Remaining:** contradiction records are persisted but have no read
   endpoint, so they are the one graph node type that cannot be drawn — a
   `GET /programs/{id}/contradictions` read closes it.
-* **S-9 Versioned scientific entities**: `sage_*_versions` history tables so
-  substance changes never depend on runtime merge discipline (limitations S2).
 * **S-9 Versioned scientific entities** — *shipped*: one append-only
   `sage_entity_versions` table (discriminated by `entity_type`, not four
   parallel `sage_*_versions` tables) records every substantive change to a
