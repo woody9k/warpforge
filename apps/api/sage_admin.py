@@ -13,6 +13,8 @@ transport auth arrives with the platform-wide auth story.
 
 from __future__ import annotations
 
+import os
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -209,3 +211,106 @@ def run_reconcile() -> dict:
     """Manual sweep: expire stale approvals, resume incomplete runs."""
 
     return sage_reconciler.reconcile()
+
+
+# ------------------------------------------------------- provider configuration
+#
+# Credential management lives on the ADMIN surface, never the research one.
+# `/api/v1/sage` carries model-adjacent identity: putting key writes there
+# would let anything driving SAGE read or rotate the credentials it runs on.
+# Same trust split as approvals — a model cannot reach this router.
+#
+# Secrets are write-only end to end: they arrive here in plaintext, are
+# encrypted by `sage_secrets` before they touch the database, and no endpoint
+# below ever returns one. Reads expose provider/model/base_url plus a last-4
+# and fingerprint so an operator can tell *which* key is stored and whether it
+# changed, without the value being recoverable through the API.
+
+
+class ProviderConfigRequest(BaseModel):
+    model: str | None = None
+    base_url: str | None = None
+    #: Plaintext credential. Omit (``None``) to leave any stored secret
+    #: untouched — so the model can be changed without re-entering the key.
+    #: Pass ``""`` to clear it.
+    secret: str | None = None
+    enabled: bool | None = None
+    updated_by: str = ""
+
+
+@router.get("/providers")
+def list_providers() -> dict:
+    """Available provider names plus stored config (redacted).
+
+    ``available`` comes from the gateway's registry, so a provider added in
+    code appears here without touching this endpoint.
+    """
+    from apps.coordinator import sage_gateway
+
+    return {
+        "available": sorted(sage_gateway._PROVIDERS),
+        "active": os.environ.get("FORGE_SAGE_PROVIDER", "mock"),
+        "configured": store.list_provider_configs(),
+        "warning": (
+            "This service has no HTTP authentication (limitations #13). "
+            "Credentials stored here are encrypted at rest, but anyone who can "
+            "reach this port can write one and cause it to be used. Bind to "
+            "localhost only."
+        ),
+    }
+
+
+@router.put("/providers/{provider}")
+def put_provider_config(provider: str, body: ProviderConfigRequest) -> dict:
+    """Create or update one provider's configuration.
+
+    Returns the redacted view — never the secret that was just supplied.
+    """
+    from apps.coordinator import sage_gateway, sage_secrets
+
+    if provider not in sage_gateway._PROVIDERS:
+        raise HTTPException(
+            404, f"unknown provider {provider!r}; available: "
+                 f"{sorted(sage_gateway._PROVIDERS)}")
+    if provider == "mock" and body.secret:
+        raise HTTPException(
+            422, "the mock provider takes no credential; storing one would "
+                 "imply the deterministic CI path depends on a secret")
+    try:
+        return store.save_provider_config(
+            provider=provider, model=body.model, base_url=body.base_url,
+            secret=body.secret, enabled=body.enabled,
+            updated_by=body.updated_by)
+    except sage_secrets.SecretError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/providers/{provider}")
+def delete_provider_config_endpoint(provider: str) -> dict:
+    """Forget a provider's stored configuration, including its credential."""
+    if not store.delete_provider_config(provider):
+        raise HTTPException(404, f"no stored configuration for {provider!r}")
+    return {"provider": provider, "deleted": True}
+
+
+@router.post("/providers/{provider}/test")
+def test_provider(provider: str) -> dict:
+    """Construct the provider with its stored config and report the outcome.
+
+    Construction is where a missing SDK, an unreadable key, or an unreachable
+    base URL surfaces — so this answers "will SAGE actually run?" without
+    spending a model call or writing a ModelRun. Failures are returned as a
+    structured result rather than raised, and are scrubbed of credential
+    values before they leave the process.
+    """
+    from apps.coordinator import sage_gateway
+
+    try:
+        p = sage_gateway.get_provider(provider, fresh=True)
+    except Exception as exc:
+        return {"provider": provider, "ok": False,
+                "error": sage_gateway.redact_secrets(
+                    f"{type(exc).__name__}: {exc}")}
+    return {"provider": provider, "ok": True,
+            "model": getattr(p, "model", None),
+            "model_version": getattr(p, "model_version", None)}

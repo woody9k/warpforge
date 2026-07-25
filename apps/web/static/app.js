@@ -460,7 +460,99 @@ const sageAdmin = (p, decision) => fetch(`/api/v1/sage-admin${p}`, {
                          decided_by: directorName(), notes: "" }),
 }).then(r => r.json());
 
+// ------------------------------------------------- provider configuration
+// Admin surface only (/api/v1/sage-admin) — the research surface must never
+// be able to read or rotate the credentials SAGE runs on. Secrets are
+// write-only: nothing here ever receives a key back from the server, so
+// there is no plaintext to leak into the DOM.
+
+async function loadProviders() {
+  const d = await api("/sage-admin/providers");
+  document.getElementById("sg-provider-warning").textContent = d.warning || "";
+  const sel = document.getElementById("pv-provider");
+  if (!sel.dataset.filled) {
+    sel.innerHTML = d.available.map(p =>
+      `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+    sel.dataset.filled = "1";
+  }
+  const byName = Object.fromEntries((d.configured || []).map(c => [c.provider, c]));
+  document.querySelector("#sg-providers tbody").innerHTML = d.available.map(name => {
+    const c = byName[name];
+    const active = name === d.active ? " ← active" : "";
+    if (!c) {
+      return `<tr><td><code>${esc(name)}</code>${esc(active)}</td>
+        <td colspan="5" class="viz-meta">not configured${
+          name === "mock" ? " (keyless; the default)" : ""}</td>
+        <td><button onclick="pvTest('${esc(name)}')">test</button></td></tr>`;
+    }
+    const cred = c.secret.stored
+      ? `··· ${esc(c.secret.last4)} <span class="viz-meta">${esc(c.secret.fingerprint)}</span>`
+      : `<span class="viz-meta">none</span>`;
+    return `<tr><td><code>${esc(name)}</code>${esc(active)}</td>
+      <td>${esc(c.model || "—")}</td><td>${esc(c.base_url || "—")}</td>
+      <td>${cred}</td><td>${c.enabled ? "yes" : "no"}</td>
+      <td class="viz-meta">${esc(c.updated_at || "")} ${esc(c.updated_by || "")}</td>
+      <td><button onclick="pvTest('${esc(name)}')">test</button>
+          ${c.secret.stored
+            ? `<button onclick="pvClearKey('${esc(name)}')">clear key</button>` : ""}
+          <button onclick="pvForget('${esc(name)}')">forget</button></td></tr>`;
+  }).join("");
+}
+
+function pvStatus(msg) {
+  document.getElementById("pv-status").textContent = msg;
+}
+
+async function pvTest(name) {
+  pvStatus(`testing ${name}…`);
+  const r = await fetch(`/api/v1/sage-admin/providers/${name}/test`,
+                        { method: "POST" }).then(x => x.json());
+  pvStatus(r.ok ? `${name} OK — model ${r.model || "(default)"}`
+                : `${name} failed: ${r.error}`);
+  loadProviders();
+}
+
+async function pvClearKey(name) {
+  await fetch(`/api/v1/sage-admin/providers/${name}`, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ secret: "", updated_by: directorName() }),
+  });
+  pvStatus(`credential cleared for ${name}`);
+  loadProviders();
+}
+
+async function pvForget(name) {
+  await fetch(`/api/v1/sage-admin/providers/${name}`, { method: "DELETE" });
+  pvStatus(`configuration removed for ${name}`);
+  loadProviders();
+}
+window.pvTest = pvTest; window.pvClearKey = pvClearKey; window.pvForget = pvForget;
+
+document.getElementById("sg-provider-form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const secret = document.getElementById("pv-secret").value;
+  const body = {
+    model: document.getElementById("pv-model").value.trim(),
+    base_url: document.getElementById("pv-base").value.trim(),
+    enabled: document.getElementById("pv-enabled").checked,
+    updated_by: directorName(),
+  };
+  // Omit `secret` entirely when blank so the stored key is preserved rather
+  // than cleared — clearing is a separate, explicit action.
+  if (secret) body.secret = secret;
+  const name = document.getElementById("pv-provider").value;
+  const r = await fetch(`/api/v1/sage-admin/providers/${name}`, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json();
+  document.getElementById("pv-secret").value = "";   // never keep it in the DOM
+  pvStatus(r.ok ? `saved ${name}` : `error: ${JSON.stringify(j.detail)}`);
+  loadProviders();
+});
+
 async function loadSage() {
+  loadProviders().catch(() => {});
   const [programs, approvals, configs] = await Promise.all([
     api("/sage/programs"), api("/sage-admin/approvals"),
     api("/matter/configurations?limit=30"),

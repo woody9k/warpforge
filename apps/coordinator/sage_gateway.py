@@ -479,14 +479,25 @@ class AnthropicProvider:
                 "MODEL_PRICES_USD_PER_MTOK (budgets cannot charge an unpriced "
                 f"model). Priced models: {sorted(MODEL_PRICES_USD_PER_MTOK)}")
 
+        # Credential precedence: the environment wins.  An operator-supplied
+        # key from the admin UI is used only when ANTHROPIC_API_KEY is unset,
+        # so introducing stored credentials cannot change the behaviour of a
+        # deployment that already configures the environment.  The plaintext
+        # is passed straight to the SDK constructor and never bound to a name
+        # that outlives it, logged, or written anywhere.
+        stored = None
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            stored = stored_provider_credential(self.name)
         try:
-            # The SDK resolves the credential from the environment itself; the
-            # value is never read, copied, or logged by this process.
-            self._client = anthropic.Anthropic(max_retries=0)
+            self._client = (anthropic.Anthropic(api_key=stored, max_retries=0)
+                            if stored else anthropic.Anthropic(max_retries=0))
         except Exception as exc:  # missing/invalid credential, bad config
             raise GatewayError(
-                "could not construct the Anthropic client (is ANTHROPIC_API_KEY "
-                f"set?): {type(exc).__name__}: {redact_secrets(str(exc))}") from exc
+                "could not construct the Anthropic client (set ANTHROPIC_API_KEY, "
+                "or store a credential via /api/v1/sage-admin/providers): "
+                f"{type(exc).__name__}: {redact_secrets(str(exc))}") from exc
+        finally:
+            del stored
 
     def complete(self, prompt: str, *, role: Role, timeout_s: float,
                  max_output_tokens: int) -> ProviderResponse:
@@ -603,7 +614,44 @@ def parse_provider_spec(spec: str) -> tuple[str, str | None]:
     return name, (model or None)
 
 
-def get_provider(spec: str | None = None) -> ModelProvider:
+def stored_provider_settings(name: str) -> dict:
+    """Non-secret provider settings an operator saved through the admin UI.
+
+    Returns ``{}`` when nothing is stored, when the row is disabled, or when
+    the store is unavailable — configuration is a convenience layered over the
+    environment, and a database problem must not take the gateway down with it.
+    """
+
+    try:
+        from apps.coordinator import store
+        return store.resolved_provider_settings(name)
+    except Exception:  # no DB, table missing (fresh checkout), etc.
+        return {}
+
+
+def stored_provider_credential(name: str) -> str | None:
+    """Decrypt an operator-supplied credential, if one is stored.
+
+    Never logged, never returned by an endpoint, never written to a ModelRun.
+    A decryption failure is *not* swallowed: a stored-but-unreadable key means
+    the master key is wrong, and silently continuing to the environment would
+    hide that behind a confusing auth error later.
+    """
+
+    from apps.coordinator import sage_secrets
+    try:
+        from apps.coordinator import store
+    except Exception:
+        return None
+    try:
+        return store.resolved_provider_credential(name)
+    except sage_secrets.SecretError:
+        raise
+    except Exception:
+        return None
+
+
+def get_provider(spec: str | None = None, *, fresh: bool = False) -> ModelProvider:
     """Resolve a provider by spec (memoized); unknown names fail loud.
 
     ``None`` means the process default ``FORGE_SAGE_PROVIDER``.  Memoization is
@@ -611,15 +659,27 @@ def get_provider(spec: str | None = None) -> ModelProvider:
     which is what keeps per-instance state (e.g. the mock's scripted response
     queue) separate between quorum seats.  A provider that fails to construct
     (missing SDK or credential) is not cached and never substituted.
+
+    ``fresh=True`` bypasses and refreshes the cache — used by the admin
+    "test provider" action so an operator who just saved a credential is not
+    told about the previous one.
+
+    Precedence: an explicit spec/env model wins over a stored one, so adding
+    the admin UI cannot change the behaviour of an existing env-configured
+    deployment.  Stored settings fill in only what the environment left unset.
     """
 
     key = spec if spec is not None else os.environ.get("FORGE_SAGE_PROVIDER", "mock")
+    if fresh:
+        _provider_cache.pop(key, None)
     if key not in _provider_cache:
         name, model = parse_provider_spec(key)
         factory = _PROVIDERS.get(name)
         if factory is None:
             raise GatewayError(
                 f"unknown model provider {name!r}; available: {sorted(_PROVIDERS)}")
+        if model is None:
+            model = stored_provider_settings(name).get("model")
         _provider_cache[key] = factory(model)
     return _provider_cache[key]
 

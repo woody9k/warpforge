@@ -117,6 +117,33 @@ combination outcome.
 **Honest status:** quorum has only ever been exercised with mock providers.
 Nothing in this repo has run a multi-model quorum against a live API.
 
+## Configuring a provider from the UI
+
+SAGE tab → **Model providers & credentials**. Pick a provider, set its model
+(and base URL for local servers), optionally paste an API key, save. **Test**
+constructs the provider and reports what would go wrong — a missing SDK, an
+unreadable key, an unreachable endpoint — without spending a model call.
+
+The key is write-only: encrypted with a master key at
+`$FORGE_DATA_DIR/provider-secret-key` (mode 600, generated on first use,
+alongside the fabric CA key), and no endpoint ever returns it. The table shows
+last-4 and a fingerprint so you can tell which key is stored and whether it
+changed. Leaving the key field blank on save keeps the stored key; clearing it
+is a separate explicit action.
+
+Precedence: **the environment wins.** `ANTHROPIC_API_KEY` and
+`FORGE_SAGE_MODEL` override anything stored, so adding this screen cannot
+change how an env-configured deployment behaves.
+
+> Back up `$FORGE_DATA_DIR/provider-secret-key` with the same care as the
+> fabric CA key. Losing it makes stored credentials unrecoverable — they are
+> re-enterable, but the service will not silently regenerate the key, because
+> that would orphan every stored credential while appearing healthy.
+
+> This does not make the service safe to expose. There is no HTTP auth
+> (limitations #13): anyone who can reach the admin port can store a
+> credential and cause it to be used. Bind to localhost.
+
 ## Disable procedure
 
 1. Pause or stop every active program (each is immediate for its runs):

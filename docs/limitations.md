@@ -233,6 +233,24 @@ S1a. **Hosted provider is wired but unexercised against the live API.** The
     role prompt plus post-validation; and no local/OpenAI-compatible
     provider exists yet (remaining S-1 work), so there is still no offline
     inference path.
+S1f. **Provider credentials can now be stored, and that is a deliberate
+    weakening.** The original stance was that credentials are never
+    persisted — read from the environment inside a provider constructor and
+    nowhere else. The admin provider screen relaxes that so an operator can
+    configure a model without restarting the process. What protects it: the
+    secret is encrypted (Fernet) before it reaches the database, the master
+    key lives under `FORGE_DATA_DIR` mode 600 and never in the database, no
+    endpoint returns a stored secret (reads expose only last-4 and a
+    fingerprint), decryption happens in exactly one function, and the
+    environment still wins so existing deployments are unaffected. What it
+    does **not** protect: there is still no HTTP auth (#13), so anyone who
+    can reach the admin port can write a credential and cause it to be used,
+    and can delete one. Encryption at rest protects the artifact — the
+    database file, a backup, a `pg_dump` — not the endpoint. Bind to
+    localhost. Losing the master-key file makes stored credentials
+    unrecoverable by design; they are re-enterable, and the code refuses to
+    regenerate the key rather than silently orphaning them.
+
 S1b. **Single-process gateway state.** The circuit breaker and provider cache
     are per-process; multi-worker deployments each track failures
     independently until the runtime phase centralizes reconciliation.
