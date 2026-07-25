@@ -289,6 +289,19 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   end-to-end (partially present), Grafana dashboard in compose.
 * **B-13 Worker capability enforcement** in the coordinator (reject jobs
   exceeding declared limits; limitation #15).
+* **B-25 Give Alembic sole ownership of the Postgres schema.**
+  `store.engine()` calls `Base.metadata.create_all()` on first connection and
+  stamps no version, so any process that opens the database before
+  `alembic upgrade head` creates an unstamped schema the next upgrade then
+  refuses to migrate (`DuplicateTable` at `afd4a495a7c7`). Observed once on
+  2026-07-25 and not reproduced; compose ordering protects the supported path,
+  a hand-rolled Postgres deployment is exposed. Reproduce it first — the
+  obvious root-cause theory (that `migrations/env.py` triggers `create_all`)
+  is already ruled out: it imports only `Base`. Likely shape: keep `create_all`
+  for the SQLite dev path, and on Postgres either stamp `head` after a
+  bootstrap or fail loud rather than silently creating a schema Alembic cannot
+  manage. Needs a regression test that runs against real Postgres — the SQLite
+  suite cannot see this class of fault at all (limitation #11).
 
 ## Tier 3 — distributed and search
 
