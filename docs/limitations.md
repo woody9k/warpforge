@@ -121,8 +121,10 @@ S1. **Human-gated loop; observation-level claims only.** The persisted
     claim iteration, but every iteration passes two human gates (hypothesis
     review, plan approval) and the highest claim it can produce is level 1
     (observation). Levels 2+ need repeat runs, convergence studies, and the
-    independent-verification path (B-2/F-9). MCP adapter and UI remain
-    unbuilt (S-5, S-8).
+    independent-verification path (B-2/F-9). The MCP adapter remains unbuilt
+    (S-5); the UI ships a director tab (programs, both gates, runs, claims,
+    decision trail) — research graph, timeline, and model-run views are
+    still S-8.
 S1c. **Slice executes the matter path only.** Plans are exactly
     baseline+mutation matter analyses; `submit_geometry_experiment` is in the
     tool registry but not wired. Multi-step campaigns, branching, and

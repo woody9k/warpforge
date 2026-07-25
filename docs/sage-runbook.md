@@ -34,6 +34,13 @@ curl -X POST localhost:8000/api/v1/sage-admin/programs/<id>/pause \
 
 ## Director workflow (the two human gates)
 
+The web UI's **SAGE tab** covers this whole workflow as clicks (create →
+activate → run → approve gates → inspect claims). The "director name" field
+there is what lands in `decided_by` on every gate decision — it is
+client-supplied and therefore only as meaningful as the deployment's trust
+model (no HTTP auth in v0.x; localhost only, limitations #13). The curl
+equivalents:
+
 ```bash
 # 1. create + activate a program (research surface + admin surface)
 curl -X POST localhost:8000/api/v1/sage/programs -H 'x-idempotency-key: p1' \

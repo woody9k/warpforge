@@ -434,7 +434,16 @@ window.jbDetail = jbDetail;
 // The director's view of the governed research loop.  Research-surface writes
 // carry a fresh idempotency key; admin decisions go to the separate
 // /sage-admin surface, exactly mirroring the API's trust split.
-const DIRECTOR = { decision: "approve", decided_by: "ui-director", notes: "" };
+//
+// SECURITY: this tab intentionally displays *untrusted model output*
+// (hypothesis statements, rationales, claim text).  Every model- or
+// user-sourced string MUST pass through esc() before reaching innerHTML —
+// hostile planner output is stored verbatim by design and must stay inert
+// here too.
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const directorName = () =>
+  document.getElementById("sg-director").value.trim() || "ui-director";
 const sagePost = (p, body) => fetch(`/api/v1/sage${p}`, {
   method: "POST",
   headers: { "content-type": "application/json",
@@ -443,7 +452,8 @@ const sagePost = (p, body) => fetch(`/api/v1/sage${p}`, {
 }).then(async r => ({ ok: r.ok, status: r.status, body: await r.json() }));
 const sageAdmin = (p, decision) => fetch(`/api/v1/sage-admin${p}`, {
   method: "POST", headers: { "content-type": "application/json" },
-  body: JSON.stringify({ ...DIRECTOR, decision: decision || "approve" }),
+  body: JSON.stringify({ decision: decision || "approve",
+                         decided_by: directorName(), notes: "" }),
 }).then(r => r.json());
 
 async function loadSage() {
@@ -452,18 +462,18 @@ async function loadSage() {
     api("/matter/configurations?limit=30"),
   ]);
   document.querySelector("#sg-approvals tbody").innerHTML = approvals.map(a =>
-    `<tr><td><code>${a.program_id.slice(0,12)}</code></td><td>${a.action}</td>
+    `<tr><td><code>${a.program_id.slice(0,12)}</code></td><td>${esc(a.action)}</td>
      <td><code>${(a.target_hash||"").slice(0,12)}</code></td><td>R${a.risk_class}</td>
-     <td class="viz-meta">${(a.reason||"").slice(0,80)}</td>
+     <td class="viz-meta">${esc((a.reason||"").slice(0,80))}</td>
      <td><button onclick="sgDecide('${a.id}','approve')">approve</button>
          <button onclick="sgDecide('${a.id}','reject')">reject</button></td></tr>`)
     .join("") || `<tr><td colspan="6">no pending approvals</td></tr>`;
   document.getElementById("sg-config").innerHTML = configs
     .filter(c => c.generation === 0)
-    .map(c => `<option value="${c.id}">${c.name} (${c.id.slice(0,12)})</option>`)
+    .map(c => `<option value="${c.id}">${esc(c.name)} (${c.id.slice(0,12)})</option>`)
     .join("") || `<option value="">— create a matter configuration first —</option>`;
   document.querySelector("#sg-list tbody").innerHTML = programs.map(p =>
-    `<tr><td><code>${p.id.slice(0,12)}</code></td><td>${p.name}</td>` +
+    `<tr><td><code>${p.id.slice(0,12)}</code></td><td>${esc(p.name)}</td>` +
     statusCell(p.status) +
     `<td>L${p.policy.level}</td>
      <td>${p.budget.usage.model_tokens}</td>
@@ -496,8 +506,16 @@ async function sgRun(id) {
   await sgStep(r.body.run.id, id);
 }
 async function sgStep(runId, programId) {
-  await fetch(`/api/v1/sage/runs/${runId}/step`, { method: "POST" });
+  const r = await fetch(`/api/v1/sage/runs/${runId}/step`, { method: "POST" })
+    .then(res => res.json());
+  // Surface what the run is waiting for (or how it ended) — the gates and
+  // pause states must be visible, not discovered by refreshing tables.
+  sgFlash(r.waiting_for
+    ? `run ${runId.slice(0,8)} waiting for: ${r.waiting_for}`
+    : `run ${runId.slice(0,8)} → ${r.run.state}` +
+      (r.run.stop_reason ? ` — ${r.run.stop_reason}` : ""));
   sgDetail(programId);
+  loadSage();
 }
 function sgFlash(msg) {
   document.getElementById("sg-status").textContent =
@@ -511,39 +529,48 @@ async function sgDetail(id) {
     api(`/sage/programs/${id}/decisions`),
   ]);
   const hypRows = hyps.map(h => `<p>
-    <span class="status-${h.status === "supported" ? "passed" : "inconclusive"}">[${h.status}]</span>
-    ${h.statement.slice(0, 110)}…
+    <span class="status-${h.status === "supported" ? "passed" : "inconclusive"}">[${esc(h.status)}]</span>
+    ${esc(h.statement.slice(0, 110))}…
     ${h.status === "proposed"
       ? `<button onclick="sgReview('${h.id}','approve')">approve</button>
          <button onclick="sgReview('${h.id}','reject')">reject</button>` : ""}</p>`)
     .join("") || "<p class='viz-meta'>none — start a run to have the planner propose one</p>";
   const runRows = runs.map(r => `<p><code>${r.id.slice(0,12)}</code>
-    [${r.state}] iter ${r.iteration}
-    ${r.stop_reason ? `— <span class="viz-meta">${r.stop_reason}</span>` : ""}
+    [${esc(r.state)}] iter ${r.iteration}
+    ${r.stop_reason ? `— <span class="viz-meta">${esc(r.stop_reason)}</span>` : ""}
     <button onclick="sgStep('${r.id}','${id}')">step</button></p>`)
     .join("") || "<p class='viz-meta'>no runs</p>";
   const claimRows = (await Promise.all(claims.map(async c => {
     const d = await api(`/sage/claims/${c.id}`);
-    return `<p><b>Level ${c.level}</b> ${c.statement.slice(0, 110)}…<br>
+    return `<p><b>Level ${c.level}</b> ${esc(c.statement.slice(0, 110))}…<br>
       <span class="viz-meta">evidence: ${d.evidence.map(e =>
-        `${e.relationship}→<code>${e.source_id.slice(0,10)}</code>`).join(", ")}
-      · limitations: ${c.limitations.join("; ")}
-      · missing for L${d.next_level}: ${d.missing_for_next_level.join(", ")}</span></p>`;
+        `${esc(e.relationship)}→<code>${e.source_id.slice(0,10)}</code>`).join(", ")}
+      · limitations: ${esc(c.limitations.join("; "))}
+      · missing for L${d.next_level}: ${esc(d.missing_for_next_level.join(", "))}</span></p>`;
   }))).join("") || "<p class='viz-meta'>no claims</p>";
   document.getElementById("sg-detail").innerHTML = `<div class="card">
-    <p><b>${prog.name}</b> <code>${prog.id.slice(0,12)}</code> — ${prog.status}
+    <p><b>${esc(prog.name)}</b> <code>${prog.id.slice(0,12)}</code> — ${esc(prog.status)}
        · summary v${prog.summary_version}: <span class="viz-meta">
-       ${prog.current_summary || "—"}</span></p>
+       ${esc(prog.current_summary || "—")}</span></p>
     <h4>Hypotheses</h4>${hypRows}
     <h4>Runs</h4>${runRows}
     <h4>Claims</h4>${claimRows}
     <h4>Decision trail (${decisions.length})</h4>
-    <p class="viz-meta">${decisions.map(d => d.decision_type).join(" → ") || "—"}</p>
+    <p class="viz-meta">${esc(decisions.map(d => d.decision_type).join(" → ")) || "—"}</p>
   </div>`;
 }
 window.sgAdminAct = sgAdminAct; window.sgDecide = sgDecide;
 window.sgReview = sgReview; window.sgRun = sgRun;
 window.sgStep = sgStep; window.sgDetail = sgDetail;
+
+// Remember the director's name across sessions (client-side convenience;
+// the trust model is still localhost/no-auth — see the runbook).
+{
+  const el = document.getElementById("sg-director");
+  el.value = localStorage.getItem("sage-director") || "ui-director";
+  el.addEventListener("change", () =>
+    localStorage.setItem("sage-director", el.value.trim()));
+}
 
 document.getElementById("sg-form").addEventListener("submit", async ev => {
   ev.preventDefault();
