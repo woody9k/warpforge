@@ -2,7 +2,8 @@
 
 Interactive OpenAPI documentation is auto-generated at
 `http://localhost:8000/docs` (Swagger) and `/redoc` when the stack is
-running; the JSON schema is at `/openapi.json`. Summary:
+running; the JSON schema is at `/openapi.json`. For worked examples and how to
+read what these endpoints return, see [user-guide.md](user-guide.md). Summary:
 
 | method | path | purpose |
 |---|---|---|
