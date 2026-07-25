@@ -102,10 +102,12 @@ Every iteration passes two human gates (hypothesis review, hash-bound plan
 approval), every model call and tool attempt is audited, claims are enforced
 against a 6-level evidence ladder in code, and evidence is re-verified
 artifact-by-artifact before a claim can cite it. It defaults to a
-deterministic mock model provider (no keys, CI-runnable); a hosted Anthropic
-provider is available behind the same interface
-(`FORGE_SAGE_PROVIDER=anthropic`, `pip install -e ".[llm]"`) but has not yet
-been exercised against the live API. Its loop produces level-1 observations; a
+deterministic mock model provider (no keys, CI-runnable); behind the same
+interface sit a hosted Anthropic provider (`FORGE_SAGE_PROVIDER=anthropic`,
+`pip install -e ".[llm]"`) and a local OpenAI-compatible one
+(`FORGE_SAGE_PROVIDER=local` against Ollama/LM Studio/llama.cpp/vLLM — zero
+marginal cost, fully offline), neither of which has yet been exercised against
+a live endpoint. Its loop produces level-1 observations; a
 director-triggered repeat re-runs the plan and, if the observables reproduce
 within a declared tolerance (checked arithmetically, not by a model), promotes
 the claim one rung to level 2. Levels 3+ need a convergence study and

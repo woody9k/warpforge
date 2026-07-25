@@ -89,7 +89,7 @@ the concise structured decision, **never hidden chain-of-thought**; the audit
 trail's claim is "this recorded decision was made with this recorded input
 and output", not "this is what the model was thinking".
 
-Two providers ship, selected by `FORGE_SAGE_PROVIDER`:
+Three providers ship, selected by `FORGE_SAGE_PROVIDER`:
 
 - **`mock` (default)** — deterministic canned/scriptable outputs. It is the CI
   spine: the entire vertical slice runs without keys or network.
@@ -105,9 +105,38 @@ Two providers ship, selected by `FORGE_SAGE_PROVIDER`:
   pydantic model remains the only gate. Usage is priced from one visible
   per-model constant — an unpriced model is refused at construction, because
   a silently free model would bypass the program budget.
+- **`local`** — a self-hosted OpenAI-compatible server (Ollama, LM Studio,
+  llama.cpp, vLLM) over plain `httpx`: `POST {base_url}/chat/completions`, no
+  vendor SDK and no new dependency. `FORGE_SAGE_LOCAL_BASE_URL` and
+  `FORGE_SAGE_LOCAL_MODEL` are both **required with no default** — a guessed
+  port or model id would fail minutes later as a connection or 404 error
+  instead of immediately as the configuration error it is.
+  `FORGE_SAGE_LOCAL_API_KEY` is optional (most local servers ignore auth) and,
+  when set, is scrubbed from provider error text like any other credential.
+  Same system/user split, same trust boundary, same taxonomy. **Cost is
+  always 0.0** — local inference has no per-token price — but reported tokens
+  are still charged, because `model_tokens` limits and loop caps are
+  governance controls, not billing estimates; free must not mean unbounded.
+
+  Structured output uses `response_format={"type": "json_object"}` rather than
+  the schema-derived path, because `json_schema` support is inconsistent
+  across local servers. A server that rejects the parameter gets **one**
+  unconstrained retry, and that degradation is *recorded, never silent*: the
+  run's `model_version` carries an explicit `unconstrained: …` note, a warning
+  is logged, and later calls skip the doomed attempt while still recording
+  that they ran unconstrained. Post-validation against the role's pydantic
+  model is unchanged, so this loses steering, never enforcement — expect more
+  failed runs from a weak local model, not looser validation. A server that
+  reports no `usage` block is recorded the same way (`usage-not-reported:` in
+  `model_version`, zero charged) rather than billed a fabricated estimate.
+  `model_version` carries these notes because a terminal `ModelRun` is
+  immutable and has no free-form field; recording them nowhere was the only
+  alternative.
 
 Failure mapping is explicit: timeout/connection/rate-limit/5xx are transient
-(gateway retries, then `TIMEOUT`); other 4xx are terminal `FAILED`; a
+(gateway retries, then `TIMEOUT`) — for `local` that includes a server that is
+simply not running, which is a call-time transient, not a construction error;
+other 4xx are terminal `FAILED`; a
 content-policy refusal is a terminal `REJECTED` run carrying the refusal
 category and, deliberately, does **not** trip the circuit breaker — the
 provider is healthy, it declined. An unknown provider name, a missing SDK, or
@@ -118,8 +147,10 @@ provider constructor only — never in model context, records, or API
 responses. Error text crossing the provider boundary is scrubbed of any
 configured credential value before it can reach a persisted ModelRun.
 
-A local OpenAI-compatible provider is still ahead; the hosted provider has not
-yet been exercised against the live API (`limitations.md` S1a).
+Neither the hosted nor the local provider has ever made a real HTTP request:
+both are tested against fakes (a fake SDK object, an `httpx.MockTransport`),
+because CI has no key, no network, and no model server (`limitations.md` S1a,
+S1c).
 
 ### 4.1 Routing: tiers are policy, providers are deployment (S-6)
 
@@ -524,8 +555,11 @@ against a real MCP client (S5).
 
 - **A real MCP client session (S-5 remainder)** — the adapter ships (§8) but
   has only ever been driven by its own handlers, never by an MCP client.
-- **Local model provider and multi-model routing/quorum (S-1 rest, S-6)** —
-  the hosted Anthropic provider ships; nothing runs offline but the mock.
+- **A live model call of any kind (S-1 remainder)** — three providers ship
+  (mock, hosted `anthropic`, local OpenAI-compatible `local`, §4) and routing
+  and quorum ship on top of them (S-6, §4.1–4.2), but only the mock has ever
+  actually run. Neither HTTP provider has made a real request, and no quorum
+  has ever been served by a live model (`limitations.md` S1a, S1c).
 - **Meaning-aware research memory (S-7 remainder)** — memory search is now
   vector similarity (§5.3), but the default embedder is lexical: it catches
   rephrasings that share vocabulary, not paraphrases that do not. Persistent
