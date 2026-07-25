@@ -67,6 +67,28 @@ INCREMENTAL_REQUIREMENTS: dict[ClaimLevel, tuple[str, ...]] = {
 #: :func:`cumulative_requirements` for "everything a claim at N must satisfy".
 LEVEL_REQUIREMENTS = INCREMENTAL_REQUIREMENTS
 
+#: Declared default tolerance for ``repeated_result_within_tolerance`` (level 2).
+#:
+#: A level-2 repeat re-runs the *same* deterministic computation (same code,
+#: same configuration, same plan-derived seed, same host), so the expected
+#: difference is not "small" — it is **zero**.  The tolerance exists only to
+#: absorb floating-point non-determinism (summation order, library-internal
+#: threading), not physical or numerical variance; a convergence study (level
+#: 3) and independent reproduction (level 4) are what test those.  Keeping the
+#: default this tight is deliberate: a loose tolerance would let a genuinely
+#: different result pass as a reproduction.
+#:
+#: Semantics, applied per observable (see
+#: ``apps.coordinator.matter_runner.compare_within_tolerance``):
+#: two finite values agree when ``|a - b| <= rel * max(|a|, |b|) + abs``.
+#: The mixed form means near-zero values are not held to an impossible
+#: relative standard, while large values are not held to a meaningless
+#: absolute one.  Non-finite values (NaN/±Inf) never "agree" — not even with
+#: themselves — and a value present in one run but absent in the other is a
+#: mismatch, never a skipped comparison.
+DEFAULT_REPEAT_RELATIVE_TOLERANCE = 1e-9
+DEFAULT_REPEAT_ABSOLUTE_TOLERANCE = 0.0
+
 
 def cumulative_requirements(level: ClaimLevel) -> tuple[str, ...]:
     """Every requirement key a claim must satisfy to hold ``level`` (accumulated).

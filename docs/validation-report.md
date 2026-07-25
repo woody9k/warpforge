@@ -186,6 +186,31 @@ evidence-tampering detection (`test_sage_api.py`, `test_sage_gateway.py`,
 `test_sage_evidence.py`). The physics inside the slice is exactly the v0.2
 Casimir path validated in §6 — SAGE consumes it; it does not re-derive it.
 
+### 8.1 Level-2 promotion: repeat within tolerance
+
+`test_sage_repeat.py` covers the one rung the platform can climb. A second
+execution of the slice's plan — same configurations, same `max_gate`, same
+plan-hash-derived seed, through the same `analyze_and_bundle` funnel — is
+compared observable-by-observable against the original at the declared
+default tolerance (relative 1e-9, absolute 0). On the bundled Casimir path the
+repeat is bit-identical: every effect and every energy-account scalar agrees,
+and the claim is promoted 1 → 2 with two re-verified `reproduces` evidence
+links. The refusals are tested as carefully as the success: a divergent
+observable, a repeat bundle whose checksum no longer matches its manifest, and
+a tampered *original* bundle each leave the claim at level 1 and `contested`,
+with counterevidence, a reproducibility critique, and a `reject` decision
+persisted; replaying the step — same key or a different one — creates nothing
+new; and level 3 raises `PromotionError` on the missing
+`passing_convergence_study` key.
+
+**What this does not establish.** The repeat runs the same code on the same
+host in the same container with the same seed, so it evidences determinism,
+not reproducibility in the scientific sense — nothing here bears on numerical
+convergence or on independence from this implementation. It also exercises
+only the analysis path; the mutated child configuration is reused rather than
+re-derived. Those gaps are exactly what levels 3 and 4 exist to close, and
+they remain closed (see §"Known validation gaps" and limitations S1/S1e).
+
 ## Known validation gaps
 
 Honest gaps, tracked in [limitations.md](limitations.md): no independent

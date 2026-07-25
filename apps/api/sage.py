@@ -30,8 +30,12 @@ from forge_sage import (
     Budget,
     BudgetExceeded,
     BudgetLimits,
+    Claim,
     DecisionRecord,
     DecisionType,
+    DEFAULT_REPEAT_ABSOLUTE_TOLERANCE,
+    DEFAULT_REPEAT_RELATIVE_TOLERANCE,
+    ExperimentPlan,
     ResearchProgram,
     Role,
 )
@@ -302,12 +306,14 @@ def list_claims(program_id: str) -> list[dict]:
 @router.get("/claims/{claim_id}")
 def get_claim(claim_id: str) -> dict:
     """Claim detail: level, evidence (verified fields), counterevidence,
-    critiques, limitations, and what promotion still requires."""
+    critiques, limitations, the repeat outcome, and what promotion requires."""
+
+    from apps.coordinator import sage_repeat
 
     payload = store.load_claim(claim_id)
     if payload is None:
         raise HTTPException(404, f"unknown claim {claim_id!r}")
-    from forge_sage import ClaimLevel, missing_requirements
+    from forge_sage import ClaimLevel, cumulative_requirements, missing_requirements
     level = ClaimLevel(payload["level"])
     next_level = (ClaimLevel(int(level) + 1)
                   if int(level) < int(ClaimLevel.EXPERIMENTALLY_SUPPORTED) else None)
@@ -318,15 +324,96 @@ def get_claim(claim_id: str) -> dict:
     critique_targets = [claim_id] + sorted({e["source_id"] for e in evidence})
     critiques = [c for target in critique_targets
                  for c in store.critiques_for_target(target)]
+    # What the claim's *current* level already proves is the accumulated
+    # requirement set for that level — deriving it from the level (rather than
+    # assuming level 1) is what makes the level-2 answer honest.
+    satisfied = set(cumulative_requirements(level))
     return {
         "claim": payload,
         "evidence": evidence,
         "critiques": critiques,
+        "satisfied_requirements": sorted(satisfied),
         "next_level": int(next_level) if next_level else None,
         "missing_for_next_level": (
-            missing_requirements(next_level, {"valid_evidence_link"})
-            if next_level else []),
+            missing_requirements(next_level, satisfied) if next_level else []),
+        # None until a repeat has been run; the full comparison report
+        # (tolerance, per-observable deltas, mismatches) once it has.
+        "reproduction": sage_repeat.outcome_for_claim(
+            payload["program_id"], claim_id),
     }
+
+
+class RepeatRequest(BaseModel):
+    """Declared tolerance for the level-2 repeat.
+
+    Both bounds are explicit and recorded in the decision trail; the defaults
+    come from ``forge_sage.claims`` rather than from a constant buried here.
+    """
+
+    relative_tolerance: float = Field(
+        default=DEFAULT_REPEAT_RELATIVE_TOLERANCE, ge=0.0)
+    absolute_tolerance: float = Field(
+        default=DEFAULT_REPEAT_ABSOLUTE_TOLERANCE, ge=0.0)
+
+
+@router.post("/claims/{claim_id}/repeat")
+def repeat_claim(claim_id: str, req: RepeatRequest | None = None,
+                 x_idempotency_key: str | None = Header(default=None)) -> dict:
+    """Re-run this claim's plan and, if it reproduces, promote level 1 → 2.
+
+    The comparison is arithmetic in the coordinator — no model is invoked and
+    no model opinion can affect the result.  A repeat that runs but disagrees
+    returns 200 with ``promoted: false``, counterevidence links and a persisted
+    critique: a negative result is an outcome, not an error.
+
+    Idempotent, and idempotent per *plan* as well as per key: the outcome
+    decision id is reserved in the ledger before any side effect, so a replay
+    (or a second key) returns the original outcome instead of re-running.
+    """
+
+    from apps.coordinator import sage_repeat
+
+    key = _require_key(x_idempotency_key)
+    req = req or RepeatRequest()
+    payload = store.load_claim(claim_id)
+    if payload is None:
+        raise HTTPException(404, f"unknown claim {claim_id!r}")
+    claim = Claim.model_validate(payload)
+    program = _load_program(claim.program_id)
+
+    plan_id = sage_repeat.plan_for_claim(program.id, claim_id)
+    if plan_id is None:
+        raise HTTPException(409, (
+            f"no ledger-proven plan produced claim {claim_id!r}; only claims "
+            f"created by this program's own research runs can be repeated"))
+    plan_payload = store.load_plan(plan_id)
+    if plan_payload is None:  # ledger points at a vanished object — fail loud
+        raise HTTPException(500, f"plan {plan_id!r} referenced by the ledger is gone")
+    plan = ExperimentPlan.model_validate(plan_payload)
+
+    # Reserve-first, twice over: the plan-scoped key holds the id the outcome
+    # decision will get, and the caller's idempotency key is then mapped onto
+    # that same id, so every caller converges on one repeat per plan.
+    outcome_id = sage_repeat.reserve_outcome(program.id, plan_id)
+    mapped = store.record_idempotent(program.id, key, "decision", outcome_id)
+    if mapped != outcome_id:
+        raise HTTPException(409, (
+            f"idempotency key {key!r} was already used for a different "
+            f"operation in this program"))
+
+    try:
+        outcome = sage_repeat.run_repeat(
+            program, claim, plan, decision_id=outcome_id,
+            relative_tolerance=req.relative_tolerance,
+            absolute_tolerance=req.absolute_tolerance)
+    except sage_repeat.RepeatNotPossible as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except PolicyDenied as exc:
+        raise HTTPException(403, exc.decision.to_payload()) from exc
+    except ToolExecutionError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+    return {"repeat": outcome, "claim": store.load_claim(claim_id)}
 
 
 @router.get("/programs/{program_id}/critiques")

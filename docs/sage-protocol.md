@@ -27,6 +27,13 @@ replays the original object (`"replayed": true`) and burns no model budget; a
 key from a crashed attempt is *completed* under its reserved id. Keys are
 scoped per program (program creation uses the global scope).
 
+One write is idempotent by *subject* as well as by key:
+`POST /claims/{id}/repeat` reserves its outcome id under a plan-scoped ledger
+key and maps the caller's key onto it, so a second caller with a fresh key
+replays the first repeat rather than executing another one. Reusing one key
+for a different operation in the same program is a 409, not a silent
+cross-wire.
+
 ## Blocking and resumption
 
 `POST /runs/{id}/step` is safe to call at any time. It returns:

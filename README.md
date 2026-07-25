@@ -105,8 +105,11 @@ artifact-by-artifact before a claim can cite it. It defaults to a
 deterministic mock model provider (no keys, CI-runnable); a hosted Anthropic
 provider is available behind the same interface
 (`FORGE_SAGE_PROVIDER=anthropic`, `pip install -e ".[llm]"`) but has not yet
-been exercised against the live API. SAGE can produce level-1 observations
-only.
+been exercised against the live API. Its loop produces level-1 observations; a
+director-triggered repeat re-runs the plan and, if the observables reproduce
+within a declared tolerance (checked arithmetically, not by a model), promotes
+the claim one rung to level 2. Levels 3+ need a convergence study and
+independent reproduction, and stay unreachable.
 
 SAGE is **not** an autonomous physicist or a discovery engine, and it cannot
 open the campaign-search gates. See

@@ -41,6 +41,8 @@ apps/coordinator/
                          sage_tool_calls audit for every attempt
   sage_evidence.py       evidence re-verification (checksums, ownership,
                          status) — the S-4 trust core
+  sage_repeat.py         level-2 promotion: repeat-within-tolerance, decided
+                         arithmetically with no model in the loop (§5.1)
   sage_runtime.py        the persisted research loop; DecisionRecord per
                          transition; ledger-backed resume map
   sage_scheduler.py      iteration start (loop caps) + advance-until-blocked
@@ -132,9 +134,77 @@ API (`limitations.md` S1a).
 
 Claim levels 1–6 are enforced by `forge_sage.claims`: a new claim starts at
 level 1, promotion is exactly one rung with accumulated requirements, and
-level 6 is never autonomous. v0.1 can produce **level 1 (observation) only**
-— higher rungs require repeat-within-tolerance, convergence studies, and the
-independent-verification path (B-2/F-9), none of which are wired yet.
+level 6 is never autonomous. SAGE reaches **level 2 (reproducible
+observation)** and stops there.
+
+### 5.1 Level 2 — repeat within tolerance (`sage_repeat`)
+
+`POST /api/v1/sage/claims/{id}/repeat` re-runs the claim's already-approved,
+already-executed plan a second time — same configurations, same `max_gate`,
+same plan-hash-derived seed — through the *same* `analyze_and_bundle` funnel
+path, producing a second independent bundle per step. The mutated child
+configuration is reused rather than re-derived: the mutation operator is
+deterministic under the same seed, so re-running it would add a duplicate
+lineage row without adding evidence.
+
+**The tolerance decision is arithmetic, not editorial.** No model role is
+invoked anywhere in the repeat; `matter_runner.compare_within_tolerance`
+decides, and the declared tolerance is an explicit request parameter recorded
+in the decision trail (defaults `DEFAULT_REPEAT_RELATIVE_TOLERANCE = 1e-9`,
+`DEFAULT_REPEAT_ABSOLUTE_TOLERANCE = 0.0`, declared in `forge_sage.claims`
+beside the requirement key). Semantics, per observable:
+
+| case | verdict |
+|---|---|
+| both finite | agree iff `abs(a−b) ≤ rel·max(abs(a),abs(b)) + abs_tol` |
+| NaN or ±Inf on either side | **mismatch** — never coerced, never equal to itself |
+| `None` ("not computable") on both sides | agree |
+| `None` vs a number | mismatch |
+| key present in one run only | mismatch (never a skipped comparison) |
+| `status`, `highest_gate_completed`, `phenotype_hash` differ | mismatch |
+| zero comparable observables | error — a vacuous comparison is not a pass |
+
+Non-finite values are persisted as `"nan"`/`"inf"`/`"-inf"` strings, because
+`store._finite_json` (the Postgres JSON transport guard) would otherwise null
+exactly the fact the report exists to record.
+
+Promotion happens only when **all** of the following hold, all re-derived in
+code: the claim's *existing* links still verify (`sage_evidence.verify_evidence_link`
+— level 2 accumulates level 1's requirement, so a tampered original blocks
+promotion however clean the repeat is); both repeat bundles verify (existence,
+ledger-proven ownership, funnel status `completed`, per-artifact checksums);
+and both comparisons agree. Then `assert_can_promote(1 → 2, …)` runs and the
+claim gains two `reproduces` evidence links.
+
+A repeat that runs and **disagrees** — or whose bundles fail verification — is
+a durable negative result, never a retry into silence: `fails_to_reproduce`
+counterevidence links (when the bundles at least verify), a persisted
+reproducibility `Critique`, a `reject` DecisionRecord carrying the full
+per-observable report, and the claim moved to `contested` through the domain
+`transition()` guard. The endpoint returns 200: a negative result is an
+outcome, not an error.
+
+Restart safety follows the same reserve-first discipline as the loop. The
+outcome DecisionRecord id is reserved under `plan:<id>:repeat1:decision`
+*before* any side effect and written *last*, so it is the commit marker; the
+two repeat analyses, the two evidence links, and the failure critique each
+hold a reserved id too. The caller's `x-idempotency-key` is mapped onto the
+same reserved decision id, which makes the repeat idempotent **per plan**, not
+merely per request key — a second caller with a fresh key replays the first
+outcome instead of burning a second execution.
+
+### 5.2 Why level 3+ is still unreachable
+
+A repeat here is the weakest useful reproduction: same code, same host, same
+container, same seed. It shows the recorded result is a deterministic property
+of the recorded inputs rather than an artifact of one transient execution. It
+demonstrates **nothing** about numerical convergence (level 3 needs a
+resolution study) or independence from this implementation and machine (level
+4 needs B-2's independent solver and F-9's cross-architecture verification).
+Neither requirement key has a producer anywhere in the platform, so
+`assert_can_promote` refuses those rungs by construction — not by convention.
+`sage_repeat` satisfies exactly one key, `repeated_result_within_tolerance`,
+and refuses to act on a claim that is not at level 1.
 
 ## 6. Budgets and policy
 

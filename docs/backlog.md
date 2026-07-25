@@ -119,6 +119,20 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
   full 15-step slice + restart/replay green in CI on the mock model.
   **Remaining:** `submit_geometry_experiment` tool wiring (slice uses the
   matter path), independent-verification request flow (needs B-2/F-9).
+* **S-4b Level-2 claim promotion (repeat within tolerance)** — *shipped*:
+  `apps/coordinator/sage_repeat.py` + `POST /api/v1/sage/claims/{id}/repeat`.
+  Re-runs an approved, completed plan's two analyses through the same
+  `analyze_and_bundle` path under a plan-derived seed, re-verifies the
+  original *and* repeat bundles, and compares observables against a declared,
+  recorded tolerance — arithmetically, with no model in the loop. Promotes
+  level 1 → 2 through `assert_can_promote`; an out-of-tolerance or
+  unverifiable repeat records counterevidence + critique + decision and
+  contests the claim. Reserve-first and idempotent per plan.
+  **Remaining:** level 3 needs a convergence study (a resolution-sweep plan
+  kind plus a `passing_convergence_study` producer — depends on the numerical
+  Gate 3 work); level 4 needs B-2 + F-9. Repeat-on-a-different-host would
+  strengthen level 2 materially and is a natural F-series follow-on once the
+  fabric can pin a job to a foreign architecture.
 * **S-5 MCP adapter**: tools/resources/prompts mirroring the native API; MCP
   identity never grants admin authority.
 * **S-6 Multi-model routing + quorum** for anomalies/promotions.
@@ -127,8 +141,9 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
 * **S-8 SAGE UI** — *partially shipped*: the director tab covers programs,
   program creation, both human gates (approval queue + hypothesis review),
   run start/step with waiting/stop reasons, claim detail with verified
-  evidence, and the decision trail. **Remaining:** research graph, timeline,
-  dedicated model-runs/budget/policy views.
+  evidence, the repeat → level-2 action with its reproduction report, and the
+  decision trail. **Remaining:** research graph, timeline, dedicated
+  model-runs/budget/policy views.
 * **S-9 Versioned scientific entities**: `sage_*_versions` history tables so
   substance changes never depend on runtime merge discipline (limitations S2).
 

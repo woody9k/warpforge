@@ -5,7 +5,8 @@ model: seed program → planner hypothesis → director approves → designer pl
 (baseline + allowlisted mutation) → skeptic critique → director approves the
 plan hash → two real Casimir funnel analyses → coordinator re-verifies both
 bundles → analyst → skeptic challenge → evidence-linked level-1 claim →
-archivist summary → replay proves nothing duplicates.
+archivist summary → repeat within tolerance promotes the claim to level 2 →
+replay proves nothing duplicates.
 
 Self-contained: uses a temporary database and experiment store; touches no
 existing data. Requires only the base + service dependencies (no API keys).
@@ -134,7 +135,22 @@ def main() -> int:
         print(f"  decision trail ({len(decisions)}): "
               + " -> ".join(d["decision_type"] for d in decisions))
 
-        banner("7. Replay: stepping the finished run duplicates nothing")
+        banner("7. Repeat within tolerance → level 2 (decided in code)")
+        rep = client.post(f"/api/v1/sage/claims/{claim['id']}/repeat", json={},
+                          headers={"x-idempotency-key": "demo-repeat"}).json()["repeat"]
+        print(f"  tolerance: relative {rep['tolerance']['relative']}, "
+              f"absolute {rep['tolerance']['absolute']} (seed {rep['seed']})")
+        print(f"  compared {sum(c['compared_observables'] for c in rep['comparisons'].values())} "
+              f"observables across baseline + mutation; "
+              f"mismatches: {rep['mismatches'] or 'none'}")
+        print(f"  promoted: {rep['promoted']} → level {rep['level_after']} "
+              f"(no model was consulted)")
+        after = client.get(f"/api/v1/sage/claims/{claim['id']}").json()
+        print(f"  still missing for level {after['next_level']}: "
+              f"{after['missing_for_next_level']} — a repeat is determinism, "
+              f"not independent reproduction")
+
+        banner("8. Replay: stepping the finished run duplicates nothing")
         replay = client.post(f"/api/v1/sage/runs/{run_id}/step").json()
         n_claims = len(client.get(f"/api/v1/sage/programs/{prog['id']}/claims").json())
         n_configs = len(store.list_matter_configurations())

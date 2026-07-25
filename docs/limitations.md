@@ -115,16 +115,31 @@ it does not yet do.
 
 ## SAGE orchestration (v0.4, foundation)
 
-S1. **Human-gated loop; observation-level claims only.** The persisted
-    research loop (S-3) and evidence/claim enforcement (S-4) exist: SAGE can
-    run the full hypothesis → plan → skeptic → approval → execute → verify →
-    claim iteration, but every iteration passes two human gates (hypothesis
-    review, plan approval) and the highest claim it can produce is level 1
-    (observation). Levels 2+ need repeat runs, convergence studies, and the
-    independent-verification path (B-2/F-9). The MCP adapter remains unbuilt
-    (S-5); the UI ships a director tab (programs, both gates, runs, claims,
-    decision trail) — research graph, timeline, and model-run views are
-    still S-8.
+S1. **Human-gated loop; claims cap at level 2.** The persisted research loop
+    (S-3) and evidence/claim enforcement (S-4) exist: SAGE can run the full
+    hypothesis → plan → skeptic → approval → execute → verify → claim
+    iteration, but every iteration passes two human gates (hypothesis review,
+    plan approval). The loop itself produces level-1 (observation) claims;
+    a director-triggered repeat (S-4b, `POST /api/v1/sage/claims/{id}/repeat`)
+    can promote one rung to level 2 (reproducible observation). **Levels 3+
+    are unreachable and will stay so** until a convergence study (level 3) and
+    the independent-verification path (B-2/F-9, level 4) exist — nothing
+    produces those requirement keys, so `assert_can_promote` refuses them.
+    The MCP adapter remains unbuilt (S-5); the UI ships a director tab
+    (programs, both gates, runs, claims + repeat, decision trail) — research
+    graph, timeline, and model-run views are still S-8.
+S1e. **A level-2 repeat is weak evidence, deliberately.** The repeat re-runs
+    the same code on the same host in the same container with the same
+    plan-derived seed, so it can only show that a result is a deterministic
+    property of its recorded inputs — not that it is numerically converged,
+    nor that it survives a different implementation or machine. It also
+    re-runs only the *analysis* path: the mutated child configuration is
+    reused rather than re-derived, so a non-determinism bug in a mutation
+    operator would not be caught by it. The tolerance defaults are
+    correspondingly tight (relative 1e-9, absolute 0), which absorbs
+    floating-point ordering noise and nothing else; a caller may widen them,
+    and the widened value is recorded in the decision trail so a loose
+    tolerance is visible rather than hidden.
 S1c. **Slice executes the matter path only.** Plans are exactly
     baseline+mutation matter analyses; `submit_geometry_experiment` is in the
     tool registry but not wired. Multi-step campaigns, branching, and

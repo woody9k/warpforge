@@ -99,7 +99,46 @@ approval or admin action is reachable from it.
 | POST | `/api/v1/sage/runs/{id}/step` | advance until blocked/terminal; returns the state trace and what the run is waiting for |
 | GET | `/api/v1/sage/runs/{id}`, `…/programs/{id}/runs` | run inspection |
 | GET | `…/programs/{id}/plans`, `/claims`, `/critiques`, `/approvals` | scientific records |
-| GET | `/api/v1/sage/claims/{id}` | claim detail: verified evidence, critiques, and the unmet requirements for the next ladder level |
+| GET | `/api/v1/sage/claims/{id}` | claim detail: verified evidence, critiques, satisfied + unmet ladder requirements, and the `reproduction` report (null until repeated) |
+| POST | `/api/v1/sage/claims/{id}/repeat` | re-run the claim's plan and promote level 1 → 2 if it reproduces within tolerance (see below) |
+
+#### Repeat within tolerance (level-2 promotion)
+
+```
+POST /api/v1/sage/claims/{id}/repeat
+x-idempotency-key: <key>
+{"relative_tolerance": 1e-9, "absolute_tolerance": 0.0}   # both optional
+```
+
+Re-runs the claim's approved, completed plan a second time — same
+configurations, same `max_gate`, same plan-hash-derived seed — through the
+same `analyze_and_bundle` funnel path, re-verifies both the original and the
+repeat bundles in code, and compares their observables. **No model is invoked
+and no model opinion can affect the outcome**; the comparison is arithmetic
+(`docs/sage-design.md` §5.1 for the exact semantics, including NaN/±Inf and
+"not computable" handling).
+
+Returns 200 with `{"repeat": {...}, "claim": {...}}`. `repeat.promoted` is
+`true` only when the claim's existing links still verify, both repeat bundles
+verify, and every observable agrees; the response carries the declared
+tolerance, the seed, both analysis-id pairs, the full per-observable
+comparison, and any mismatches. A repeat that runs and disagrees also returns
+**200** with `promoted: false` — a negative result is an outcome, not an
+error — and durably records `fails_to_reproduce` counterevidence, a
+reproducibility critique, and a `reject` decision, moving the claim to
+`contested`.
+
+Idempotent **per plan**, not merely per request key: the outcome decision id
+is reserved in the ledger before any side effect, so a replay (or a second
+caller with a fresh key) returns the original outcome rather than executing
+again. Errors: 409 when the program is not active, the plan is not
+`completed`, the claim is not at level 1, or no ledger-proven plan produced
+it; 403 on policy denial (an L0 program cannot submit); 422 without an
+idempotency key.
+
+This is the **only** rung the platform can climb. Level 3 needs a convergence
+study and level 4 needs an independent backend/architecture (backlog B-2/F-9);
+nothing produces those requirement keys, so `assert_can_promote` refuses them.
 
 ### SAGE admin (`/api/v1/sage-admin`) — human research director only
 
