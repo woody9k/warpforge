@@ -165,6 +165,12 @@ def propose_hypothesis(program_id: str,
         run, program = sage_gateway.invoke_role(program, Role.PLANNER, context)
     except BudgetExceeded as exc:
         raise HTTPException(429, f"budget exhausted: {exc}") from exc
+    except sage_gateway.QuorumUnresolved as exc:
+        # A divided or incomplete quorum has no answer to return.  409, not
+        # 502: nothing malfunctioned — the panel did not agree, which is a
+        # recorded scientific outcome awaiting a human (spec §11).
+        raise HTTPException(409, {"error": "quorum_unresolved",
+                                  "quorum": exc.report.model_dump(mode="json")}) from exc
     except sage_gateway.ProviderUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
 

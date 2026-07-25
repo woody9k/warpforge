@@ -118,9 +118,104 @@ provider constructor only — never in model context, records, or API
 responses. Error text crossing the provider boundary is scrubbed of any
 configured credential value before it can reach a persisted ModelRun.
 
-Multi-model routing/quorum (S-6) and a local OpenAI-compatible provider are
-still ahead; the hosted provider has not yet been exercised against the live
-API (`limitations.md` S1a).
+A local OpenAI-compatible provider is still ahead; the hosted provider has not
+yet been exercised against the live API (`limitations.md` S1a).
+
+### 4.1 Routing: tiers are policy, providers are deployment (S-6)
+
+Spec §11 assigns each role to a model tier. `ModelPolicy.local_roles` /
+`frontier_roles` / `quorum_roles` say *which tier* (scientific policy, versioned
+with the program); `FORGE_SAGE_LOCAL_PROVIDER` / `FORGE_SAGE_FRONTIER_PROVIDER`
+/ `FORGE_SAGE_QUORUM_PROVIDERS` say *which provider and model* back each tier
+(deployment config). A provider spec is `<provider>[:<model>]`, so two seats of
+one provider on different models are distinguishable.
+
+There is **no default tier**. A role in no list, or in two, fails loud —
+guessing would silently spend a different model's budget than the operator
+authorised. A quorum role must be *moved* out of its single-model list, not
+copied, so the configuration has exactly one reading.
+
+Spec §11 ends "Persist every routing decision", and both halves of that are
+literal. Each `ModelRun` carries a `routing` block — tier, the rule that
+selected it (naming the policy field), the provider spec, and for a quorum seat
+the `quorum_id`, size, and index. It is written **when the run is created**,
+because a terminal ModelRun is immutable in the store and provenance cannot be
+back-filled. Separately, every invocation emits a `model_routing`
+`DecisionRecord`, so the decision trail answers "who decided this, and why
+them?" without a join.
+
+### 4.2 Quorum: agreement is a code rule over a decision projection
+
+`quorum_roles` sends one invocation to N independently configured models with
+the byte-identical prompt. Each seat is an ordinary run — same schema
+validation, oversize cap, retry/circuit-breaker classification, budget
+accounting, own persisted record — and the answers are combined by
+`forge_sage.routing.combine_quorum`.
+
+**The combination rule is code, never a model.** A model adjudicating its own
+quorum reintroduces exactly the single point of failure the quorum removes: a
+model that is confidently wrong will also confidently report that the panel
+agrees with it.
+
+**Agreement means unanimity on a decision projection**
+(`QUORUM_RULE_ID = "unanimous-decision-projection/1"`). Byte equality over
+whole outputs is useless — two models phrase a `rationale` differently every
+time, so it would report permanent disagreement. So each role declares the
+small canonical tuple of fields that actually carry the decision, and only
+those are compared:
+
+| role | projected decision |
+|---|---|
+| planner | predicted (observable, direction) pairs; observables; required validations |
+| designer | plan steps (kind, configuration, operator, target, parameters) ; baselines; validations |
+| analyst | whether an anomaly is reported; per-observable within/outside tolerance |
+| skeptic | verdict; worst finding severity; finding categories |
+| manager | the closed-vocabulary action; reallocations |
+| archivist | **none — cannot take part in a quorum** |
+
+Values are normalised (case, whitespace, ordering, 12-significant-digit floats)
+so cosmetic differences do not read as dissent, while substantive ones always
+do. Free text is excluded from the comparison but preserved in full on each
+participant's own run. The archivist's output is entirely prose: there is no
+honest code-level test for "two summaries say the same thing", so rather than
+fake a similarity heuristic — or hand the adjudication to a model — configuring
+it for quorum fails loud.
+
+Three outcomes, all first-class and recorded:
+
+- **`consensus`** — every seat answered and all projections are identical. The
+  first seat in configured order is the representative whose full output flows
+  downstream; the quorum attests the *projection*, not that seat's prose.
+- **`divided`** — every seat answered and the projections differ. Every
+  distinct position and who held it is recorded, no winner is chosen, nothing
+  is averaged, and `QuorumUnresolved` is raised so no caller can proceed.
+- **`incomplete`** — a seat produced no usable answer. The survivors are
+  deliberately **not** combined: "3 models agreed" and "the 2 that answered
+  agreed" are different claims and only one was authorised.
+
+Unanimity rather than majority is a deliberate choice. A quorum is only invoked
+for the consequential calls (§11: major anomaly, high-level promotion,
+conflicting results, scope expansion), and in that regime a 2-of-3 split means
+one independent reviewer dissented on a decision that matters. Voting that away
+is the "silent relaxation" the platform forbids elsewhere, and majority
+agreement between models from a similar training distribution is a weak
+epistemic signal that manufactures confidence rather than evidence. A dissent
+therefore escalates to a human — `advance()` already classifies `GatewayError`,
+so a divided quorum becomes a durable STOP with the report in the decision
+trail; the REST proposal endpoint returns 409 with the same report.
+
+**Budgets are hard and a quorum multiplies cost by N.** The worst case for
+*every* seat is reserved before *any* provider is contacted. A quorum that
+cannot afford all N is refused — `BudgetExceeded`, one `rejected` ModelRun per
+planned seat (providers never constructed, let alone called), nothing charged.
+Quietly dropping to the seats it could afford would make the recorded outcome a
+lie.
+
+Quorum has only ever been run against **mock** providers (several
+distinguishable `mock:<model>` seats, scripted independently through the
+model-qualified `"<role>@<model>"` keys of `FORGE_SAGE_MOCK_SCRIPT`). No
+multi-model quorum in this repo has ever contacted a live API — see
+`limitations.md` S6.
 
 ## 5. Evidence and the claim ladder
 

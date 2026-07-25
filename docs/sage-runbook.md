@@ -11,10 +11,13 @@ SAGE is additive and always mounted; with no programs it does nothing.
 
 | env | meaning |
 |---|---|
-| `FORGE_SAGE_PROVIDER` | model provider: `mock` (default, keyless) or `anthropic` |
+| `FORGE_SAGE_PROVIDER` | default model provider: `mock` (default, keyless) or `anthropic` |
 | `FORGE_SAGE_MODEL` | hosted model id; default `claude-opus-5` |
 | `ANTHROPIC_API_KEY` | credential for `anthropic`; read by the SDK only |
 | `FORGE_SAGE_MOCK_SCRIPT` | JSON file scripting mock responses (tests/demos) |
+| `FORGE_SAGE_LOCAL_PROVIDER` | provider spec backing the **local** tier; defaults to `FORGE_SAGE_PROVIDER` |
+| `FORGE_SAGE_FRONTIER_PROVIDER` | provider spec backing the **frontier** tier; defaults to `FORGE_SAGE_PROVIDER` |
+| `FORGE_SAGE_QUORUM_PROVIDERS` | comma-separated provider specs, one per quorum seat; **no default** |
 | `FORGE_SAGE_EMBEDDER` | research-memory embedder: `local` (default, keyless) or `voyage` |
 | `FORGE_SAGE_EMBED_MODEL` | embedding model id; **required** for `voyage`, no default |
 | `VOYAGE_API_KEY` | credential for `voyage`; read by the SDK only |
@@ -54,6 +57,56 @@ charged after), so set `Budget.limits` deliberately — pricing comes from the
 is hand-maintained and can drift from published prices. The hosted provider
 has not been exercised against the live API (`limitations.md` S1a): run one
 program at a small budget first and read the model-runs endpoint.
+
+### Model routing (S-6, spec §11)
+
+Which *tier* serves a role is scientific policy and lives on the program
+(`ModelPolicy.local_roles` / `frontier_roles` / `quorum_roles`). Which
+*provider and model* backs each tier is deployment config and lives in the
+environment above. A **provider spec** is `<provider>[:<model>]` — e.g.
+`anthropic:claude-haiku-4-5`, `mock:mock-a`.
+
+Every role must be in exactly one of the three lists. An unassigned role, or a
+role in two lists, fails loud at first use: there is no default tier, because a
+wrong default silently picks who answers. The shipped default follows §11 —
+manager/archivist local, planner/designer/analyst/skeptic frontier, quorum
+empty.
+
+To route the skeptic to a quorum, **move** it (do not copy it) and declare the
+seats:
+
+```bash
+# ModelPolicy: frontier_roles=[planner, designer, analyst], quorum_roles=[skeptic]
+export FORGE_SAGE_LOCAL_PROVIDER=anthropic:claude-haiku-4-5
+export FORGE_SAGE_FRONTIER_PROVIDER=anthropic:claude-opus-5
+export FORGE_SAGE_QUORUM_PROVIDERS=anthropic:claude-opus-5,anthropic:claude-sonnet-5
+```
+
+Quorum rules an operator has to know:
+
+- **At least two distinct seats.** A repeated spec is refused — the same model
+  asked twice is one opinion, not agreement.
+- **A quorum costs N.** The gateway reserves the worst case for *every* seat
+  before contacting *any* provider. If the budget cannot cover all N the
+  quorum is refused (`BudgetExceeded`, one `rejected` ModelRun per planned
+  seat, nothing spent) rather than run with fewer models. Size budgets for
+  N × the single-call cost.
+- **Only quorum-capable roles.** The archivist has no structured decision
+  field, so configuring it for quorum fails loud.
+- **Disagreement stops the loop.** A divided or incomplete quorum raises
+  `QuorumUnresolved`; the run records a durable STOP and the REST proposal
+  endpoint returns `409` with the full report. That is a result awaiting a
+  director, not an error to retry.
+
+Reading a routing decision: `GET /api/v1/sage/programs/{id}/model-runs` — each
+run carries `routing` (tier, the rule that selected it, provider spec, and for
+a quorum seat its `quorum_id`/`quorum_index`). The decision trail
+(`…/decisions`) carries one `model_routing` record per invocation; for a quorum
+it holds the whole report — every participant's projected answer and the
+combination outcome.
+
+**Honest status:** quorum has only ever been exercised with mock providers.
+Nothing in this repo has run a multi-model quorum against a live API.
 
 ## Disable procedure
 

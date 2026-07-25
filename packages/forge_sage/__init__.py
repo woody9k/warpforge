@@ -63,6 +63,23 @@ from forge_sage.policies import (
     requires_human_approval,
 )
 from forge_sage.prompts import ROLE_PROMPT_PATHS, PromptTemplate, build_prompt_template
+from forge_sage.routing import (
+    MIN_QUORUM_SIZE,
+    QUORUM_CAPABLE_ROLES,
+    QUORUM_PROJECTIONS,
+    QUORUM_RULE_ID,
+    QuorumOutcome,
+    QuorumParticipant,
+    QuorumPosition,
+    QuorumReport,
+    RoutingError,
+    RoutingTier,
+    combine_quorum,
+    project_decision,
+    projection_hash,
+    routing_reason,
+    tier_for_role,
+)
 from forge_sage.schemas import (
     AnalystOutput,
     ArchivistOutput,
@@ -123,6 +140,11 @@ __all__ = [
     "mutation_allowed", "requires_human_approval",
     # prompts
     "ROLE_PROMPT_PATHS", "PromptTemplate", "build_prompt_template",
+    # routing
+    "MIN_QUORUM_SIZE", "QUORUM_CAPABLE_ROLES", "QUORUM_PROJECTIONS",
+    "QUORUM_RULE_ID", "QuorumOutcome", "QuorumParticipant", "QuorumPosition",
+    "QuorumReport", "RoutingError", "RoutingTier", "combine_quorum",
+    "project_decision", "projection_hash", "routing_reason", "tier_for_role",
     # schemas
     "AnalystOutput", "ArchivistOutput", "DesignerOutput", "ManagerOutput",
     "PlannerOutput", "ROLE_OUTPUT_SCHEMAS", "SkepticOutput",

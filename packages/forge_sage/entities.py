@@ -157,6 +157,11 @@ class ModelRun(BaseModel):
     prompt_hash: str = ""
     schema_version: str = ""
     input_refs: list[str] = Field(default_factory=list)
+    #: Why this model served this call (spec §11, "persist every routing
+    #: decision"): tier, the rule that selected it, the provider spec, and —
+    #: for a quorum participant — the quorum id, size, and this run's index.
+    #: Written when the run is created, because a terminal record is immutable.
+    routing: dict[str, Any] = Field(default_factory=dict)
     structured_output: dict[str, Any] | None = None
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -182,6 +187,10 @@ class DecisionRecord(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
     policy_checks: dict[str, Any] = Field(default_factory=dict)
     budget_effect: dict[str, Any] = Field(default_factory=dict)
+    #: Model-routing provenance (spec §11).  For a ``model_routing`` decision
+    #: this is the routing record itself, or the full quorum report — every
+    #: participant's answer plus the code-derived combination outcome.
+    routing: dict[str, Any] = Field(default_factory=dict)
     model_run_id: str | None = None
     hash: str = ""
     created_at: datetime = Field(default_factory=utcnow)
