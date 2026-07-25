@@ -63,3 +63,52 @@ code { background: var(--card); padding: 0 0.3em; border-radius: 3px; }
   padding: 0.6rem 0.8rem; font-family: monospace; font-size: 13px;
   overflow-x: auto; user-select: all;
 }
+
+/* ------------------------------------------------------ SAGE sub-views */
+.subnav { display: flex; gap: 0.3rem; flex-wrap: wrap; margin: 0.4rem 0 0.6rem; }
+.subnav button {
+  background: none; border: 1px solid var(--line); color: var(--muted);
+  font: inherit; font-size: 13px; padding: 0.2rem 0.7rem; border-radius: 4px;
+  cursor: pointer;
+}
+.subnav button.active { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+table.wide { font-size: 12px; }
+
+/* research graph (inline SVG, hand-drawn like the heatmap) */
+.graph { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; }
+.graph text { font: 11px "Source Sans 3", system-ui, sans-serif; fill: var(--fg); }
+.graph .sub { font-size: 10px; fill: var(--muted); }
+.graph .sub.ok { fill: var(--ok); }
+.graph .sub.bad { fill: var(--bad); }
+.graph .sub.warn { fill: var(--warn); }
+.graph .rowlabel { font-size: 10px; fill: var(--muted); text-transform: uppercase;
+  letter-spacing: 0.05em; }
+.graph .rowrule { stroke: var(--line); stroke-width: 1; }
+.graph .elabel { font-size: 9.5px; fill: var(--muted); }
+.graph .gnode { cursor: pointer; }
+.graph .gnode rect { fill: var(--card); stroke: var(--line); stroke-width: 1; }
+.graph .gnode:hover rect { stroke: var(--accent); }
+.graph .gnode.sel rect { stroke: var(--accent); stroke-width: 2; }
+.graph path.edge { fill: none; stroke: var(--line); stroke-width: 1.4; }
+.graph path.edge.evidence { stroke: var(--ok); }
+.graph path.edge.critique { stroke: var(--bad); stroke-dasharray: 4 3; }
+
+/* timeline */
+.tl { list-style: none; margin: 0.4rem 0; padding: 0; }
+.tl li { display: grid; grid-template-columns: 7rem 6rem 1fr; gap: 0.6rem;
+  padding: 0.3rem 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.tl li.tl-day { display: block; color: var(--muted); font-size: 12px;
+  padding-top: 0.7rem; border-bottom: none; }
+.tl time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.tl .kind { font-size: 11px; color: var(--muted); text-transform: uppercase;
+  letter-spacing: 0.04em; }
+.tl .kind-model, .tl .kind-tool { color: var(--accent); }
+.tl .kind-approval, .tl .kind-decision { color: var(--warn); }
+.tl .kind-critique { color: var(--bad); }
+.tl .kind-claim { color: var(--ok); }
+
+/* budget meters */
+.meter { display: inline-block; width: 90px; height: 6px; border-radius: 3px;
+  background: var(--line); overflow: hidden; vertical-align: middle; }
+.meter > span { display: block; height: 100%; background: var(--accent); }
+.meter.over > span { background: var(--bad); }
