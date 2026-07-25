@@ -171,7 +171,14 @@ More: [dashboard](docs/screenshots/dashboard.png) ·
 ## Repository map
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
-Key documents:
+
+**Start here, depending on who you are:**
+
+* [docs/user-guide.md](docs/user-guide.md) — **using** the platform: walkthroughs, and how to read a result (`ResultQuality`, C0–C6 confidence, the 1–6 claim ladder) and how much to trust it
+* [docs/admin-guide.md](docs/admin-guide.md) — **operating** it: deployment topology, every `FORGE_*` variable, the state that must survive a restart, backups, security posture, troubleshooting
+* [docs/api.md](docs/api.md) — the HTTP API, audited endpoint-by-endpoint against the routers
+
+Reference:
 
 * [docs/metric-definition-spec.md](docs/metric-definition-spec.md) — metric file format
 * [docs/matter-forge-design.md](docs/matter-forge-design.md) — Matter Forge subsystem design (genome/phenotype, Casimir scope, solver funnel, search gating)
