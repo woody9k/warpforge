@@ -181,8 +181,17 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
   evidence, the repeat → level-2 action with its reproduction report, and the
   decision trail. **Remaining:** research graph, timeline, dedicated
   model-runs/budget/policy views.
-* **S-9 Versioned scientific entities**: `sage_*_versions` history tables so
-  substance changes never depend on runtime merge discipline (limitations S2).
+* **S-9 Versioned scientific entities** — *shipped*: one append-only
+  `sage_entity_versions` table (discriminated by `entity_type`, not four
+  parallel `sage_*_versions` tables) records every substantive change to a
+  program, hypothesis, plan, or claim, written inside `_sage_merge` so it
+  cannot be forgotten and skipped for identical re-saves so replays do not
+  inflate history. Read-only over `GET /api/v1/sage/history/…` and
+  `GET /api/v1/sage/programs/{id}/history`. **Remaining:** database-level
+  triggers (enforcement is application/ORM only — see limitations S2), a
+  structured nested diff rather than top-level `changed_fields`, and
+  versioning for critiques/approvals/contradictions if their payloads ever
+  become mutable.
 
 Not opened until scientific gates permit: campaign-scale autonomous search.
 

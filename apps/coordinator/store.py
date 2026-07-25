@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import os
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 
 from sqlalchemy import (
     JSON, Column, DateTime, Float, Integer, String, Text, UniqueConstraint,
-    create_engine, func,
+    create_engine, event, func,
 )
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from forge_domain.entities import (
     ComputationResult, Experiment, ExperimentStatus, ValidationResult,
+    content_hash as _content_hash,
 )
 
 
@@ -290,6 +292,43 @@ class SageToolCallRow(Base):
     created_at = Column(DateTime, nullable=False)
 
 
+class SageEntityVersionRow(Base):
+    """Append-only version history for the versioned scientific entities (S-9).
+
+    One table, discriminated by ``entity_type``, rather than four near-identical
+    ``sage_*_versions`` tables: the write path is a *single* function that
+    ``_sage_merge`` always calls, so the guarantee cannot be forgotten when a
+    fifth versioned entity appears, and a program's whole scientific history
+    reads back in one chronological query.  The payload is opaque JSON either
+    way, so per-entity tables would buy no query power for four times the schema.
+
+    Rows are written once and never updated or deleted — enforced below by ORM
+    events on both the flush path and bulk UPDATE/DELETE.  ``previous_hash``
+    chains each version to its predecessor, so a gap or an edit is detectable
+    even by someone reading the table without the application.
+    """
+
+    __tablename__ = "sage_entity_versions"
+    __table_args__ = (
+        UniqueConstraint("entity_type", "entity_id", "version",
+                         name="uq_sage_entity_version"),
+    )
+    id = Column(String(64), primary_key=True)
+    entity_type = Column(String(24), nullable=False, index=True)
+    entity_id = Column(String(64), nullable=False, index=True)
+    program_id = Column(String(64), nullable=False, index=True)
+    #: Store-assigned, monotonic from 1 per (entity_type, entity_id).  This is
+    #: the history's own counter, independent of any ``version`` field the
+    #: entity carries — the schema does not trust the caller to increment.
+    version = Column(Integer, nullable=False)
+    payload = Column(JSON, nullable=False)       # full snapshot at this version
+    content_hash = Column(String(64), nullable=False, index=True)
+    previous_hash = Column(String(64), nullable=True)
+    changed_fields = Column(JSON, nullable=False)  # top-level keys that differ
+    actor = Column(String(128), nullable=False)
+    created_at = Column(DateTime, nullable=False)
+
+
 class SageIdempotencyRow(Base):
     """Idempotency-key ledger for SAGE writes (architecture spec §14).
 
@@ -320,6 +359,11 @@ def engine():
     if _engine is None:
         _engine = create_engine(database_url(), future=True)
         _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
+        # Bulk UPDATE/DELETE bypasses mapper events, so the append-only guard
+        # for version history is installed on the sessionmaker itself (scoped
+        # here rather than on the global Session class so a module reload does
+        # not stack stale listeners).
+        event.listen(_SessionLocal, "do_orm_execute", _block_bulk_version_writes)
         Base.metadata.create_all(_engine)
     return _engine
 
@@ -689,6 +733,12 @@ def list_workers() -> list[dict]:
 #   version/id created by the runtime, never an in-place rewrite of history.
 # * Immutable facts with no state machine (decisions, evidence links) are
 #   inserted once via ``_sage_insert`` and fail loud on any duplicate id.
+#
+# On top of both, the four *versioned scientific entities* (programs,
+# hypotheses, plans, claims) additionally append an immutable snapshot to
+# ``sage_entity_versions`` on every substantive change (S-9).  The upsert row
+# is the current state; the version table is the history, and it is written by
+# ``_sage_merge`` itself so no caller can forget it.
 
 from forge_sage.claims import ClaimStatus as _ClaimStatus  # noqa: E402
 from forge_sage.statemachine import terminal_values as _terminal_values  # noqa: E402
@@ -708,6 +758,112 @@ class TerminalRecordError(RuntimeError):
     """Raised on any attempt to mutate a record already in a terminal state."""
 
 
+class VersionHistoryImmutable(RuntimeError):
+    """Raised on any attempt to update or delete a recorded entity version."""
+
+
+class UnknownVersionedEntity(ValueError):
+    """Raised when a read asks for an entity type that carries no history."""
+
+
+# ---------------------------------------------------- versioned entities (S-9)
+
+#: The scientific entities whose substance is history: every change to one of
+#: these is a fact about how the research evolved, so every change is kept.
+#: Runtime bookkeeping (research runs, model runs, tool calls) is already
+#: append-only or is a state machine over an immutable payload, so it is not
+#: duplicated here.
+SAGE_VERSIONED_ENTITY_TYPES = ("program", "hypothesis", "plan", "claim")
+
+#: Best-effort attribution for the version row.  Set by ``acting_as`` at the
+#: entry points that have an identity (HTTP handler, runtime state, admin
+#: decision); a write from anywhere else is honestly labelled unattributed
+#: rather than being guessed at.  Attribution is *metadata* — the history row
+#: itself is written whether or not anyone set this.
+_SAGE_ACTOR: ContextVar[str] = ContextVar("sage_actor", default="unattributed")
+
+
+@contextmanager
+def acting_as(actor: str):
+    """Label every version row written inside this block with ``actor``."""
+    token = _SAGE_ACTOR.set(actor[:128])
+    try:
+        yield
+    finally:
+        _SAGE_ACTOR.reset(token)
+
+
+def _changed_fields(before: dict | None, after: dict) -> list[str]:
+    """Top-level keys that differ — enough to diff without a second fetch."""
+    if before is None:
+        return sorted(after)
+    return sorted(k for k in set(before) | set(after)
+                  if before.get(k) != after.get(k))
+
+
+def _append_version(s: Session, entity_type: str, entity_id: str,
+                    program_id: str, payload: dict,
+                    previous_payload: dict | None) -> None:
+    """Append one immutable snapshot, unless nothing substantive changed.
+
+    A *substantive* change is a difference in the persisted payload.  An
+    identical re-save — which the runtime does routinely when it replays a step
+    after a restart — writes nothing, so resuming a run never inflates history.
+    """
+
+    import uuid
+
+    if previous_payload is not None and previous_payload == payload:
+        return
+    last = (s.query(SageEntityVersionRow)
+            .filter_by(entity_type=entity_type, entity_id=entity_id)
+            .order_by(SageEntityVersionRow.version.desc()).first())
+    if last is not None and last.content_hash == _content_hash(payload):
+        # The row was rolled back to a state already on record (or the current
+        # row was written before this table existed and matches the tip).  The
+        # tip already describes this content; adding a duplicate would claim a
+        # change that did not happen.
+        return
+    s.add(SageEntityVersionRow(
+        id=uuid.uuid4().hex,
+        entity_type=entity_type, entity_id=entity_id, program_id=program_id,
+        version=(last.version + 1) if last is not None else 1,
+        payload=payload,
+        content_hash=_content_hash(payload),
+        previous_hash=last.content_hash if last is not None else None,
+        changed_fields=_changed_fields(
+            previous_payload if last is not None else None, payload),
+        actor=_SAGE_ACTOR.get(),
+        created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+
+
+# Append-only, enforced rather than promised.  The mapper events below cover
+# the ORM flush path (``row.payload = ...; commit()``, ``s.delete(row)``);
+# ``_block_bulk_version_writes`` — installed on the sessionmaker in
+# ``engine()`` — covers bulk ``query.update()/delete()``, which bypasses
+# mappers.  All three fail loud: history is never silently left intact.
+
+@event.listens_for(SageEntityVersionRow, "before_update", propagate=True)
+def _block_version_update(mapper, connection, target) -> None:
+    raise VersionHistoryImmutable(
+        f"sage_entity_versions {target.id} is append-only; cannot be updated")
+
+
+@event.listens_for(SageEntityVersionRow, "before_delete", propagate=True)
+def _block_version_delete(mapper, connection, target) -> None:
+    raise VersionHistoryImmutable(
+        f"sage_entity_versions {target.id} is append-only; cannot be deleted")
+
+
+def _block_bulk_version_writes(orm_execute_state) -> None:
+    if not (orm_execute_state.is_update or orm_execute_state.is_delete):
+        return
+    if any(m.class_ is SageEntityVersionRow
+           for m in orm_execute_state.all_mappers):
+        raise VersionHistoryImmutable(
+            "sage_entity_versions is append-only; bulk update/delete refused")
+
+
 def _sage_terminal_map():
     return {
         SageProgramRow: _terminal_values(_ProgramStatus),
@@ -725,11 +881,30 @@ def _sage_terminal_map():
 _SAGE_TERMINAL = _sage_terminal_map()
 
 
+def _sage_versioned_types() -> dict:
+    return {
+        SageProgramRow: "program",
+        SageHypothesisRow: "hypothesis",
+        SagePlanRow: "plan",
+        SageClaimRow: "claim",
+    }
+
+
+_SAGE_VERSIONED = _sage_versioned_types()
+
+
 def _sage_merge(row_cls, entity, **columns) -> None:
-    """Upsert a stateful entity, refusing to mutate a terminal record."""
+    """Upsert a stateful entity, refusing to mutate a terminal record.
+
+    For the versioned scientific entities the prior payload is appended to
+    ``sage_entity_versions`` in the *same transaction* as the upsert, so the
+    current row and its history can never disagree: either both land or
+    neither does.
+    """
     terminal_vals = _SAGE_TERMINAL.get(row_cls, frozenset())
     new_status = columns.get("status") or columns.get("state")
     new_payload = _finite_json(entity.model_dump(mode="json"))
+    entity_type = _SAGE_VERSIONED.get(row_cls)
     with session() as s:
         existing = s.get(row_cls, entity.id)
         if existing is not None and new_status is not None:
@@ -740,6 +915,12 @@ def _sage_merge(row_cls, entity, **columns) -> None:
                         f"{row_cls.__tablename__} {entity.id} is terminal "
                         f"({prev!r}); refusing to mutate")
                 return  # identical terminal record — idempotent no-op
+        if entity_type is not None:
+            _append_version(
+                s, entity_type, entity.id,
+                getattr(entity, "program_id", None) or entity.id,
+                new_payload,
+                existing.payload if existing is not None else None)
         s.merge(row_cls(
             id=entity.id, payload=new_payload,
             created_at=entity.created_at.replace(tzinfo=None), **columns))
@@ -987,6 +1168,64 @@ def tool_calls_for_program(program_id: str, limit: int = 500) -> list[dict]:
         } for r in s.query(SageToolCallRow)
             .filter_by(program_id=program_id)
             .order_by(SageToolCallRow.created_at).limit(limit).all()]
+
+
+# ------------------------------------------------- version history (read-only)
+#
+# There is deliberately no update or delete counterpart in this module: the
+# only way history changes is by another version being appended.
+
+def _version_summary(row: SageEntityVersionRow) -> dict:
+    return {
+        "id": row.id, "entity_type": row.entity_type, "entity_id": row.entity_id,
+        "program_id": row.program_id, "version": row.version,
+        "content_hash": row.content_hash, "previous_hash": row.previous_hash,
+        "changed_fields": row.changed_fields, "actor": row.actor,
+        "created_at": row.created_at.isoformat(),
+    }
+
+
+def _require_entity_type(entity_type: str) -> str:
+    if entity_type not in SAGE_VERSIONED_ENTITY_TYPES:
+        raise UnknownVersionedEntity(
+            f"{entity_type!r} carries no version history; expected one of "
+            f"{', '.join(SAGE_VERSIONED_ENTITY_TYPES)}")
+    return entity_type
+
+
+def entity_versions(entity_type: str, entity_id: str,
+                    limit: int = 500) -> list[dict]:
+    """Every recorded version of one entity, oldest first (payloads omitted)."""
+    _require_entity_type(entity_type)
+    with session() as s:
+        return [_version_summary(r) for r in
+                s.query(SageEntityVersionRow)
+                .filter_by(entity_type=entity_type, entity_id=entity_id)
+                .order_by(SageEntityVersionRow.version).limit(limit).all()]
+
+
+def entity_version(entity_type: str, entity_id: str, version: int) -> dict | None:
+    """One version, with the full payload snapshot as it was at that version."""
+    _require_entity_type(entity_type)
+    with session() as s:
+        row = (s.query(SageEntityVersionRow)
+               .filter_by(entity_type=entity_type, entity_id=entity_id,
+                          version=version).one_or_none())
+        if row is None:
+            return None
+        return {**_version_summary(row), "payload": row.payload}
+
+
+def versions_for_program(program_id: str, entity_type: str | None = None,
+                         limit: int = 1000) -> list[dict]:
+    """The program's whole scientific history in the order it was written."""
+    with session() as s:
+        q = s.query(SageEntityVersionRow).filter_by(program_id=program_id)
+        if entity_type is not None:
+            q = q.filter_by(entity_type=_require_entity_type(entity_type))
+        return [_version_summary(r) for r in
+                q.order_by(SageEntityVersionRow.created_at,
+                           SageEntityVersionRow.version).limit(limit).all()]
 
 
 def search_sage_memory(program_id: str, query: str, limit: int = 20) -> list[dict]:

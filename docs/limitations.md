@@ -197,13 +197,38 @@ S1a. **Hosted provider is wired but unexercised against the live API.** The
 S1b. **Single-process gateway state.** The circuit breaker and provider cache
     are per-process; multi-worker deployments each track failures
     independently until the runtime phase centralizes reconciliation.
-S2. **Scientific history relies on runtime discipline, not schema.** Mutable
-    entities (programs, hypotheses, plans, claims) upsert by id; terminal
-    records are immutable (enforced in the store), but a non-terminal
-    *substance* change overwrites the row rather than writing an immutable
-    prior version. Dedicated `sage_*_versions` history tables (S-9) are future
-    work; until then "never rewrite history" is a runtime convention, not a
-    database guarantee.
+S2. **Scientific history is schema, not convention — against application
+    paths only.** (S-9, shipped.) Every substantive change to a research
+    program, hypothesis, plan, or claim appends an immutable snapshot to
+    `sage_entity_versions` in the *same transaction* as the upsert: the
+    current row is the state, the version table is the history. The write
+    happens inside `_sage_merge`, so no caller can forget it; identical
+    re-saves (the runtime replays steps on resume) append nothing; version
+    rows have no update or delete path in the store, and both the ORM flush
+    path and bulk `UPDATE`/`DELETE` raise `VersionHistoryImmutable`. Each row
+    carries a content hash chained to its predecessor's, so an excision or an
+    edit is detectable by reading the table alone.
+    What this does **not** guarantee: (a) the enforcement is at the
+    application/ORM layer — there are no database triggers, so anyone with
+    direct `psql`/`sqlite3` access can still `UPDATE` or `DELETE` version rows
+    (the hash chain makes that *detectable*, not *impossible*; tamper-evident
+    is not tamper-proof, and nothing is signed or externally witnessed);
+    (b) `changed_fields` compares only top-level payload keys, so a nested
+    change reports the containing key and a real diff needs both snapshots;
+    (c) only those four entities are versioned — critiques, approvals, and
+    contradictions remain state machines over an immutable payload, and
+    research/model runs, decisions, evidence links, and tool calls are already
+    append-only tables; (d) rows written before this revision were backfilled
+    as "version 1" describing their state at migration time, which is an
+    honest starting point, not recovered history; (e) two writers racing on
+    one entity collide on the `(entity_type, entity_id, version)` unique
+    constraint and one write fails loudly rather than serializing.
+S2b. **Version attribution is best-effort.** The `actor` column is set from a
+    context variable at the entry points that have an identity (HTTP handler,
+    loop state, admin decision). A write from anywhere else is recorded as
+    `unattributed`. The *row* is always written; only the label degrades. This
+    is provenance, not authentication — v0.x still has no HTTP auth (#13), so
+    `director:<name>` records the name the caller supplied.
 S3. **Spec modules `planner.py` / `critic.py` / `memory.py` are deferred.**
     Their logic depends on the model gateway and runtime and lands with
     S-1…S-4; the architecture file list (§5.1) names them ahead of code.

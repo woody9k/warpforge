@@ -154,6 +154,146 @@ def test_approval_and_critique_queries(store):
     assert store.critiques_for_target("plan1")[0]["severity"] == "veto"
 
 
+# --------------------------------------------------- versioned entities (S-9)
+
+def test_substantive_change_writes_exactly_one_version(store):
+    prog = _program()
+    with store.acting_as("director:ada"):
+        store.save_program(prog)
+    assert len(store.entity_versions("program", prog.id)) == 1
+
+    prog.description = "sharpened objective"
+    with store.acting_as("director:ada"):
+        store.save_program(prog)
+    versions = store.entity_versions("program", prog.id)
+    assert [v["version"] for v in versions] == [1, 2]
+    assert versions[1]["changed_fields"] == ["description"]
+    assert versions[1]["previous_hash"] == versions[0]["content_hash"]
+    assert versions[1]["actor"] == "director:ada"
+
+
+def test_identical_resave_writes_no_version(store):
+    """The runtime re-saves idempotently on resume; that is not history."""
+    prog = _program()
+    store.save_program(prog)
+    for _ in range(5):
+        store.save_program(prog)
+    assert len(store.entity_versions("program", prog.id)) == 1
+
+
+def test_version_rows_cannot_be_updated_or_deleted(store):
+    prog = _program()
+    store.save_program(prog)
+
+    with store.session() as s:
+        row = s.query(store.SageEntityVersionRow).one()
+        row.payload = {"statement": "history rewritten"}
+        with pytest.raises(store.VersionHistoryImmutable):
+            s.flush()
+        s.rollback()
+
+    with store.session() as s:
+        row = s.query(store.SageEntityVersionRow).one()
+        s.delete(row)
+        with pytest.raises(store.VersionHistoryImmutable):
+            s.flush()
+        s.rollback()
+
+    # Bulk statements bypass the mapper events, so they are blocked separately.
+    with store.session() as s:
+        with pytest.raises(store.VersionHistoryImmutable):
+            s.query(store.SageEntityVersionRow).delete()
+        s.rollback()
+    with store.session() as s:
+        with pytest.raises(store.VersionHistoryImmutable):
+            s.query(store.SageEntityVersionRow).update({"actor": "nobody"})
+        s.rollback()
+
+    # The original row survived every attempt, unchanged.
+    surviving = store.entity_version("program", prog.id, 1)
+    assert surviving["payload"]["name"] == prog.name
+    assert surviving["actor"] == "unattributed"
+
+
+def test_history_is_ordered_and_complete_across_mutations(store):
+    from forge_sage import Hypothesis
+    from forge_sage.states import HypothesisStatus
+    prog = _program()
+    store.save_program(prog)
+    hyp = Hypothesis(program_id=prog.id, statement="separation halves energy")
+    store.save_hypothesis(hyp)
+    for status in (HypothesisStatus.UNDER_REVIEW, HypothesisStatus.APPROVED,
+                   HypothesisStatus.TESTING, HypothesisStatus.SUPPORTED):
+        hyp.status = status
+        store.save_hypothesis(hyp)
+
+    versions = store.entity_versions("hypothesis", hyp.id)
+    assert [v["version"] for v in versions] == [1, 2, 3, 4, 5]
+    # Every link in the chain points at its predecessor's content.
+    assert versions[0]["previous_hash"] is None
+    for earlier, later in zip(versions, versions[1:]):
+        assert later["previous_hash"] == earlier["content_hash"]
+    # Each snapshot still reads back as the state at that moment.
+    statuses = [store.entity_version("hypothesis", hyp.id, v["version"])
+                ["payload"]["status"] for v in versions]
+    assert statuses == ["proposed", "under_review", "approved", "testing",
+                        "supported"]
+    # The program's history covers both entities, in the order written.
+    program_history = store.versions_for_program(prog.id)
+    assert [v["entity_type"] for v in program_history] == (
+        ["program"] + ["hypothesis"] * 5)
+    assert store.versions_for_program(prog.id, entity_type="hypothesis") == versions
+
+
+def test_terminal_immutability_still_raises_and_records_nothing(store):
+    """Version history is additional protection, not a replacement for it."""
+    from forge_sage import ProgramStatus
+    prog = _program()
+    store.save_program(prog)
+    prog.status = ProgramStatus.CANCELLED  # terminal
+    store.save_program(prog)
+    before = store.entity_versions("program", prog.id)
+    assert len(before) == 2
+
+    prog.description = "changed after cancel"
+    with pytest.raises(store.TerminalRecordError):
+        store.save_program(prog)
+    # The refused write left no trace: a rejected mutation is not history.
+    assert store.entity_versions("program", prog.id) == before
+
+
+def test_plan_and_claim_are_versioned_too(store):
+    from forge_sage import Claim, ClaimLevel, ExperimentPlan
+    from forge_sage.states import PlanStatus
+    prog = _program()
+    store.save_program(prog)
+    plan = ExperimentPlan(program_id=prog.id, hypothesis_id="h1",
+                          experiment_specs=[{"kind": "baseline"}])
+    store.save_plan(plan)
+    plan.status = PlanStatus.AWAITING_APPROVAL
+    store.save_plan(plan)
+    assert [v["version"] for v in store.entity_versions("plan", plan.id)] == [1, 2]
+
+    claim = Claim(program_id=prog.id, statement="NEC violated in bubble wall")
+    store.save_claim(claim)
+    claim.level = ClaimLevel.REPRODUCIBLE_OBSERVATION
+    store.save_claim(claim)
+    claim_versions = store.entity_versions("claim", claim.id)
+    assert claim_versions[1]["changed_fields"] == ["level"]
+    assert store.entity_version("claim", claim.id, 1)["payload"]["level"] == 1
+
+
+def test_unknown_entity_type_and_missing_version_fail_loud(store):
+    prog = _program()
+    store.save_program(prog)
+    with pytest.raises(store.UnknownVersionedEntity):
+        store.entity_versions("model_run", "whatever")
+    with pytest.raises(store.UnknownVersionedEntity):
+        store.entity_version("decision", "whatever", 1)
+    assert store.entity_version("program", prog.id, 99) is None
+    assert store.entity_versions("program", "no-such-id") == []
+
+
 def test_idempotency_ledger_returns_original(store):
     prog = _program()
     store.save_program(prog)

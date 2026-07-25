@@ -639,20 +639,24 @@ def advance(run: ResearchRun) -> dict:
         return {"run": run, "advanced": True, "waiting_for": None}
 
     handler = _HANDLERS[run.state]
-    try:
-        result = handler(run, program)
-    except (PolicyDenied, ToolExecutionError, sage_evidence.EvidenceError,
-            IllegalTransition, RuntimeError_, BudgetExceeded,
-            sage_gateway.GatewayError) as exc:
-        # Every classified failure becomes an explicit, persisted STOP with a
-        # reason — a domain/state inconsistency must never 500 the step
-        # endpoint or be swallowed by the reconciler.
-        result = (R.STOP, f"{type(exc).__name__}: {exc}")
-    if isinstance(result, str):  # blocked, waiting on something external
-        return {"run": run, "advanced": False, "waiting_for": result}
-    new_state, summary = result
-    stop_reason = summary if new_state in _OUTCOME_DECISIONS else None
-    run = _move(run, new_state, stop_reason)
-    if new_state in _OUTCOME_DECISIONS:
-        _decide(run, _OUTCOME_DECISIONS[new_state], summary, action=new_state.value)
+    # Every entity version this step appends is attributed to the loop state
+    # that caused it, so the history reads as "who changed this, and why now".
+    with store.acting_as(f"runtime:{run.state.value}"):
+        try:
+            result = handler(run, program)
+        except (PolicyDenied, ToolExecutionError, sage_evidence.EvidenceError,
+                IllegalTransition, RuntimeError_, BudgetExceeded,
+                sage_gateway.GatewayError) as exc:
+            # Every classified failure becomes an explicit, persisted STOP with
+            # a reason — a domain/state inconsistency must never 500 the step
+            # endpoint or be swallowed by the reconciler.
+            result = (R.STOP, f"{type(exc).__name__}: {exc}")
+        if isinstance(result, str):  # blocked, waiting on something external
+            return {"run": run, "advanced": False, "waiting_for": result}
+        new_state, summary = result
+        stop_reason = summary if new_state in _OUTCOME_DECISIONS else None
+        run = _move(run, new_state, stop_reason)
+        if new_state in _OUTCOME_DECISIONS:
+            _decide(run, _OUTCOME_DECISIONS[new_state], summary,
+                    action=new_state.value)
     return {"run": run, "advanced": True, "waiting_for": None}
