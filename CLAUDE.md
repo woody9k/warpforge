@@ -242,6 +242,23 @@ point at the gating list. That framing is explicitly out of scope.
 - `docker/requirements.txt` is a hand-maintained parallel to `pyproject.toml`.
   Optional extras are *not* installed unless listed there; `anthropic` is (the
   in-app credential screen needs it), `voyageai` and `mcp` deliberately are not.
+- **In compose, a bare `VAR:` is not the same as `VAR: ${VAR:-}`.** The second
+  always injects an *empty string*, and empty is not unset: an empty
+  `FORGE_SAGE_EMBEDDER` raises `EmbedderUnavailable`, and an empty
+  `FORGE_SAGE_CLAIM_*_S` raises "is not a number". Pass-through vars are bare
+  keys so compose omits them entirely when the host has not set them.
+- `docker compose up` has no `--build-arg`; build args go in the compose
+  file's `build.args`. `FORGE_SOURCE_COMMIT` is wired that way and stamped by
+  `forge-up.sh` — left at its `unknown` default it is still *truthy*, so
+  `provenance.source_commit()` short-circuits before its git fallback and
+  every bundle records `source_commit: unknown`.
+- Scripts that source `forge-common.sh` must set `set -euo pipefail` and
+  resolve `SCRIPT_PATH` with `readlink -f` **before** the source line, or a
+  failed source runs on unguarded in whatever directory the caller was in.
+- Never hardcode the compose project name. `COMPOSE_PROJECT_NAME` overrides
+  the file's `name:`, and a hardcoded guess made `forge-clean` tell an
+  operator to hand-delete an unrelated stack's volumes — including its CA key
+  and provider master key.
 - Verify Docker changes against Postgres, not just the SQLite test path. The
   suite runs on SQLite, so Postgres-only faults (JSON NaN rejection, migration
   ordering) are invisible to it.

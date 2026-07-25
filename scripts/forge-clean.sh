@@ -8,7 +8,11 @@
 #
 # This is irreversible. See the warning block below for exactly what is lost.
 
-source "$(dirname "${BASH_SOURCE[0]}")/forge-common.sh"
+# Fail fast, and resolve our own path (following symlinks) *before* sourcing —
+# a failed source must abort, not run on unguarded in an arbitrary directory.
+set -euo pipefail
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+source "$(dirname "$SCRIPT_PATH")/forge-common.sh"
 
 ASSUME_YES=0
 DROP_IMAGES=0
@@ -53,16 +57,21 @@ if [[ "$ASSUME_YES" -ne 1 ]]; then
   [[ "$reply" == "destroy" ]] || { echo "Aborted. Nothing was changed."; exit 1; }
 fi
 
-c_bold "Removing containers, network and volumes"
-docker compose down --volumes --remove-orphans
+PROJECT="$(compose_project)"
 
-if [[ "$DROP_IMAGES" -eq 1 ]]; then
-  c_bold "Removing locally built image"
-  docker image rm "${COMPOSE_PROJECT}-api" 2>/dev/null || c_dim "  (image not present)"
-fi
+c_bold "Removing containers, network and volumes for project '${PROJECT}'"
+# --rmi local covers every image compose built for this project, not just the
+# api one; compose builds a separate image per service.
+RMI=()
+[[ "$DROP_IMAGES" -eq 1 ]] && RMI=(--rmi local)
+docker compose down --volumes --remove-orphans "${RMI[@]}"
 
-# Confirm the volumes are actually gone rather than asserting it.
-remaining="$(docker volume ls --filter "name=${COMPOSE_PROJECT}_" --format '{{.Name}}')"
+
+
+# Confirm this project's volumes are actually gone rather than asserting it.
+# Scoped to PROJECT: naming volumes from an unrelated stack here once told an
+# operator to delete another project's CA key and provider master key by hand.
+remaining="$(project_volumes "$PROJECT")"
 if [[ -n "$remaining" ]]; then
   c_red "These volumes still exist — remove them manually:"
   printf '  %s\n' $remaining

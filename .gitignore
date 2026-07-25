@@ -11,3 +11,9 @@ experiments/*
 .pytest_cache/
 dist/
 build/
+
+# Compose reads .env automatically, and docker-compose.yml points operators at
+# it for ANTHROPIC_API_KEY. Never let that be committable.
+.env
+.env.*
+!.env.example

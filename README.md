@@ -155,7 +155,11 @@ lives here, and you need both. See `docs/admin-guide.md` for backup guidance.
 
 By default SAGE runs on the deterministic mock provider, so the stack comes up
 with no API key and no network egress. Select a real provider with
-`FORGE_SAGE_PROVIDER`, or store a key on the SAGE admin screen.
+`FORGE_SAGE_PROVIDER`, or store a key on the SAGE admin screen. The image
+ships the `anthropic` SDK so a stored key has a client to use — but note that
+neither HTTP provider has yet been exercised against a live endpoint
+(`docs/limitations.md` S1a/S1c), and the built-in provider test only
+*constructs* the provider, it does not call the API.
 
 ## Quick start (local, no Docker)
 

@@ -5,7 +5,17 @@
 #
 #   scripts/forge-status.sh
 
-source "$(dirname "${BASH_SOURCE[0]}")/forge-common.sh"
+# Fail fast, and resolve our own path (following symlinks) *before* sourcing —
+# a failed source must abort, not run on unguarded in an arbitrary directory.
+set -euo pipefail
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+source "$(dirname "$SCRIPT_PATH")/forge-common.sh"
+
+case "${1:-}" in
+  -h|--help) usage "$0"; exit 0 ;;
+  "") ;;
+  *) die "unknown argument: $1" ;;
+esac
 
 require_docker
 
@@ -31,5 +41,5 @@ while read -r vol; do
   [[ -z "$vol" ]] && continue
   found=1
   printf '  %-32s %s\n' "$vol" "$(docker volume inspect "$vol" --format '{{.Mountpoint}}' 2>/dev/null)"
-done < <(docker volume ls --filter "name=${COMPOSE_PROJECT}_" --format '{{.Name}}')
+done < <(project_volumes "$(compose_project)")
 [[ "$found" -eq 1 ]] || c_dim "  none — no data has been persisted yet"

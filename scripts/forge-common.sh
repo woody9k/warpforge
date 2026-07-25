@@ -1,18 +1,36 @@
 # Shared helpers for the forge-{up,down,clean,status} scripts.
 # Sourced, not executed.
+#
+# Each caller sets `set -euo pipefail` and resolves SCRIPT_PATH *before*
+# sourcing this file, so a failed source aborts immediately instead of running
+# on with none of these helpers defined and no controlled working directory.
 
-set -euo pipefail
-
-# Repo root, regardless of where the caller invoked us from.
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Repo root, resolving symlinks so `~/bin/forge-up -> repo/scripts/forge-up.sh`
+# still finds its siblings.
+REPO_ROOT="$(cd "$(dirname "$(dirname "$SCRIPT_PATH")")" && pwd)"
 cd "$REPO_ROOT"
 
 FORGE_PORT="${FORGE_PORT:-8000}"
 export FORGE_PORT
 
-# Compose project name — must match `name:` in docker-compose.yml so that
-# `docker volume ls` filters below find the right volumes.
-COMPOSE_PROJECT="metric-forge"
+# The effective compose project name. COMPOSE_PROJECT_NAME overrides the `name:`
+# key in docker-compose.yml, so asking compose is the only way to get this
+# right. A hardcoded guess makes forge-down and forge-status describe some
+# *other* stack's volumes as "preserved", and made forge-clean instruct the
+# operator to hand-delete volumes it had no business naming.
+compose_project() {
+  local name
+  name="$(docker compose config --format json 2>/dev/null \
+          | python3 -c 'import sys,json;print(json.load(sys.stdin).get("name",""))' \
+          2>/dev/null)" || name=""
+  printf '%s' "${name:-${COMPOSE_PROJECT_NAME:-metric-forge}}"
+}
+
+# Volumes belonging to this project. `docker volume ls --filter name=` is a
+# substring match, so anchor the prefix explicitly.
+project_volumes() {
+  docker volume ls --format '{{.Name}}' | grep -E "^$1_" || true
+}
 
 # Colour only when stdout is a terminal, so piping to a log stays readable.
 if [[ -t 1 ]]; then
@@ -29,9 +47,10 @@ c_dim()   { printf '%s%s%s\n' "$_DIM"   "$*" "$_OFF"; }
 die() { c_red "error: $*" >&2; exit 1; }
 
 # Print the script's leading comment block (everything after the shebang, up to
-# the first non-comment line) as help text.
+# the first non-comment line) as help text. Uses the resolved absolute path:
+# by now we have cd'd to the repo root, so a relative $0 no longer opens.
 usage() {
-  awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$1"
+  awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$SCRIPT_PATH"
 }
 
 require_docker() {
@@ -63,11 +82,28 @@ api_health_code() {
   printf '%s' "${code:-000}"
 }
 
-# Poll until the API answers 200, or give up. Returns non-zero on timeout.
+# The health endpoint deliberately answers 200 with {"status": "degraded"} when
+# the database is unreachable, so a probe can tell "misconfigured" from "dead".
+# Checking only the status code would therefore call a database-less stack
+# healthy — read the body.
+api_health_status() {
+  local body
+  body="$(curl -fsS "http://localhost:${FORGE_PORT}/api/v1/health" 2>/dev/null)" || {
+    printf 'unreachable'; return 0
+  }
+  printf '%s' "$body" \
+    | python3 -c 'import sys,json;print(json.load(sys.stdin).get("status","unknown"))' \
+    2>/dev/null || printf 'unparseable'
+}
+
+# Poll until the API reports status "ok". Returns non-zero on timeout and sets
+# FORGE_LAST_STATUS so the caller can report what it actually saw.
 wait_for_health() {
   local timeout="${1:-120}" i
+  FORGE_LAST_STATUS=unreachable
   for ((i = 1; i <= timeout; i++)); do
-    [[ "$(api_health_code)" == "200" ]] && return 0
+    FORGE_LAST_STATUS="$(api_health_status)"
+    [[ "$FORGE_LAST_STATUS" == "ok" ]] && return 0
     sleep 1
   done
   return 1

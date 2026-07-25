@@ -8,7 +8,11 @@
 # Your database, experiment bundles, fabric CA key and stored SAGE provider
 # credentials all survive. `scripts/forge-up.sh` brings everything back.
 
-source "$(dirname "${BASH_SOURCE[0]}")/forge-common.sh"
+# Fail fast, and resolve our own path (following symlinks) *before* sourcing —
+# a failed source must abort, not run on unguarded in an arbitrary directory.
+set -euo pipefail
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+source "$(dirname "$SCRIPT_PATH")/forge-common.sh"
 
 case "${1:-}" in
   -h|--help) usage "$0"; exit 0 ;;
@@ -22,6 +26,5 @@ c_bold "Stopping Warp Forge"
 docker compose down
 
 c_green "Stopped. Data preserved:"
-docker volume ls --filter "name=${COMPOSE_PROJECT}_" --format '{{.Name}}' \
-  | sed 's/^/  /' || true
+project_volumes "$(compose_project)" | sed 's/^/  /' 
 c_dim "Restart with: scripts/forge-up.sh"
