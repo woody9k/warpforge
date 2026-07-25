@@ -96,6 +96,30 @@ Single-host (the default compose stack), small lab (coordinator + enrolled
 workers behind a TLS-terminating reverse proxy), storage node, verification
 host — described in `docs/fabric-runbook.md` § *Deployment profiles*.
 
+### 1.5 Lifecycle helpers
+
+Four scripts wrap the compose lifecycle. Prefer them over raw `docker compose`:
+they derive the compose project name rather than assuming it, so they cannot
+describe or act on another stack's volumes.
+
+| command | effect |
+|---|---|
+| `scripts/forge-up.sh` | start; waits until the API reports `status: "ok"` (not merely HTTP 200 — see §6) and prints the URLs. `--build` rebuilds and stamps the image with the current commit |
+| `scripts/forge-down.sh` | stop. Containers and the network go; **all three volumes stay** |
+| `scripts/forge-clean.sh` | stop and **destroy the volumes**. Requires typing `destroy`; `--yes` for automation, `--images` also removes built images |
+| `scripts/forge-status.sh` | container states, the health body, and each volume's location on disk |
+
+`FORGE_PORT` moves the published port; `forge-up.sh` refuses to start if that
+port is held by something that is not this stack.
+
+Build the image through `forge-up.sh --build` rather than `docker compose
+build` where you can: the helper passes the current commit as the
+`FORGE_SOURCE_COMMIT` build arg. Without it the image keeps the Dockerfile's
+`unknown` default, and because that value is truthy `provenance.source_commit()`
+never reaches its git fallback — so every bundle the stack writes records
+`source_commit: unknown`, which is exactly the provenance those bundles exist
+to carry.
+
 ---
 
 ## 2. Configuration reference
@@ -234,12 +258,17 @@ Rules that matter more than the commands:
   `POST /api/v1/sage-admin/providers/{provider}/test` should still succeed for
   any provider whose credential was stored rather than env-supplied.
 
-> **Compose caveat, verified against `docker-compose.yml`:** only `pgdata` and
-> `experiments` are named volumes. `FORGE_DATA_DIR` is `/data/fabric` inside
-> the image's writable layer, so **`docker compose down` (or any container
-> recreation) destroys the CA key and the provider master key.** Until a volume
-> is added for it, mount one yourself or copy the three files out before
-> recreating containers. This is a real gap, not a documentation nuance.
+> **This used to be a live data-loss bug, fixed in #20.** Compose mounted only
+> `pgdata` and `experiments`, leaving `FORGE_DATA_DIR` (`/data/fabric`) on the
+> image's writable layer — so any container recreation destroyed the fabric CA
+> key and the SAGE provider master key, and because the credential ciphertext
+> lives in Postgres and *survived*, stored keys became permanently
+> undecryptable. There is now a third named volume, `forgedata`, and the
+> round-trip is verified: a credential stored, every container destroyed, and
+> the same value decrypted afterwards.
+>
+> The consequence still matters for *your* backups: `forgedata` is the volume
+> whose loss cannot be recovered from, because nothing else holds that key.
 
 ---
 
@@ -455,7 +484,7 @@ externally witnessed (limitations S2).
 | `GET /api/v1/health` itself returns 500 | `EXPERIMENTS_DIR` cannot be created (permissions, read-only mount) | fix the mount; §3.2 |
 | `POST /api/v1/experiments` returns 202 but the experiment stays `queued` | no Celery worker consuming, or Redis unreachable | check the `worker-symbolic` container's logs (`/api/v1/queue-workers` is only populated once a worker has executed a task, so an empty list is not proof of anything); for a no-broker run use `FORGE_EAGER=1` |
 | bundle/CA writes fail with permission errors in Docker | named volumes inherit ownership from the image path; `/data` must be writable by the non-root `forge` user | the Dockerfile `chown`s `/data`; a hand-mounted volume needs the same |
-| `docker compose up` fails to bind port 8000 | host port already taken | `FORGE_PORT=8100 docker compose up` |
+| `docker compose up` fails to bind port 8000 | host port already taken | `FORGE_PORT=8100 scripts/forge-up.sh` (the helper detects this before touching compose) |
 | agents authenticate fine, then fail after a redeploy | `FORGE_DATA_DIR` was not persisted, so the CA changed | §3.3 — restore the CA key, or re-enroll every host |
 | `timestamp outside window` / auth failures on the agent API | clock skew beyond the ±120 s signature window | run NTP everywhere; persistent `clock_skew_estimate_s` warnings in heartbeats are the early sign |
 | a host goes `suspect` and its work is retried elsewhere | 3 missed heartbeats (15 s each) | expected behaviour; the returning host must re-heartbeat and re-validate expired capabilities |

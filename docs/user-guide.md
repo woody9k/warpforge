@@ -57,8 +57,13 @@ Two ways in. Both are covered in more detail in `README.md` and
 **Docker (full stack — Postgres, Redis, Celery workers, API, UI):**
 
 ```bash
-docker compose up --build      # FORGE_PORT=8100 docker compose up  if 8000 is taken
+scripts/forge-up.sh            # FORGE_PORT=8100 scripts/forge-up.sh  if 8000 is taken
 ```
+
+`scripts/forge-down.sh` stops it and keeps your data; `scripts/forge-clean.sh`
+destroys the volumes. Raw `docker compose up` still works, but the helper
+waits for the API to actually report healthy and stamps the build with the
+commit it came from, which is what makes bundle provenance meaningful.
 
 **Local, no broker.** `FORGE_EAGER=1` runs work synchronously in the API
 process — no Redis, no Postgres, everything in SQLite. This is the mode used
