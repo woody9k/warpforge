@@ -196,6 +196,12 @@ class ProviderResponse:
     prompt_tokens: int
     completion_tokens: int
     cost_usd: float
+    #: How the answer was obtained, when that differs from the normal path
+    #: (e.g. the server rejected constrained JSON, or reported no usage).
+    #: Structured operational metadata — it is merged into ``ModelRun.routing``
+    #: and must never be folded into ``model_version``, which is provenance
+    #: consumed by quorum participant records and the model-run views.
+    notes: tuple[str, ...] = ()
 
 
 class ModelProvider(Protocol):
@@ -757,11 +763,12 @@ class LocalOpenAIProvider:
         served = str(payload.get("model") or self.model)
         return ProviderResponse(
             raw_text=text, provider=self.name, model=self.model,
-            # The only per-run field free enough to carry "how this answer was
-            # obtained".  ModelRun is immutable once terminal and has no notes
-            # column, so a degradation that is not recorded here is not
-            # recorded at all.
-            model_version=served if not notes else f"{served} [{'; '.join(notes)}]",
+            # Provenance stays exactly what the server reported.  Degradation
+            # notes travel in `notes` and land in ModelRun.routing, so a
+            # quorum participant record and the model-run view keep showing a
+            # clean version string.
+            model_version=served,
+            notes=tuple(notes),
             prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
             # Local inference has no per-token price.  Tokens above are still
             # charged, so budgets and loop caps behave identically.
@@ -1273,6 +1280,11 @@ def _invoke_single(program: ResearchProgram, role: Role, context: dict,
     # Provenance is what actually served the call, not what we asked for.
     run.model = response.model
     run.model_version = response.model_version
+    if response.notes:
+        # Operational metadata about *how* the answer was obtained, kept out of
+        # the provenance fields.  `routing` is the free-form per-run dict, so
+        # this needs no schema change and stays queryable as structure.
+        run.routing = {**run.routing, "provider_notes": list(response.notes)}
     run.prompt_tokens = response.prompt_tokens
     run.completion_tokens = response.completion_tokens
     run.cost_usd = response.cost_usd
