@@ -1,0 +1,102 @@
+# SAGE runbook (v0.4)
+
+Operations guide for the SAGE research-orchestration layer. Deployment truths
+of the platform apply unchanged: no HTTP auth (bind to localhost, limitations
+#13), SQLite for dev / Postgres in compose, `FORGE_EAGER=1` for synchronous
+no-broker runs.
+
+## Enable / configure
+
+SAGE is additive and always mounted; with no programs it does nothing.
+
+| env | meaning |
+|---|---|
+| `FORGE_SAGE_PROVIDER` | model provider; default and only shipped value `mock` |
+| `FORGE_SAGE_MOCK_SCRIPT` | JSON file scripting mock responses (tests/demos) |
+
+There are no SAGE credentials in v0.1 (mock only). Unknown provider names
+fail loud at first use.
+
+## Disable procedure
+
+1. Pause or stop every active program (each is immediate for its runs):
+
+```bash
+curl -X POST localhost:8000/api/v1/sage-admin/programs/<id>/pause \
+  -H 'content-type: application/json' \
+  -d '{"decision":"approve","decided_by":"director"}'
+```
+
+2. To hard-disable the surface entirely, remove the two `include_router`
+   lines for `sage_router` / `sage_admin_router` in `apps/api/main.py` and
+   restart. Persisted records remain intact and auditable; nothing else in
+   the platform depends on them.
+
+## Director workflow (the two human gates)
+
+```bash
+# 1. create + activate a program (research surface + admin surface)
+curl -X POST localhost:8000/api/v1/sage/programs -H 'x-idempotency-key: p1' \
+  -H 'content-type: application/json' -d '{"name":"…","objective":"…",
+  "autonomy_level":1,"allowed_matter_versions":["<config-id>"],
+  "allowed_mutation_operators":["alter_separation"]}'
+curl -X POST localhost:8000/api/v1/sage-admin/programs/<id>/activate \
+  -H 'content-type: application/json' \
+  -d '{"decision":"approve","decided_by":"director"}'
+
+# 2. start an iteration and step it; it will block at each human gate
+curl -X POST localhost:8000/api/v1/sage/programs/<id>/runs -H 'x-idempotency-key: r1'
+curl -X POST localhost:8000/api/v1/sage/runs/<run-id>/step
+
+# 3. gate 1 — hypothesis review
+curl -X POST localhost:8000/api/v1/sage-admin/hypotheses/<hyp-id>/review …
+
+# 4. gate 2 — plan approval (check the plan hash you are approving!)
+curl localhost:8000/api/v1/sage-admin/approvals
+curl -X POST localhost:8000/api/v1/sage-admin/approvals/<id>/decide …
+```
+
+A 409 on decide means the plan changed after the approval was requested —
+inspect the new plan and expect a fresh approval request. Never work around
+it.
+
+## Restart / recovery
+
+On any restart, run one sweep (idempotent; also callable any time):
+
+```bash
+curl -X POST localhost:8000/api/v1/sage-admin/reconcile
+```
+
+It expires overdue approvals and re-drives every non-terminal run from its
+persisted state. Duplicate submissions cannot occur (ledger-guarded); each
+run reports `waiting_for` or its terminal `stop_reason`.
+
+## Audit reads
+
+Everything is inspectable per program under `/api/v1/sage/programs/<id>/…`:
+`decisions` (content-hashed trail), `model-runs` (provider/version/prompt-
+hash/tokens/cost), `tool-calls` (every attempt incl. denials), `plans`,
+`claims` (+ `/api/v1/sage/claims/<id>` for verified evidence and unmet
+promotion requirements), `critiques`, `approvals`, `budget`, `runs`.
+
+## Demo
+
+```bash
+FORGE_EAGER=1 .venv/bin/python scripts/run_sage_demo.py
+```
+
+Runs the full vertical slice on the mock model against a temp database and
+prints the audit trail (decisions, critiques, claim, evidence, bundles).
+
+## Troubleshooting
+
+| symptom | meaning / action |
+|---|---|
+| step returns `waiting_for: hypothesis_approval` | gate 1 — review the hypothesis |
+| step returns `waiting_for: human_approval` | gate 2 — decide the pending approval |
+| step returns `waiting_for: program_resumed` | program paused — resume via admin |
+| run stops `policy denied …` | autonomy/allowlist refused an action; see `tool-calls` for the audited decision |
+| run stops `evidence verification failed …` | a bundle failed re-verification — treat as an integrity incident, inspect the bundle on disk |
+| 429 on propose | model-token budget exhausted; raise limits on a *new* program version or accept the stop |
+| 503 `circuit open` | provider failing repeatedly; fix the provider, restart (or `reset_circuit()`), reconcile |

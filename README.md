@@ -92,6 +92,28 @@ hint on macOS, a Scheduled Task on Windows) so the agent survives reboots.
 python scripts/run_fabric_demo.py   # §36 heterogeneous small-lab demonstration
 ```
 
+## SAGE (v0.4)
+
+SAGE (Scientific Agentic Guidance and Experimentation) is a bounded,
+auditable AI research orchestrator layered on top: it proposes falsifiable
+hypotheses, designs baseline-plus-mutation experiment plans, and interprets
+validated results — while Warp Forge remains the sole authority on validity.
+Every iteration passes two human gates (hypothesis review, hash-bound plan
+approval), every model call and tool attempt is audited, claims are enforced
+against a 6-level evidence ladder in code, and evidence is re-verified
+artifact-by-artifact before a claim can cite it. v0.1 ships with a
+deterministic mock model provider (no keys, CI-runnable) and can produce
+level-1 observations only.
+
+SAGE is **not** an autonomous physicist or a discovery engine, and it cannot
+open the campaign-search gates. See
+[docs/sage-design.md](docs/sage-design.md) and the honest S-entries in
+[docs/limitations.md](docs/limitations.md).
+
+```bash
+FORGE_EAGER=1 python scripts/run_sage_demo.py   # the full governed loop, narrated
+```
+
 ## Quick start (Docker)
 
 ```bash

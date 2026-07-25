@@ -171,6 +171,21 @@ reserves), capability/architecture/resource filtering, placement ranking
 concurrency limits, deterministic tie-break, lease-expiry sweep, and retry
 host-exclusion — all covered in `test_fabric_scheduler.py`.
 
+## 8. SAGE (v0.4)
+
+SAGE adds no physics, so its validation is *behavioral*: the acceptance-plan
+§16 vertical slice runs end-to-end in CI on the deterministic mock model —
+program → planner hypothesis → human review → baseline+mutation plan →
+skeptic critique → hash-bound human approval → exactly two Casimir funnel
+analyses through the real `analyze_and_bundle` path → per-artifact checksum
+re-verification → analyst comparison → skeptic challenge → evidence-linked
+level-1 claim → archivist summary → restart/replay with zero duplication
+(`test_sage_slice.py`). Security posture is fixture-tested: prompt-injection
+inertness, prohibited-tool denial + audit, no self-approval path,
+evidence-tampering detection (`test_sage_api.py`, `test_sage_gateway.py`,
+`test_sage_evidence.py`). The physics inside the slice is exactly the v0.2
+Casimir path validated in §6 — SAGE consumes it; it does not re-derive it.
+
 ## Known validation gaps
 
 Honest gaps, tracked in [limitations.md](limitations.md): no independent
