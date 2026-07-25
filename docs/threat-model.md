@@ -122,10 +122,13 @@ coordinator.
 | malformed / oversized model output | schema-or-failed-run per role; oversize rejected before parsing; failures are terminal, immutable ModelRuns |
 | provider compromise / outage | circuit breaker fails loud (a content refusal is rejected without tripping it — the provider is healthy); the default `mock` provider needs no credential; the hosted `anthropic` provider's credential is resolved by the SDK inside the provider constructor and never enters context, records, or responses, and provider error text is scrubbed of credential values before it is persisted (tested) |
 | audit tampering | decisions/evidence/tool-calls are append-only; terminal records immutable at the store layer; decision records content-hashed |
+| duplicate submission / repeated model spend (retry storm, double-click, two schedulers) | the idempotency ledger row is a *claim*: reserve-first still writes the object id before the side effect, and a `holder`/`claimed_at` lease makes a simultaneous duplicate wait for the in-flight request and replay it rather than invoke the model again; a waiter that outlasts its budget fails loud (409) instead of duplicating; takeover of an expired lease is a compare-and-swap that never changes the reserved `object_id` |
 
-Residual (documented in limitations): concurrent duplicate-key requests can
-double-spend one model call (single final object guaranteed); no HTTP auth on
-the admin surface — same localhost-only deployment stance as the rest of the
+Residual (documented in limitations): a *crashed* holder blocks its
+idempotency key until the lease expires (`FORGE_SAGE_CLAIM_LEASE_S`, default
+900 s) — a self-inflicted denial of service on one key, bounded and
+recoverable, never a lost or duplicated object (S1d); no HTTP auth on the
+admin surface — same localhost-only deployment stance as the rest of the
 platform (#13).
 
 ## Explicitly out of scope for v0.3 (tracked in backlog)

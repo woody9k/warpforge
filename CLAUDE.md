@@ -84,7 +84,10 @@ output), `FORGE_DATA_DIR` (fabric CA key + artifact secret + staging),
 spine) or `anthropic`), `FORGE_SAGE_MODEL` (hosted model id, default
 `claude-opus-5`; must be present in `MODEL_PRICES_USD_PER_MTOK`),
 `ANTHROPIC_API_KEY` (read by the SDK only, never logged or persisted),
-`FORGE_SAGE_MOCK_SCRIPT` (JSON file scripting mock responses in tests).
+`FORGE_SAGE_MOCK_SCRIPT` (JSON file scripting mock responses in tests),
+`FORGE_SAGE_CLAIM_LEASE_S` / `FORGE_SAGE_CLAIM_WAIT_S` /
+`FORGE_SAGE_CLAIM_POLL_S` (idempotency-claim lease, wait budget, poll
+interval — defaults 900 / 30 / 0.05 s; see `docs/sage-design.md` §7).
 
 The `anthropic` provider needs the optional extra: `.venv/bin/pip install
 -e ".[llm]"`. It is deliberately not installed in the test environment — the

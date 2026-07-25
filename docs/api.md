@@ -75,15 +75,20 @@ admin authority. Full wire contract in docs/fabric-protocol.md.
 ## SAGE endpoints (v0.4, copilot phase)
 
 All writes require an `x-idempotency-key` header; a duplicate key replays the
-original object without re-invoking the model. Policy denials return 403 with
-the full auditable decision. This surface carries research identity only — no
-approval or admin action is reachable from it.
+original object without re-invoking the model. That holds under genuine
+concurrency, not just on retry: the ledger row is a *claim*, so a simultaneous
+duplicate waits for the in-flight request and replays its result. A duplicate
+that is still waiting after `FORGE_SAGE_CLAIM_WAIT_S` (default 30 s) returns
+**409** naming the reserved object id — retrying with the same key converges on
+it. Policy denials return 403 with the full auditable decision. This surface
+carries research identity only — no approval or admin action is reachable from
+it.
 
 | method | path | purpose |
 |---|---|---|
 | POST | `/api/v1/sage/programs` | create research program (idempotent) |
 | GET | `/api/v1/sage/programs[/{id}]` | list / inspect programs |
-| POST | `/api/v1/sage/programs/{id}/propose-hypothesis` | run the planner via the model gateway; persists Hypothesis + ModelRun + DecisionRecord (idempotent; 429 on budget exhaustion, 502 with the persisted run id on model failure) |
+| POST | `/api/v1/sage/programs/{id}/propose-hypothesis` | run the planner via the model gateway; persists Hypothesis + ModelRun + DecisionRecord (idempotent; 409 when an identical request is still in flight, 429 on budget exhaustion, 502 with the persisted run id on model failure) |
 | GET | `/api/v1/sage/programs/{id}/hypotheses` | hypotheses for a program |
 | GET | `/api/v1/sage/programs/{id}/model-runs` | model-invocation provenance (provider, model version, prompt hash, tokens, cost, latency, status) |
 | GET | `/api/v1/sage/programs/{id}/decisions` | append-only, content-hashed decision trail |
@@ -194,7 +199,7 @@ hypothesis review, or reconcile.
 |---|---|---|
 | `warp_forge.metrics.list` \| `.get` | `list_metrics` \| `get_metric` | available |
 | `warp_forge.experiments.get` \| `.results` \| `.validations` \| `.compare` | matching read tools | available |
-| `warp_forge.experiments.create` | `submit_geometry_experiment` | **fails loud** (not wired) |
+| `warp_forge.experiments.create` | `submit_geometry_experiment` | available (reserve-first; metric allowlist by content hash, fails closed). Accepts `metric_hash` or `metric_name`, `parameters`/`parameter_values`, optional `grid`, `energy_conditions`, `seed`, `experiment_id`. The tool's own MCP *description* still says "not wired" — stale text, tracked in limitations S1c. |
 | `warp_forge.matter.configurations.mutate` \| `.simulate` | `mutate_matter_configuration` \| `submit_matter_analysis` | available (reserve-first) |
 | `warp_forge.matter.configurations.create` | `create_matter_configuration` | **fails loud** (not wired) |
 | `warp_forge.workers.capabilities` | `list_worker_capabilities` | available |

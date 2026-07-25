@@ -132,18 +132,29 @@ def propose_hypothesis(program_id: str,
     key = _require_key(x_idempotency_key)
     program = _load_program(program_id)
 
-    # Reserve the idempotency key *before* any model budget is spent.  The
-    # ledger maps the key to the hypothesis id that this request will create;
-    # a duplicate key either replays the finished hypothesis or — if a prior
-    # attempt crashed between reserving and creating — completes it under the
-    # same reserved id, so duplicates can never double-spend into two objects.
-    reserved_id = new_id()
-    effective_id = store.record_idempotent(program.id, key, "hypothesis", reserved_id)
-    if effective_id != reserved_id:
-        finished = store.load_hypothesis(effective_id)
-        if finished is not None:
-            return {"hypothesis": finished, "replayed": True}
-        reserved_id = effective_id  # crashed attempt — complete it idempotently
+    # Reserve the idempotency key *before* any model budget is spent, and hold
+    # the reservation for the whole request.  The ledger maps the key to the
+    # hypothesis id this request will create; a duplicate key either replays
+    # the finished hypothesis or — if a prior attempt crashed between reserving
+    # and creating — completes it under the same reserved id.  Holding the
+    # claim is what stops two *simultaneous* duplicates from each invoking the
+    # model (limitations S1d): the second waits for the first and replays it.
+    try:
+        with store.idempotent_claim(program.id, key, "hypothesis", new_id()) as claim:
+            return _propose_hypothesis_held(program, key, claim.object_id)
+    except store.IdempotencyClaimBusy as exc:
+        # Fail loud rather than duplicate the spend; the id is already reserved,
+        # so retrying with the same key converges on the same hypothesis.
+        raise HTTPException(409, str(exc)) from exc
+
+
+def _propose_hypothesis_held(program: ResearchProgram, key: str,
+                             reserved_id: str) -> dict:
+    """The body of ``propose_hypothesis``, run while holding the ledger claim."""
+
+    finished = store.load_hypothesis(reserved_id)
+    if finished is not None:
+        return {"hypothesis": finished, "replayed": True}
 
     # Authorize the eventual write before invoking the model at all.
     decision = authorize(program, Role.PLANNER, "create_hypothesis")

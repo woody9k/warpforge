@@ -21,6 +21,15 @@ SAGE is additive and always mounted; with no programs it does nothing.
 | `FORGE_SAGE_EMBEDDER` | research-memory embedder: `local` (default, keyless) or `voyage` |
 | `FORGE_SAGE_EMBED_MODEL` | embedding model id; **required** for `voyage`, no default |
 | `VOYAGE_API_KEY` | credential for `voyage`; read by the SDK only |
+| `FORGE_SAGE_CLAIM_LEASE_S` | how long a crashed holder blocks its idempotency key before takeover; default `900` |
+| `FORGE_SAGE_CLAIM_WAIT_S` | how long a duplicate request waits for an in-flight one before returning 409; default `30` |
+| `FORGE_SAGE_CLAIM_POLL_S` | poll interval while waiting; default `0.05` |
+
+Raise `FORGE_SAGE_CLAIM_LEASE_S` if a single held operation can legitimately
+run longer than 15 minutes (an eager geometry experiment on a warp metric,
+for example). Lowering it only makes takeover of a crashed holder faster —
+takeover never changes which object the key maps to, so an over-eager
+takeover costs duplicated work, never a duplicated artifact.
 
 The default deployment needs no credentials. Selecting `anthropic` requires
 the optional extra (`pip install -e ".[llm]"`) **and** a credential; a missing

@@ -405,7 +405,6 @@ def test_unimplemented_spec_tools_fail_loud_and_are_audited(env):
     program = _create_program(server)["program"]
     _activate(client, program["id"])  # reach the impl check, not the status gate
     unimplemented = {
-        "warp_forge.experiments.create": "submit_geometry_experiment",
         "warp_forge.matter.configurations.create": "create_matter_configuration",
         "warp_forge.research.plans.create": "create_experiment_plan",
         "warp_forge.research.claims.create": "create_claim",
@@ -420,6 +419,32 @@ def test_unimplemented_spec_tools_fail_loud_and_are_audited(env):
     rows = {r["tool"]: r for r in _tool_calls(client, program["id"])}
     for registry_name in unimplemented.values():
         assert rows[registry_name]["detail"]["outcome"] == "unavailable"
+
+
+def test_geometry_submission_is_wired_and_fails_closed(env):
+    """``submit_geometry_experiment`` runs now — behind the metric allowlist.
+
+    The program below allowlists no metric, so a real, valid metric hash is
+    still refused: an empty allowlist permits nothing.
+    """
+    client, _ = env
+    server = _server()
+    from apps.mcp._core import McpToolError
+
+    program = _create_program(server)["program"]
+    _activate(client, program["id"])
+    metrics = server.dispatch_tool("warp_forge.metrics.list",
+                                   {"program_id": program["id"]})["metrics"]
+    minkowski = next(m for m in metrics if m["name"] == "minkowski")
+    assert minkowski["allowed"] is False
+
+    with pytest.raises(McpToolError) as exc:
+        server.dispatch_tool("warp_forge.experiments.create",
+                             {"program_id": program["id"],
+                              "metric_hash": minkowski["hash"]})
+    assert "not allowlisted" in str(exc.value)
+    row = {r["tool"]: r for r in _tool_calls(client, program["id"])}
+    assert row["submit_geometry_experiment"]["detail"]["outcome"] == "error"
 
 
 # ---------------------------------------------- MCP is never admin authority

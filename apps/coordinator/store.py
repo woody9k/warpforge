@@ -335,6 +335,15 @@ class SageIdempotencyRow(Base):
     A first write records (program_id, idempotency_key) -> object_id; a
     duplicate write with the same key returns the original object instead of
     creating a second one.  Unique on (program_id, idempotency_key).
+
+    The row also carries the *claim* that closes the concurrent-duplicate
+    window (limitations S1d).  ``state`` records whether the operation behind
+    the key ever finished (``reserved`` / ``completed``); ``holder`` +
+    ``claimed_at`` are a lease naming the caller currently doing the work.  A
+    second caller with the same key sees the live holder and waits for it
+    instead of spending a second model call.  The ``object_id`` never changes
+    once written — takeover transfers *who works*, never *which object*, so
+    reserve-first still holds even if a takeover is wrong.
     """
 
     __tablename__ = "sage_idempotency"
@@ -347,6 +356,14 @@ class SageIdempotencyRow(Base):
     object_type = Column(String(32), nullable=False)
     # Indexed: evidence verification does reverse ownership lookups by object.
     object_id = Column(String(64), nullable=False, index=True)
+    #: "reserved" — the side effect behind this key has not been observed to
+    #: finish; "completed" — it has.  Never a gate on replay (object existence
+    #: is), only the recorded truth of the claim's lifecycle.
+    state = Column(String(16), nullable=False, default="completed")
+    #: Opaque per-attempt token; NULL means nobody is working the key.
+    holder = Column(String(64), nullable=True)
+    #: When ``holder`` took the lease.  NULL iff ``holder`` is NULL.
+    claimed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, nullable=False)
 
 
@@ -1307,6 +1324,12 @@ def record_idempotent(program_id: str, key: str, object_type: str,
     object (architecture spec §14; acceptance plan §7).  The insert is guarded
     against a check-then-insert race: if a concurrent writer wins, the unique
     constraint fires and we re-read the stored original rather than raising.
+
+    This is the *unclaimed* mapping primitive: it writes a row nobody holds, so
+    it neither excludes a concurrent caller nor is excluded by one.  Use it
+    where the object already exists (or where the operation is cheap and
+    self-idempotent).  Where a duplicate would spend a model call or re-run an
+    experiment, use :func:`idempotent_claim` instead.
     """
     import uuid
     from sqlalchemy.exc import IntegrityError
@@ -1319,9 +1342,273 @@ def record_idempotent(program_id: str, key: str, object_type: str,
             s.add(SageIdempotencyRow(
                 id=uuid.uuid4().hex, program_id=program_id, idempotency_key=key,
                 object_type=object_type, object_id=object_id,
+                state=_CLAIM_COMPLETED, holder=None, claimed_at=None,
                 created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
         return object_id
     except IntegrityError:
         # A concurrent writer inserted the same key first; return their original.
         winner = idempotent_object_id(program_id, key)
         return winner if winner is not None else object_id
+
+
+# --------------------------------------------------- stateful ledger claims
+#
+# limitations S1d.  The mapping ledger above makes the *object* unique, but two
+# simultaneous requests with the same key could both pass the reservation and
+# each spend a model call before either settled.  A claim closes that: the
+# ledger row carries a lease, so the second caller sees an in-flight holder,
+# waits for it, and then replays the first caller's result.
+#
+# Failure modes and the rules chosen for them:
+#
+# * **A crashed holder must not deadlock the key.**  The lease expires
+#   (``FORGE_SAGE_CLAIM_LEASE_S``, default 900 s) and the next caller *takes
+#   over* by compare-and-swap.  A takeover never changes ``object_id``, so
+#   preempting a holder that was merely slow (not dead) costs duplicated work
+#   at worst and still yields exactly one object — the same outcome as before
+#   this mechanism existed.  That asymmetry is why a generous-but-finite lease
+#   is safe: 900 s is ~2.5x the worst-case legitimate hold (one model call at
+#   ``ModelPolicy.request_timeout_s`` 120 s x 2 retries) plus its side effect.
+# * **A clean failure must not wait out the lease.**  Leaving the claim by
+#   raising releases the holder immediately (state stays ``reserved``), so the
+#   next attempt starts at once.  Only a hard crash falls back to the lease.
+# * **A waiter must not spin forever.**  Waiting is bounded by
+#   ``FORGE_SAGE_CLAIM_WAIT_S`` (default 30 s); after that the caller fails
+#   loud with :class:`IdempotencyClaimBusy` rather than duplicating the work.
+#
+# Portability: acquisition is a single INSERT guarded by the unique constraint,
+# and takeover is a single conditional UPDATE whose row count is the decision.
+# Both are atomic statements on SQLite and PostgreSQL alike — nothing here
+# depends on PostgreSQL-only locking.  What differs is contention *behaviour*,
+# not correctness: SQLite serializes writers on the whole database file and can
+# surface ``database is locked`` (loudly) under multi-process write pressure,
+# which is why multi-worker deployments run PostgreSQL.
+
+_CLAIM_RESERVED = "reserved"
+_CLAIM_COMPLETED = "completed"
+
+
+class IdempotencyClaimBusy(RuntimeError):
+    """An identical write is in flight and did not settle within the wait budget.
+
+    Never a duplicate spend and never a lost object: the reserved id is already
+    in the ledger, so retrying with the same key converges on it.
+    """
+
+    def __init__(self, program_id: str, key: str, object_id: str,
+                 holder: str | None, waited_s: float) -> None:
+        super().__init__(
+            f"idempotency key {key!r} in program {program_id!r} is held by "
+            f"another in-flight request (holder {holder!r}, object "
+            f"{object_id!r}); waited {waited_s:.1f}s. Retry with the same key.")
+        self.program_id = program_id
+        self.key = key
+        self.object_id = object_id
+        self.holder = holder
+        self.waited_s = waited_s
+
+
+def _claim_seconds(var: str, default: float) -> float:
+    """Read a claim timing knob at call time (tests and ops tune by env)."""
+    raw = os.environ.get(var)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:  # fail loud: a mistyped lease is not a default
+        raise ValueError(f"{var}={raw!r} is not a number") from exc
+    if value < 0:
+        raise ValueError(f"{var}={raw!r} must be >= 0")
+    return value
+
+
+class IdempotencyClaim:
+    """A held (program, key) claim: the reserved id plus how we got it."""
+
+    __slots__ = ("program_id", "key", "object_id", "holder", "state",
+                 "took_over", "created")
+
+    def __init__(self, program_id: str, key: str, object_id: str, holder: str,
+                 state: str, took_over: bool, created: bool) -> None:
+        self.program_id = program_id
+        self.key = key
+        #: The id the artifact behind this key has, or will have.  Stable.
+        self.object_id = object_id
+        self.holder = holder
+        #: Ledger state at acquisition — ``completed`` means a prior attempt
+        #: finished (the caller still checks the object itself before replaying).
+        self.state = state
+        #: True when we preempted an expired lease rather than acquiring fresh.
+        self.took_over = took_over
+        #: True when this call created the ledger row (nothing ran before).
+        self.created = created
+
+    @property
+    def completed(self) -> bool:
+        return self.state == _CLAIM_COMPLETED
+
+    def __repr__(self) -> str:  # pragma: no cover - diagnostics only
+        return (f"IdempotencyClaim(key={self.key!r}, object={self.object_id!r}, "
+                f"state={self.state!r}, took_over={self.took_over})")
+
+
+def _read_claim_row(s, program_id: str, key: str):
+    return (s.query(SageIdempotencyRow)
+            .filter_by(program_id=program_id, idempotency_key=key)
+            .one_or_none())
+
+
+def _try_acquire(program_id: str, key: str, object_type: str, object_id: str,
+                 holder: str, lease_s: float) -> IdempotencyClaim | None:
+    """One attempt at acquiring the claim.  None means "someone else holds it"."""
+
+    import uuid
+    from sqlalchemy.exc import IntegrityError
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    # Each step below is its own short transaction: holding a read open across
+    # the write would take a shared lock SQLite then has to upgrade, which is
+    # exactly how "database is locked" storms start.
+    with session() as s:
+        row = _read_claim_row(s, program_id, key)
+        observed = (None if row is None else
+                    (row.holder, row.claimed_at, row.object_id, row.state))
+    if observed is None:
+        try:
+            with session() as s:
+                s.add(SageIdempotencyRow(
+                    id=uuid.uuid4().hex, program_id=program_id,
+                    idempotency_key=key, object_type=object_type,
+                    object_id=object_id, state=_CLAIM_RESERVED,
+                    holder=holder, claimed_at=now, created_at=now))
+        except IntegrityError:
+            return None  # lost the insert race; re-read on the next pass
+        return IdempotencyClaim(program_id, key, object_id, holder,
+                                _CLAIM_RESERVED, took_over=False, created=True)
+    observed_holder, observed_at, effective_id, state = observed
+
+    stale = (observed_holder is not None and
+             (observed_at is None or
+              (now - observed_at).total_seconds() >= lease_s))
+    if observed_holder is not None and not stale:
+        return None  # a live holder is doing this work
+
+    # Compare-and-swap: only the caller that observed this exact (holder,
+    # claimed_at) may take the lease.  Its row count is the whole decision, so
+    # two racing takeovers cannot both succeed.
+    with session() as s:
+        q = s.query(SageIdempotencyRow).filter(
+            SageIdempotencyRow.program_id == program_id,
+            SageIdempotencyRow.idempotency_key == key)
+        if observed_holder is None:
+            q = q.filter(SageIdempotencyRow.holder.is_(None))
+        else:
+            q = q.filter(SageIdempotencyRow.holder == observed_holder,
+                         SageIdempotencyRow.claimed_at == observed_at)
+        won = q.update({"holder": holder, "claimed_at": now},
+                       synchronize_session=False) == 1
+    if not won:
+        return None
+    return IdempotencyClaim(program_id, key, effective_id, holder, state,
+                            took_over=observed_holder is not None, created=False)
+
+
+def acquire_idempotent(program_id: str, key: str, object_type: str,
+                       object_id: str, *, lease_s: float | None = None,
+                       wait_s: float | None = None,
+                       poll_s: float | None = None) -> IdempotencyClaim:
+    """Reserve (program, key) exclusively, waiting out any live holder.
+
+    Returns the claim holding ``object_id`` — the id a *previous* caller
+    reserved if the key already existed, otherwise the one passed in.  Raises
+    :class:`IdempotencyClaimBusy` if a live holder outlasts the wait budget.
+    """
+
+    import time
+    import uuid
+
+    lease_s = _claim_seconds("FORGE_SAGE_CLAIM_LEASE_S", 900.0) if lease_s is None else lease_s
+    wait_s = _claim_seconds("FORGE_SAGE_CLAIM_WAIT_S", 30.0) if wait_s is None else wait_s
+    poll_s = _claim_seconds("FORGE_SAGE_CLAIM_POLL_S", 0.05) if poll_s is None else poll_s
+    holder = uuid.uuid4().hex
+    deadline = time.monotonic() + wait_s
+    while True:
+        claim = _try_acquire(program_id, key, object_type, object_id,
+                             holder, lease_s)
+        if claim is not None:
+            return claim
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(min(poll_s, max(0.0, deadline - time.monotonic())))
+    # One last attempt so a holder that released on the final tick still wins
+    # us the claim rather than a spurious 409.
+    claim = _try_acquire(program_id, key, object_type, object_id, holder, lease_s)
+    if claim is not None:
+        return claim
+    with session() as s:
+        row = _read_claim_row(s, program_id, key)
+        current_holder = row.holder if row else None
+        current_object = row.object_id if row else object_id
+    raise IdempotencyClaimBusy(program_id, key, current_object,
+                               current_holder, wait_s)
+
+
+def _finish_claim(claim: IdempotencyClaim, *, state: str | None) -> None:
+    """Release ``claim``'s lease, optionally recording a new lifecycle state.
+
+    Conditional on still holding it: a claim we were preempted from must not
+    stamp its (identical) object id over the new holder's lease.
+    """
+
+    values: dict = {"holder": None, "claimed_at": None}
+    if state is not None:
+        values["state"] = state
+    with session() as s:
+        (s.query(SageIdempotencyRow)
+         .filter(SageIdempotencyRow.program_id == claim.program_id,
+                 SageIdempotencyRow.idempotency_key == claim.key,
+                 SageIdempotencyRow.holder == claim.holder)
+         .update(values, synchronize_session=False))
+
+
+def complete_idempotent(claim: IdempotencyClaim) -> None:
+    """Mark the work behind ``claim`` finished and release the lease."""
+    _finish_claim(claim, state=_CLAIM_COMPLETED)
+
+
+def release_idempotent(claim: IdempotencyClaim) -> None:
+    """Release the lease without claiming completion (the attempt failed)."""
+    _finish_claim(claim, state=None)
+
+
+@contextmanager
+def idempotent_claim(program_id: str, key: str, object_type: str,
+                     object_id: str, **kw):
+    """Hold (program, key) for the duration of a reserve-first side effect.
+
+    ``with store.idempotent_claim(...) as claim:`` reserves the row *before*
+    the body runs (so the id the artifact will get is durable first), excludes
+    any concurrent caller with the same key, marks the key completed on a clean
+    exit, and releases it immediately on failure so the next attempt need not
+    wait out the lease.  The body must create its object under
+    ``claim.object_id``.
+    """
+
+    claim = acquire_idempotent(program_id, key, object_type, object_id, **kw)
+    try:
+        yield claim
+    except BaseException:
+        release_idempotent(claim)
+        raise
+    complete_idempotent(claim)
+
+
+def idempotency_claim_state(program_id: str, key: str) -> dict | None:
+    """Ledger row for ``key`` as plain data (diagnostics, admin, tests)."""
+    with session() as s:
+        row = _read_claim_row(s, program_id, key)
+        if row is None:
+            return None
+        return {"object_id": row.object_id, "object_type": row.object_type,
+                "state": row.state, "holder": row.holder,
+                "claimed_at": row.claimed_at.isoformat() if row.claimed_at else None}

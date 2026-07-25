@@ -332,8 +332,10 @@ def test_registry_tool_without_impl_fails_honest(env):
     prog = _program(policy=AutonomyPolicy(level=AutonomyLevel.L1_APPROVED_PLAN))
     prog.status = prog.status.__class__.ACTIVE
     store.save_program(prog)
+    # ``create_matter_configuration`` is declared in the registry but has no
+    # implementation yet; it must say so rather than pretend.
     with pytest.raises(tools.ToolExecutionError, match="not available in this phase"):
-        tools.call_tool(prog, Role.DESIGNER, "submit_geometry_experiment", {})
+        tools.call_tool(prog, Role.DESIGNER, "create_matter_configuration", {})
     # The attempt is still audited.
     assert store.tool_calls_for_program(prog.id)[0]["allowed"] is False
 

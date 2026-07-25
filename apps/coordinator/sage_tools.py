@@ -10,10 +10,11 @@ dispatch table below refuses names outside that registry by construction.
 Read tools return JSON-safe dicts of *references and validated records* — the
 model sees record IDs and validated content, never filesystem paths it can
 roam or secrets.  Write tools: ``create_hypothesis`` (planner) plus the
-runtime's execution pair ``mutate_matter_configuration`` /
-``submit_matter_analysis`` (designer, L1+, allowlists fail closed).  Write
-tools accept caller-reserved ids so the runtime's ledger can be written
-*before* the side effect and crashed submissions complete idempotently.
+designer's submission set — ``mutate_matter_configuration`` /
+``submit_matter_analysis`` (matter path) and ``submit_geometry_experiment``
+(geometry path), all L1+ with allowlists that fail closed.  Write tools accept
+caller-reserved ids so the runtime's ledger can be written *before* the side
+effect and crashed submissions complete idempotently.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from forge_matter import materials as matter_materials
 from forge_matter.mutations import OPERATORS as MUTATION_OPERATORS
 from forge_metrics import builtin_metrics, load_metric_file
 from forge_sage import Hypothesis, ResearchProgram, Role
+from forge_sage.policies import metric_allowed
 from forge_sage.schemas import PlannerOutput
 
 
@@ -291,6 +293,115 @@ def _submit_matter_analysis(program, args):
             "bundle": bundle.name}
 
 
+def _submit_geometry_experiment(program, args):
+    """Run one geometry experiment through the existing Metric Forge pipeline.
+
+    Same allowlist discipline as the matter path, one level stricter because
+    metrics are the trusted library: the metric's *content hash* must be on
+    ``policy.allowed_metric_hashes``, which fails closed — an empty allowlist
+    permits nothing (``forge_sage.policies.metric_allowed``).  Execution goes
+    through ``runner.execute_experiment``, the identical path
+    ``POST /api/v1/experiments`` uses, so SAGE cannot bypass a single
+    validation: it submits, and Warp Forge decides whether the result is valid
+    (re-verified in ``sage_evidence.verify_geometry_experiment``).
+    """
+
+    from apps.coordinator.runner import execute_experiment
+    from forge_domain.entities import (
+        EnergyConditionConfig, Experiment, ExperimentStatus, GridSpec,
+        SolverBackend,
+    )
+
+    # Addressable by content hash (what the allowlist is written in, and what
+    # the MCP binding sends) or by name; one of the two is required.
+    wanted_hash = str(args.get("metric_hash") or "").strip()
+    wanted_name = str(args.get("metric_name") or "").strip()
+    if not wanted_hash and not wanted_name:
+        raise ToolExecutionError(
+            "submit_geometry_experiment requires metric_hash or metric_name")
+    definition = name = None
+    for key, path in builtin_metrics().items():
+        candidate = load_metric_file(path).definition
+        if (candidate.hash == wanted_hash if wanted_hash else key == wanted_name):
+            # The *library key* (directory name) is what the runner resolves
+            # the definition file by; never the definition's self-declared name.
+            definition, name = candidate, key
+            break
+    if definition is None:
+        raise ToolExecutionError(
+            f"unknown metric {(wanted_hash or wanted_name)!r}")
+    if not metric_allowed(program.policy, definition.hash):
+        # Fail closed: an empty allowlist permits nothing.
+        raise ToolExecutionError(
+            f"metric {name!r} (hash {definition.hash[:12]}) is not allowlisted "
+            f"for this program")
+
+    values = dict(args.get("parameter_values") or args.get("parameters") or {})
+    unknown = set(values) - set(definition.parameters)
+    if unknown:
+        raise ToolExecutionError(
+            f"unknown parameters for metric {name!r}: {sorted(unknown)}")
+    try:
+        values = {k: float(v) for k, v in values.items()}
+    except (TypeError, ValueError) as exc:
+        raise ToolExecutionError(f"non-numeric parameter value: {exc}") from exc
+
+    try:
+        grid = GridSpec.model_validate(args["grid"]) if args.get("grid") else None
+        conditions = (EnergyConditionConfig.model_validate(args["energy_conditions"])
+                      if args.get("energy_conditions") else None)
+        backend = SolverBackend(args.get("solver_backend", SolverBackend.SYMPY))
+    except (ValidationError, ValueError) as exc:
+        raise ToolExecutionError(f"invalid experiment specification: {exc}") from exc
+
+    reserved = _safe_id(args["experiment_id"]) if args.get("experiment_id") else None
+    experiment = Experiment(
+        **({"id": reserved} if reserved else {}),
+        metric_name=name,
+        metric_version=definition.version,
+        metric_hash=definition.hash,
+        parameter_values=values,
+        grid=grid,
+        energy_conditions=conditions,
+        solver_backend=backend,
+        random_seed=int(args.get("seed", 0)),
+        status=ExperimentStatus.QUEUED,
+    )
+    # Reserve-first is the caller's job (the id above); persisting the queued
+    # spec before execution keeps the record even if the pipeline dies.
+    store.save_experiment(experiment)
+    try:
+        run, _ = execute_experiment(experiment)
+    except Exception as exc:  # prepare-stage failure re-raises out of the runner
+        store.save_experiment(experiment)
+        raise ToolExecutionError(
+            f"geometry experiment {experiment.id} failed to start: {exc}") from exc
+    store.save_experiment(experiment)
+    store.save_results(run.computation_results, run.validation_results)
+
+    # Warp Forge decides validity, not the submitter: the manifest is re-read
+    # from disk and every artifact checksum re-derived before this tool reports
+    # anything about the run.  The numbers below come from that re-verification.
+    from apps.coordinator import sage_evidence
+    try:
+        verified = sage_evidence.verify_geometry_bundle(experiment.id)
+    except sage_evidence.EvidenceError as exc:
+        # A bundle that does not re-verify is not a result — fail loud, and
+        # leave the audit row that every other tool outcome leaves.
+        raise ToolExecutionError(
+            f"geometry bundle for {experiment.id} failed re-verification: "
+            f"{exc}") from exc
+    return {
+        "experiment_id": experiment.id,
+        "status": experiment.status.value,
+        "spec_hash": experiment.spec_hash(),
+        "error": experiment.error,
+        "validation_summary": verified["validation_summary"],
+        "warnings": verified["warnings"],
+        "bundle": experiment.id,
+    }
+
+
 _IMPLS = {
     "list_metrics": _list_metrics,
     "get_metric": _get_metric,
@@ -312,6 +423,7 @@ _IMPLS = {
     "create_hypothesis": _create_hypothesis,
     "mutate_matter_configuration": _mutate_matter_configuration,
     "submit_matter_analysis": _submit_matter_analysis,
+    "submit_geometry_experiment": _submit_geometry_experiment,
 }
 
 

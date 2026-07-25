@@ -29,6 +29,7 @@ Design rules:
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 
 from apps.coordinator import sage_evidence, sage_gateway, store
 from apps.coordinator.sage_policy import PolicyDenied, authorize
@@ -77,6 +78,39 @@ def _pointer(run: ResearchRun, name: str) -> str | None:
 def _set_pointer(run: ResearchRun, name: str, object_type: str, object_id: str) -> str:
     return store.record_idempotent(
         run.program_id, f"run:{run.id}:{name}", object_type, object_id)
+
+
+@contextmanager
+def _claimed(program_id: str, key: str, object_type: str, load):
+    """Reserve ``key`` exclusively while its side effect runs.
+
+    Reserve-first is unchanged — the ledger row (and the id the artifact will
+    get) is written before the body runs.  What the claim adds is exclusion:
+    a second stepper of the same run waits for this one instead of spending the
+    model call again (limitations S1d).  The key is marked *completed* only if
+    the object actually exists at exit, so a stopped or crashed step leaves an
+    honest ``reserved`` row that the next attempt takes over.
+    """
+
+    claim = store.acquire_idempotent(program_id, key, object_type, new_id())
+    try:
+        yield claim
+    except BaseException:
+        store.release_idempotent(claim)
+        raise
+    if load(claim.object_id) is not None:
+        store.complete_idempotent(claim)
+    else:
+        store.release_idempotent(claim)
+
+
+def _submit_once(program_id: str, key: str, object_type: str, load, work) -> str:
+    """Run ``work(object_id)`` at most once for ``key``, under a held claim."""
+
+    with _claimed(program_id, key, object_type, load) as claim:
+        if load(claim.object_id) is None:
+            work(claim.object_id)
+        return claim.object_id
 
 
 def _decide(run: ResearchRun, decision_type: DecisionType, summary: str,
@@ -147,34 +181,36 @@ def _h_observe(run: ResearchRun, program: ResearchProgram):
 
 def _h_hypothesize(run: ResearchRun, program: ResearchProgram):
     # Reserve the hypothesis id in the ledger BEFORE any model budget is
-    # spent; a crash between the model call and creation resumes by
-    # completing under the same reserved id.
-    hyp_id = _pointer(run, "hypothesis")
-    if hyp_id is None:
-        hyp_id = _set_pointer(run, "hypothesis", "hypothesis", new_id())
-    if store.load_hypothesis(hyp_id) is None:
-        decision = authorize(program, Role.PLANNER, "create_hypothesis")
-        if not decision.allowed:
-            return R.STOP, f"policy denied hypothesis creation: {decision.reason}"
-        context = {
-            "objective": program.objective,
-            "prior_hypotheses": [h["statement"] for h in
-                                 store.hypotheses_for_program(program.id)],
-            "allowed_matter_versions": program.policy.allowed_matter_versions,
-            "allowed_mutation_operators": program.policy.allowed_mutation_operators,
-        }
-        model_run, program = sage_gateway.invoke_role(
-            program, Role.PLANNER, context, research_run_id=run.id)
-        if model_run.status.value != "succeeded":
-            return R.STOP, f"planner model run {model_run.status.value}: {model_run.error}"
-        result = call_tool(program, Role.PLANNER, "create_hypothesis",
-                           {"planner_output": model_run.structured_output,
-                            "model_run_id": model_run.id,
-                            "hypothesis_id": hyp_id},
-                           model_run_id=model_run.id)
-        _decide(run, DecisionType.PROPOSE_HYPOTHESIS,
-                "planner proposed hypothesis", model_run_id=model_run.id,
-                action=result["hypothesis_id"])
+    # spent, and hold the reservation for the whole step: a crash between the
+    # model call and creation resumes by completing under the same reserved id,
+    # and a concurrent stepper waits instead of spending a second model call.
+    with _claimed(run.program_id, f"run:{run.id}:hypothesis", "hypothesis",
+                  store.load_hypothesis) as claim:
+        hyp_id = claim.object_id
+        if store.load_hypothesis(hyp_id) is None:
+            decision = authorize(program, Role.PLANNER, "create_hypothesis")
+            if not decision.allowed:
+                return R.STOP, f"policy denied hypothesis creation: {decision.reason}"
+            context = {
+                "objective": program.objective,
+                "prior_hypotheses": [h["statement"] for h in
+                                     store.hypotheses_for_program(program.id)],
+                "allowed_matter_versions": program.policy.allowed_matter_versions,
+                "allowed_mutation_operators": program.policy.allowed_mutation_operators,
+            }
+            model_run, program = sage_gateway.invoke_role(
+                program, Role.PLANNER, context, research_run_id=run.id)
+            if model_run.status.value != "succeeded":
+                return R.STOP, (f"planner model run {model_run.status.value}: "
+                                f"{model_run.error}")
+            result = call_tool(program, Role.PLANNER, "create_hypothesis",
+                               {"planner_output": model_run.structured_output,
+                                "model_run_id": model_run.id,
+                                "hypothesis_id": hyp_id},
+                               model_run_id=model_run.id)
+            _decide(run, DecisionType.PROPOSE_HYPOTHESIS,
+                    "planner proposed hypothesis", model_run_id=model_run.id,
+                    action=result["hypothesis_id"])
     return R.DESIGN, "hypothesis proposed; awaiting human review before design"
 
 
@@ -367,37 +403,41 @@ def _h_execute(run: ResearchRun, program: ResearchProgram):
     seed = _plan_seed(plan)
 
     # Reserve-first execution: every ledger key is written BEFORE its side
-    # effect, holding the id the artifact WILL get.  A crash at any point
-    # resumes by re-checking whether the reserved artifact exists and, if not,
-    # completing it under the same id — a submission can never duplicate.
+    # effect, holding the id the artifact WILL get, and the reservation is held
+    # for the duration of that side effect.  A crash at any point resumes by
+    # re-checking whether the reserved artifact exists and, if not, completing
+    # it under the same id — a submission can never duplicate, and a concurrent
+    # stepper of the same plan waits rather than submitting a second time.
 
-    def _reserve(name: str, object_type: str) -> str:
-        return store.record_idempotent(
-            program.id, f"plan:{plan.id}:{name}", object_type, new_id())
+    m = steps["mutation"]
 
-    baseline_aid = _reserve("analysis:baseline", "matter_analysis")
-    if store.load_matter_analysis(baseline_aid) is None:
-        call_tool(program, Role.DESIGNER, "submit_matter_analysis",
-                  {"configuration_id": steps["baseline"]["configuration_id"],
-                   "seed": seed, "analysis_id": baseline_aid})
+    def _submit(name: str, object_type: str, load, work) -> str:
+        return _submit_once(program.id, f"plan:{plan.id}:{name}",
+                            object_type, load, work)
 
-    child_id = _reserve("mutation", "matter_configuration")
-    if store.load_matter_configuration(child_id) is None:
-        m = steps["mutation"]
-        call_tool(program, Role.DESIGNER, "mutate_matter_configuration",
-                  {"configuration_id": m["configuration_id"],
-                   "operator": m["mutation_operator"],
-                   "target": m["mutation_target"],
-                   "parameters": m.get("parameters", {}),
-                   "seed": seed,
-                   "child_id": child_id,
-                   "reason": f"plan {plan.id} mutation step"})
+    _submit("analysis:baseline", "matter_analysis", store.load_matter_analysis,
+            lambda aid: call_tool(
+                program, Role.DESIGNER, "submit_matter_analysis",
+                {"configuration_id": steps["baseline"]["configuration_id"],
+                 "seed": seed, "analysis_id": aid}))
 
-    mutation_aid = _reserve("analysis:mutation", "matter_analysis")
-    if store.load_matter_analysis(mutation_aid) is None:
-        call_tool(program, Role.DESIGNER, "submit_matter_analysis",
-                  {"configuration_id": child_id, "seed": seed,
-                   "analysis_id": mutation_aid})
+    child_id = _submit(
+        "mutation", "matter_configuration", store.load_matter_configuration,
+        lambda cid: call_tool(
+            program, Role.DESIGNER, "mutate_matter_configuration",
+            {"configuration_id": m["configuration_id"],
+             "operator": m["mutation_operator"],
+             "target": m["mutation_target"],
+             "parameters": m.get("parameters", {}),
+             "seed": seed,
+             "child_id": cid,
+             "reason": f"plan {plan.id} mutation step"}))
+
+    _submit("analysis:mutation", "matter_analysis", store.load_matter_analysis,
+            lambda aid: call_tool(
+                program, Role.DESIGNER, "submit_matter_analysis",
+                {"configuration_id": child_id, "seed": seed,
+                 "analysis_id": aid}))
 
     _decide(run, DecisionType.EXECUTE,
             "submitted exactly two analyses (baseline + mutation)",
@@ -644,6 +684,12 @@ def advance(run: ResearchRun) -> dict:
     with store.acting_as(f"runtime:{run.state.value}"):
         try:
             result = handler(run, program)
+        except store.IdempotencyClaimBusy:
+            # Another stepper holds this step's reservation.  That is not a
+            # failure of the science — it is contention — so the run blocks
+            # instead of stopping, and the holder's work stands.
+            return {"run": run, "advanced": False,
+                    "waiting_for": "concurrent_step"}
         except (PolicyDenied, ToolExecutionError, sage_evidence.EvidenceError,
                 IllegalTransition, RuntimeError_, BudgetExceeded,
                 sage_gateway.GatewayError) as exc:
