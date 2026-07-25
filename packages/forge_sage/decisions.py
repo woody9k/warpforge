@@ -16,6 +16,11 @@ from forge_domain.entities import content_hash
 
 
 class DecisionType(StrEnum):
+    # Human/admin actions (recorded so the trail shows who gated what, when).
+    ACTIVATE = "activate"
+    RESUME = "resume"
+    HUMAN_REVIEW = "human_review"
+    # Loop decisions.
     OBSERVE = "observe"
     PROPOSE_HYPOTHESIS = "propose_hypothesis"
     REVISE_HYPOTHESIS = "revise_hypothesis"

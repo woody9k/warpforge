@@ -257,8 +257,19 @@ def health() -> dict:
         checks["database_error"] = str(exc)
     checks["experiments_dir"] = runner.experiments_dir().is_dir()
     ok = checks["database"] and checks["experiments_dir"]
+    sage: dict = {"provider": os.environ.get("FORGE_SAGE_PROVIDER", "mock")}
+    try:
+        programs = store.list_programs(limit=500)
+        sage["programs"] = len(programs)
+        sage["programs_by_status"] = {}
+        for p in programs:
+            s = p.get("status", "unknown")
+            sage["programs_by_status"][s] = sage["programs_by_status"].get(s, 0) + 1
+        sage["pending_approvals"] = len(store.pending_approvals())
+    except Exception as exc:  # health must degrade loudly, never 500
+        sage["error"] = str(exc)
     return {"status": "ok" if ok else "degraded", "checks": checks,
-            "eager_mode": EAGER, "version": "0.4.0"}
+            "eager_mode": EAGER, "sage": sage, "version": "0.4.0"}
 
 
 # ------------------------------------------------------------- matter forge

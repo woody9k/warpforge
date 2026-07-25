@@ -19,6 +19,8 @@ from pydantic import BaseModel
 from apps.coordinator import sage_reconciler, store
 from forge_sage import (
     ApprovalRequest,
+    DecisionRecord,
+    DecisionType,
     Hypothesis,
     IllegalTransition,
     ResearchProgram,
@@ -34,6 +36,16 @@ class AdminDecision(BaseModel):
     decision: str  # "approve" | "reject"
     decided_by: str
     notes: str = ""
+
+
+def _record_admin_action(program_id: str, decision_type: DecisionType,
+                         summary: str, body: AdminDecision, action: str) -> None:
+    """Every admin action lands in the program's decision trail — the audit
+    must show who gated what, and when, not just the resulting state."""
+    store.save_decision(DecisionRecord(
+        program_id=program_id, decision_type=decision_type, summary=summary,
+        selected_action=action, rationale=body.notes,
+        policy_checks={"decided_by": body.decided_by, "surface": "sage-admin"}))
 
 
 def _guard(fn):
@@ -64,6 +76,8 @@ def activate_program(program_id: str, body: AdminDecision) -> dict:
     program.owner = program.owner or body.decided_by
     program.updated_at = utcnow()
     store.save_program(program)
+    _record_admin_action(program.id, DecisionType.ACTIVATE,
+                         "program activated by director", body, "activate")
     return {"id": program.id, "status": program.status.value}
 
 
@@ -75,6 +89,8 @@ def pause_program(program_id: str, body: AdminDecision) -> dict:
     program.status = _guard(lambda: transition(program.status, ProgramStatus.PAUSED))
     program.updated_at = utcnow()
     store.save_program(program)
+    _record_admin_action(program.id, DecisionType.PAUSE,
+                         "program paused by director", body, "pause")
     return {"id": program.id, "status": program.status.value}
 
 
@@ -84,6 +100,8 @@ def resume_program(program_id: str, body: AdminDecision) -> dict:
     program.status = _guard(lambda: transition(program.status, ProgramStatus.ACTIVE))
     program.updated_at = utcnow()
     store.save_program(program)
+    _record_admin_action(program.id, DecisionType.RESUME,
+                         "program resumed by director", body, "resume")
     return {"id": program.id, "status": program.status.value}
 
 
@@ -95,6 +113,8 @@ def stop_program(program_id: str, body: AdminDecision) -> dict:
     program.status = _guard(lambda: transition(program.status, ProgramStatus.CANCELLED))
     program.updated_at = utcnow()
     store.save_program(program)
+    _record_admin_action(program.id, DecisionType.STOP,
+                         "program stopped by director", body, "stop")
     return {"id": program.id, "status": program.status.value}
 
 
@@ -116,6 +136,9 @@ def review_hypothesis(hypothesis_id: str, body: AdminDecision) -> dict:
     else:
         raise HTTPException(422, f"decision must be approve|reject, got {body.decision!r}")
     store.save_hypothesis(hyp)
+    _record_admin_action(hyp.program_id, DecisionType.HUMAN_REVIEW,
+                         f"hypothesis {body.decision}d by director", body,
+                         hyp.id)
     return {"id": hyp.id, "status": hyp.status.value, "reviewed_by": body.decided_by}
 
 
@@ -160,6 +183,10 @@ def decide_approval(approval_id: str, body: AdminDecision) -> dict:
     approval.notes = body.notes
     approval.decided_at = utcnow()
     store.save_approval(approval)
+    _record_admin_action(approval.program_id, DecisionType.HUMAN_REVIEW,
+                         f"plan approval {body.decision}d by director "
+                         f"(hash {approval.target_hash[:12]})", body,
+                         approval.id)
     return {"id": approval.id, "status": approval.status.value,
             "decided_by": approval.decision_maker}
 

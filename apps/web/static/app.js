@@ -430,10 +430,142 @@ async function jbDetail(id) {
 }
 window.jbDetail = jbDetail;
 
+// -------------------------------------------------------------------- sage
+// The director's view of the governed research loop.  Research-surface writes
+// carry a fresh idempotency key; admin decisions go to the separate
+// /sage-admin surface, exactly mirroring the API's trust split.
+const DIRECTOR = { decision: "approve", decided_by: "ui-director", notes: "" };
+const sagePost = (p, body) => fetch(`/api/v1/sage${p}`, {
+  method: "POST",
+  headers: { "content-type": "application/json",
+             "x-idempotency-key": crypto.randomUUID() },
+  body: body ? JSON.stringify(body) : "{}",
+}).then(async r => ({ ok: r.ok, status: r.status, body: await r.json() }));
+const sageAdmin = (p, decision) => fetch(`/api/v1/sage-admin${p}`, {
+  method: "POST", headers: { "content-type": "application/json" },
+  body: JSON.stringify({ ...DIRECTOR, decision: decision || "approve" }),
+}).then(r => r.json());
+
+async function loadSage() {
+  const [programs, approvals, configs] = await Promise.all([
+    api("/sage/programs"), api("/sage-admin/approvals"),
+    api("/matter/configurations?limit=30"),
+  ]);
+  document.querySelector("#sg-approvals tbody").innerHTML = approvals.map(a =>
+    `<tr><td><code>${a.program_id.slice(0,12)}</code></td><td>${a.action}</td>
+     <td><code>${(a.target_hash||"").slice(0,12)}</code></td><td>R${a.risk_class}</td>
+     <td class="viz-meta">${(a.reason||"").slice(0,80)}</td>
+     <td><button onclick="sgDecide('${a.id}','approve')">approve</button>
+         <button onclick="sgDecide('${a.id}','reject')">reject</button></td></tr>`)
+    .join("") || `<tr><td colspan="6">no pending approvals</td></tr>`;
+  document.getElementById("sg-config").innerHTML = configs
+    .filter(c => c.generation === 0)
+    .map(c => `<option value="${c.id}">${c.name} (${c.id.slice(0,12)})</option>`)
+    .join("") || `<option value="">— create a matter configuration first —</option>`;
+  document.querySelector("#sg-list tbody").innerHTML = programs.map(p =>
+    `<tr><td><code>${p.id.slice(0,12)}</code></td><td>${p.name}</td>` +
+    statusCell(p.status) +
+    `<td>L${p.policy.level}</td>
+     <td>${p.budget.usage.model_tokens}</td>
+     <td>${p.budget.usage.loop_iterations}/${p.policy.max_loop_iterations}</td>
+     <td><button onclick="sgAdminAct('${p.id}','activate')">activate</button>
+         <button onclick="sgAdminAct('${p.id}','pause')">pause</button>
+         <button onclick="sgAdminAct('${p.id}','resume')">resume</button>
+         <button onclick="sgRun('${p.id}')">start run</button>
+         <button onclick="sgDetail('${p.id}')">detail</button></td></tr>`)
+    .join("") || `<tr><td colspan="7">no research programs yet</td></tr>`;
+}
+
+async function sgAdminAct(id, action) {
+  const r = await sageAdmin(`/programs/${id}/${action}`);
+  if (r.detail) sgFlash(r.detail);
+  loadSage();
+}
+async function sgDecide(id, decision) {
+  const r = await sageAdmin(`/approvals/${id}/decide`, decision);
+  if (r.detail) sgFlash(r.detail);
+  loadSage();
+}
+async function sgReview(id, decision) {
+  await sageAdmin(`/hypotheses/${id}/review`, decision);
+  loadSage();
+}
+async function sgRun(id) {
+  const r = await sagePost(`/programs/${id}/runs`);
+  if (!r.ok) { sgFlash(r.body.detail); return; }
+  await sgStep(r.body.run.id, id);
+}
+async function sgStep(runId, programId) {
+  await fetch(`/api/v1/sage/runs/${runId}/step`, { method: "POST" });
+  sgDetail(programId);
+}
+function sgFlash(msg) {
+  document.getElementById("sg-status").textContent =
+    typeof msg === "string" ? msg : JSON.stringify(msg);
+}
+
+async function sgDetail(id) {
+  const [prog, hyps, runs, claims, decisions] = await Promise.all([
+    api(`/sage/programs/${id}`), api(`/sage/programs/${id}/hypotheses`),
+    api(`/sage/programs/${id}/runs`), api(`/sage/programs/${id}/claims`),
+    api(`/sage/programs/${id}/decisions`),
+  ]);
+  const hypRows = hyps.map(h => `<p>
+    <span class="status-${h.status === "supported" ? "passed" : "inconclusive"}">[${h.status}]</span>
+    ${h.statement.slice(0, 110)}…
+    ${h.status === "proposed"
+      ? `<button onclick="sgReview('${h.id}','approve')">approve</button>
+         <button onclick="sgReview('${h.id}','reject')">reject</button>` : ""}</p>`)
+    .join("") || "<p class='viz-meta'>none — start a run to have the planner propose one</p>";
+  const runRows = runs.map(r => `<p><code>${r.id.slice(0,12)}</code>
+    [${r.state}] iter ${r.iteration}
+    ${r.stop_reason ? `— <span class="viz-meta">${r.stop_reason}</span>` : ""}
+    <button onclick="sgStep('${r.id}','${id}')">step</button></p>`)
+    .join("") || "<p class='viz-meta'>no runs</p>";
+  const claimRows = (await Promise.all(claims.map(async c => {
+    const d = await api(`/sage/claims/${c.id}`);
+    return `<p><b>Level ${c.level}</b> ${c.statement.slice(0, 110)}…<br>
+      <span class="viz-meta">evidence: ${d.evidence.map(e =>
+        `${e.relationship}→<code>${e.source_id.slice(0,10)}</code>`).join(", ")}
+      · limitations: ${c.limitations.join("; ")}
+      · missing for L${d.next_level}: ${d.missing_for_next_level.join(", ")}</span></p>`;
+  }))).join("") || "<p class='viz-meta'>no claims</p>";
+  document.getElementById("sg-detail").innerHTML = `<div class="card">
+    <p><b>${prog.name}</b> <code>${prog.id.slice(0,12)}</code> — ${prog.status}
+       · summary v${prog.summary_version}: <span class="viz-meta">
+       ${prog.current_summary || "—"}</span></p>
+    <h4>Hypotheses</h4>${hypRows}
+    <h4>Runs</h4>${runRows}
+    <h4>Claims</h4>${claimRows}
+    <h4>Decision trail (${decisions.length})</h4>
+    <p class="viz-meta">${decisions.map(d => d.decision_type).join(" → ") || "—"}</p>
+  </div>`;
+}
+window.sgAdminAct = sgAdminAct; window.sgDecide = sgDecide;
+window.sgReview = sgReview; window.sgRun = sgRun;
+window.sgStep = sgStep; window.sgDetail = sgDetail;
+
+document.getElementById("sg-form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const config = document.getElementById("sg-config").value;
+  if (!config) { sgFlash("create a matter configuration first (Matter tab)"); return; }
+  const r = await sagePost("/programs", {
+    name: document.getElementById("sg-name").value,
+    objective: document.getElementById("sg-objective").value,
+    autonomy_level: Number(document.getElementById("sg-level").value),
+    allowed_matter_versions: [config],
+    allowed_mutation_operators: ["alter_separation"],
+    budget_limits: { model_tokens: 200000 },
+  });
+  sgFlash(r.ok ? `created ${r.body.program.id.slice(0,12)} — activate it, then start a run`
+               : r.body.detail);
+  loadSage();
+});
+
 // ------------------------------------------------------------------- init
 const loaders = { dashboard: loadDashboard, metrics: loadMetrics,
                   builder: loadBuilder, results: loadResults, matter: loadMatter,
-                  workers: loadWorkers, jobs: loadJobs };
+                  workers: loadWorkers, jobs: loadJobs, sage: loadSage };
 function load(view) { (loaders[view] || (() => {}))(); }
 
 // hash routing: #metrics, #builder, #results

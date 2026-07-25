@@ -306,7 +306,8 @@ class SageIdempotencyRow(Base):
     program_id = Column(String(64), nullable=False, index=True)
     idempotency_key = Column(String(128), nullable=False, index=True)
     object_type = Column(String(32), nullable=False)
-    object_id = Column(String(64), nullable=False)
+    # Indexed: evidence verification does reverse ownership lookups by object.
+    object_id = Column(String(64), nullable=False, index=True)
     created_at = Column(DateTime, nullable=False)
 
 
