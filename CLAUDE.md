@@ -39,7 +39,7 @@ git clone git@github.com:woody9k/warpforge.git
 cd warpforge   # directory may be named WarpForge
 python3.12 -m venv .venv
 .venv/bin/pip install -e ".[service,dev]"   # or just ".[dev]" for math-only work
-.venv/bin/python -m pytest -q                # expect ~240 passing
+.venv/bin/python -m pytest -q                # expect ~278 passing
 ```
 
 The venv lives at `.venv/` in the repo root; all commands below assume
@@ -48,8 +48,10 @@ The venv lives at `.venv/` in the repo root; all commands below assume
 ## 3. Everyday commands
 
 ```bash
-# tests (all layers). ~1 min. Warp-metric symbolic tests dominate the time.
+# tests (all layers). ~2 min 40 s. Warp-metric symbolic work dominates:
+# the two slow-marked cross-backend comparisons alone are ~70 s.
 .venv/bin/python -m pytest -q
+.venv/bin/python -m pytest -q -m "not slow"                    # ~1 min 30 s
 .venv/bin/python -m pytest tests/unit tests/validation -q      # faster subset
 .venv/bin/python -m pytest tests/integration/test_fabric_api.py -q
 
@@ -98,7 +100,13 @@ packages/
   forge_domain      Pydantic entities, hashing, ResultQuality taxonomy
   forge_metrics     restricted expression parser (security boundary), YAML loader
   forge_math        symbolic tensor pipeline + numeric grid evaluation
-  forge_validation  energy conditions + known-answer validation suites
+  forge_validation  energy conditions + known-answer validation suites +
+                    cross-backend verification records (cross_backend.py)
+  forge_verify      independent verification backend (B-2): orthonormal
+                    tetrad/Cartan curvature route derived independently of
+                    forge_math.pipeline, symbolic-equivalence ladder, and
+                    cross-backend comparison records. Same CAS, independent
+                    implementation — never import forge_math here
   forge_scoring     versioned candidate scoring (framework)
   forge_matter      genome→phenotype compiler, materials DB, Casimir, classical
                     models, solver funnel, mutations  (v0.2)
@@ -166,7 +174,8 @@ is a safety/rigor decision, not an oversight. Do not wire them up casually.
 
 - **Matter Forge campaign execution** (`POST /api/v1/matter/campaigns`) returns
   **501**, gated behind backlog items **B-2** (independent solver
-  verification), **B-5** (geodesic/tidal diagnostics), **B-7**
+  verification — the *geometry* path shipped in v0.4 as `forge_verify`; the
+  matter path is still open), **B-5** (geodesic/tidal diagnostics), **B-7**
   (quarantine/promotion workflow), **B-13** (worker capability enforcement),
   **B-18** (proper energy accounting). See `docs/matter-forge-design.md` §9.
 - **Autonomous search generally.** Candidate generation stays separate from
@@ -185,7 +194,15 @@ point at the gating list. That framing is explicitly out of scope.
   `apps/coordinator/runner.py` — larger metrics run unsimplified.
 - Natário zero-expansion proof requires abstracting `sin`/`cos(theta)` as free
   symbols, else `cancel` divides by `sin(theta)` and produces spurious
-  `Piecewise` on the polar axis.
+  `Piecewise` on the polar axis. Same trap bites anything that simplifies a
+  quotient near a coordinate-degenerate locus — `forge_verify` handles it in
+  two places: `reduce_expr` discards a `simplify` result that *introduced*
+  `Piecewise`, and the equivalence ladder tries the trig-abstracted rung
+  before plain `simplify`.
+- `sqrt(x**2)` evaluates to `Abs(x)` in SymPy, and `Abs` derivatives drag
+  `sign()` through everything downstream until simplification diverges. The
+  tetrad builder strips it (positive branch = frame orientation choice) —
+  this was the difference between a 0.4 s Schwarzschild and a hang.
 - YAML 1.1: `1.0e10` parses as a **string**; write `1.0e+10` (signed exponent).
 
 **Persistence / service**
@@ -231,7 +248,9 @@ point at the gating list. That framing is explicitly out of scope.
 
 ## 9. Current state (as of v0.4, 2026-07)
 
-Done and validated: the four layers above. **~240 tests pass.** The full
+Done and validated: the four layers above. **~278 tests pass (~2 min 40 s;
+≈1 min 30 s with `-m "not slow"`, which drops the two warp-metric
+cross-backend comparisons).** The full
 stack runs in Docker; the agent installer works end-to-end on Linux (verified
 live) and is CI-verified for Windows syntax/cmdlet flow (physical-Windows run
 pending — that closes backlog F-10). SAGE v0.1 runs its full governed loop
@@ -239,7 +258,8 @@ pending — that closes backlog F-10). SAGE v0.1 runs its full governed loop
 matter-path only, level-1 claims only.
 
 What's next lives in **`docs/backlog.md`**: the B-series (platform: numerical
-Gate 3, EM path, independent solver B-2, then the campaign engine B-22 behind
+Gate 3, EM path, independent solver B-2 for the *matter* path (the geometry
+path shipped as `forge_verify`), then the campaign engine B-22 behind
 its gates), the F-series (fabric: container runtime adapters F-5, MinIO data
 plane F-8, cross-arch verification F-9, signed agent updates F-11), and the
 S-series (SAGE: real model providers, routing/quorum S-6, semantic

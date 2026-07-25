@@ -73,6 +73,9 @@ class SolverBackend(StrEnum):
     SYMPY = "sympy"
     NUMPY = "numpy"
     JAX = "jax"  # reserved; not shipped in v0.1
+    # Independent verification backend (B-2): same CAS, independently derived
+    # orthonormal-frame route.  See forge_verify and docs/validation-report.md.
+    SYMPY_TETRAD = "sympy_tetrad"
 
 
 class UnitsMode(StrEnum):

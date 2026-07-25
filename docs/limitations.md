@@ -8,11 +8,33 @@ it does not yet do.
 
 ## Mathematical / scientific
 
-1. **Single symbolic backend.** All exact results come from one SymPy
-   pipeline. Sign conventions and identities are cross-checked against
-   analytic cases (Rindler, 2-sphere, Schwarzschild, Alcubierre eq. 19), but
-   there is no independent second implementation yet; quorum validation is
-   designed, not built.
+1. **Two independent implementations, one CAS.** Exact results are now
+   computed twice by independently derived code — the coordinate
+   Christoffel/Riemann pipeline (`forge_math.pipeline`) and an
+   orthonormal-frame Cartan route (`forge_verify`, B-2) that builds a tetrad,
+   derives Ricci rotation coefficients from anholonomy coefficients, and never
+   forms a coordinate Christoffel symbol or inverts the metric matrix — and
+   the two are compared quantity by quantity (`forge_verify.compare`).
+   **Both run on SymPy.** So the pair catches index, sign, convention,
+   algebra and transcription errors in either implementation; it does *not*
+   catch a bug inside SymPy, which both paths would inherit. A genuinely
+   independent CAS (xAct/Cadabra) remains future work, as does running the
+   second backend on independent hardware (fabric item F-9). Three further
+   caveats, all recorded in each comparison record rather than assumed away:
+   * agreement is only ever claimed for the quantities actually compared —
+     inverse metric, Ricci, Ricci scalar, Einstein, stress-energy, and
+     Kretschmann where both backends computed it. Riemann is compared only in
+     the frame basis by the backend's own tests, not in the cross-check.
+   * `independently_verified` is withheld unless *every* compared quantity
+     agreed conclusively; an inconclusive comparison is recorded as
+     `inconclusive`, never as verification.
+   * where symbolic reduction does not terminate, agreement rests on seeded
+     numeric sampling inside a fixed positive coordinate box (default
+     (0.31, 1.73) per free symbol, overridable). Sampling can miss a
+     disagreement confined to a region it never visits; declared metric
+     assumptions are not yet used to choose the box (B-4).
+   Quorum validation across independent *workers* (B-14) is still designed,
+   not built.
 2. **"No violation detected" is not "condition satisfied."** Energy
    conditions are quantified over all observers; we sample. Confirmed
    violations are rigorous (counterexamples); absences are only evidence.

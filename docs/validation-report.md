@@ -1,7 +1,8 @@
 # Scientific validation report — Metric Forge v0.2
 
-Covers the Geometry Forge metric pipeline (§1–5) and the Matter Forge
-configuration subsystem (§6). Regenerate all numbers in this report with:
+Covers the Geometry Forge metric pipeline (§1–5), the Matter Forge
+configuration subsystem (§6), and cross-backend independent verification
+(§9). Regenerate all numbers in this report with:
 
 ```bash
 pytest tests/validation tests/convergence -v          # metric pipeline
@@ -22,6 +23,7 @@ and in the experiment bundle's `validations.json`.
 | numeric spot-checks vs published closed forms | relative 1e-8 | `forge_validation.suites.NUM_RTOL` |
 | energy-condition sign tests | absolute 1e-9 | `forge_validation.energy_conditions.TOL_DEFAULT` |
 | convergence drift (finest level) | 2 % | `tests/convergence` |
+| cross-backend agreement (sampled) | relative 1e-9 to agree, ≥1e-6 to disagree, between the two → inconclusive | `forge_verify.equivalence.NUMERIC_RTOL` / `DISAGREE_RTOL` |
 
 ## 1. Minkowski (zero-curvature baseline)
 
@@ -211,10 +213,114 @@ only the analysis path; the mutated child configuration is reused rather than
 re-derived. Those gaps are exactly what levels 3 and 4 exist to close, and
 they remain closed (see §"Known validation gaps" and limitations S1/S1e).
 
+## 9. Cross-backend verification (v0.4, backlog B-2)
+
+Everything in §1–5 is computed by one implementation. This section covers the
+second one, and exactly what its agreement is worth.
+
+Regenerate:
+
+```bash
+pytest tests/unit/test_frame_curvature.py tests/unit/test_equivalence.py \
+       tests/validation/test_independent_backend.py -v      # backend alone
+pytest tests/validation/test_cross_backend.py -v             # the comparison
+pytest tests/validation/test_cross_backend.py -v -m slow     # + warp metrics
+```
+
+### 9.1 What "independent" means here — and what it does not
+
+| property | status |
+|---|---|
+| independent implementation (separate code, no shared helpers) | **yes** — `forge_verify` imports nothing from `forge_math`; the comparator is duck-typed so neither backend can leak into the referee |
+| independent derivation route | **yes** — orthonormal tetrad → anholonomy coefficients C^c_{ab} from dе^c → Ricci rotation coefficients Γ_{abc} = ½(C_{abc} − C_{bca} − C_{cba}) → curvature with the non-coordinate-basis −C^e_{cd}Γ^a_{eb} term. No coordinate Christoffel symbols; the inverse metric is *built from the frame* (g^{μν} = η^{ab}E_a^μE_b^ν) and never obtained by inverting g |
+| independent computer-algebra system | **no** — both paths are SymPy |
+| independent hardware/architecture | **no** — same process (fabric item F-9) |
+
+Consequently the pair **catches** index-ordering and contraction mistakes,
+sign and convention errors, algebraic slips, transcription typos in a metric
+definition, and simplification policy that changes an answer. It **cannot
+catch** a bug inside SymPy itself, which both paths inherit. Nothing in the
+platform should be read as claiming otherwise; the wording above is embedded
+verbatim in every comparison record (`forge_verify.compare.SHARED_CAS_INDEPENDENCE`).
+
+### 9.2 The independent backend against known answers, standing alone
+
+Before it is allowed to referee anything, the frame backend reproduces the
+established results by itself (it never consults the coordinate pipeline):
+
+| geometry | expected | result |
+|---|---|---|
+| 2-sphere radius a | R = 2/a², K = 4/a⁴ | passed, exact symbolic |
+| Rindler wedge (−x²dt² + dx²) | Riemann ≡ 0 with *nonzero* rotation coefficients | passed |
+| flat space in spherical coordinates | Riemann ≡ 0, K ≡ 0, nonzero connection | passed — exercises the anholonomy term specifically |
+| Minkowski | Riemann/Ricci/Einstein/T ≡ 0 | passed, exact symbolic |
+| Schwarzschild | R_{μν} ≡ 0, R ≡ 0, K = 48M²/r⁶ (MTW), Riemann ≠ 0 | passed, exact symbolic |
+| Alcubierre | ρ = −(1/8π)v²(y²+z²)/(4r_s²)(df/dr_s)² — 1994 eq. 19 | passed, max relative residual **4.1e-15** over 64 seeded points (tolerance 1e-8), min ρ ≈ −3.3e-3 |
+| Natário | θ = ∇_μ n^μ ≡ 0 (2002 headline result) | passed, **exact symbolic** — read off the rotation coefficients as θ = Γ^a_{a0}; unlike the coordinate route this needs no sin/cos abstraction, because the frame path never divides by sin θ |
+| Natário | WEC violated near the wall | passed, min ρ ≈ −0.36 over 48 seeded points |
+
+### 9.3 Deciding symbolic equivalence, and recording how
+
+Two correct expressions are rarely syntactically equal, so agreement is
+decided by an explicit ladder (`forge_verify.equivalence`) and **the rung
+that decided is stored on every comparison**: `structural` →
+`symbolic_cancel` → `trig_abstracted_simplify` → `symbolic_simplify` →
+`numeric_sampling`. Three rules are enforced by test:
+
+* a difference reducing to a nonzero constant, or exceeding 1e-6 relative at
+  sampled points, is **`different`** — reported loudly, never smoothed;
+* a difference in the ambiguous band (between 1e-9 and 1e-6 relative), too
+  few finite sample points, or a simplifier over budget is
+  **`inconclusive`** — and inconclusive withholds `independently_verified`;
+* `simplify` output that *introduces* `Piecewise` branches absent from the
+  input is discarded rather than read as a nonzero residual (CLAUDE.md §7:
+  dividing by sin θ on the polar axis). Declining a transformation is not the
+  same as coercing a result.
+
+### 9.4 Cross-backend results on the trusted metric library
+
+| metric | verdict | how decided |
+|---|---|---|
+| minkowski | **agree** on inverse metric, Ricci, Ricci scalar, Einstein, stress-energy, Kretschmann | structural identity |
+| schwarzschild | **agree** on the same six | structural identity, exact |
+| alcubierre | **agree** on five (Kretschmann deferred by the coordinate path → `not_compared`, which is not counted as agreement) | exact `cancel`, no sampling needed |
+| natario | **agree** on five (same Kretschmann caveat) | exact `cancel`, no sampling needed |
+
+Warp-metric comparisons are `slow`-marked: ≈19 s (Alcubierre) and ≈49 s
+(Natário) to compare two unsimplified tensor fields component by component.
+
+Negative controls — a referee that cannot fail is worthless, so the suite
+also asserts that:
+
+* two knowingly different geometries produce `disagree`, name the offending
+  components, and leave `independently_verified` false;
+* a one-character transcription error in g_tt (1 − M/r instead of 1 − 2M/r,
+  g_rr left correct) is caught as a disagreement on Ricci and the inverse
+  metric — the exact bug class this feature exists for;
+* a shape mismatch is a disagreement, not a crash;
+* two values 1e-8 apart relatively are `inconclusive`, not agreement;
+* a metric the frame backend cannot handle yields `computation_failed`, and
+  no flag.
+
+### 9.5 What sets `independently_verified`
+
+`ValidationResult.independently_verified` is written in exactly one place
+(`forge_validation.cross_backend`) and only when *every* compared quantity
+agreed conclusively. It is stamped on a known-answer result only if that
+result itself passed and the whole geometry it was computed from was
+reproduced. In the experiment runner the check runs by default for metrics
+inside the simplification budget (Minkowski, Schwarzschild — well under a
+second) and is opt-in for warp metrics via `FORGE_CROSS_VERIFY=1`; every run
+writes `cross_backend.json` into the bundle, and a disagreement is added to
+the manifest warnings prefixed `CROSS-BACKEND DISAGREEMENT`.
+
 ## Known validation gaps
 
-Honest gaps, tracked in [limitations.md](limitations.md): no independent
-second symbolic backend yet (quorum validation is designed, not built); the
-Natário full curvature-tensor chain is validated only through the energy
-density and expansion checks, not against published component tables;
-energy-condition sampling proves violations but can never prove satisfaction.
+Honest gaps, tracked in [limitations.md](limitations.md): the second symbolic
+backend (§9) is an independent implementation on the *same* CAS, so
+SymPy-internal bugs remain invisible, and it runs in the same process rather
+than on independent hardware (F-9); quorum validation across independent
+workers (B-14) is designed, not built; the Natário full curvature-tensor
+chain is validated through the energy density, expansion and cross-backend
+checks, not against published component tables; energy-condition sampling
+proves violations but can never prove satisfaction.
