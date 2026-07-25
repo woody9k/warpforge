@@ -222,8 +222,13 @@ def _materialize_plan(program: ResearchProgram, hyp: Hypothesis,
         raise ToolExecutionError(
             f"v0.1 plans must be exactly [baseline, mutation]; got {kinds}")
     for s in steps:
-        if s.configuration_id and s.configuration_id not in \
-                program.policy.allowed_matter_versions:
+        # Fail closed at design time: every v0.1 step must name an allowlisted
+        # configuration — a missing id is a validation failure here, never a
+        # surprise at execution.
+        if not s.configuration_id:
+            raise ToolExecutionError(
+                f"plan step {s.kind!r} has no configuration_id")
+        if s.configuration_id not in program.policy.allowed_matter_versions:
             raise ToolExecutionError(
                 f"configuration {s.configuration_id!r} not allowlisted")
         if s.kind == "mutation" and s.mutation_operator not in \

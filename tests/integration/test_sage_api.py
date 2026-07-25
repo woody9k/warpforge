@@ -245,6 +245,34 @@ def test_planner_cannot_submit_even_at_level_1(env):
         call_tool(prog, Role.PLANNER, "submit_geometry_experiment", {})
 
 
+def test_health_reports_sage_state(env):
+    client, _ = env
+    _create_program(client)
+    health = client.get("/api/v1/health").json()
+    assert health["sage"]["provider"] == "mock"
+    assert health["sage"]["programs"] == 1
+    assert health["sage"]["programs_by_status"] == {"draft": 1}
+    assert health["sage"]["pending_approvals"] == 0
+
+
+def test_admin_actions_land_in_decision_trail(env):
+    """Activate/pause/resume and gate decisions are audited with who/when —
+    not just reflected as a new status."""
+    client, _ = env
+    prog = _create_program(client)
+    admin = {"decision": "approve", "decided_by": "director@example.org",
+             "notes": "ok"}
+    client.post(f"/api/v1/sage-admin/programs/{prog['id']}/activate", json=admin)
+    client.post(f"/api/v1/sage-admin/programs/{prog['id']}/pause", json=admin)
+    client.post(f"/api/v1/sage-admin/programs/{prog['id']}/resume", json=admin)
+    decisions = client.get(f"/api/v1/sage/programs/{prog['id']}/decisions").json()
+    kinds = [d["decision_type"] for d in decisions]
+    assert kinds == ["activate", "pause", "resume"]
+    assert all(d["policy_checks"]["decided_by"] == "director@example.org"
+               for d in decisions)
+    assert all(d["policy_checks"]["surface"] == "sage-admin" for d in decisions)
+
+
 def test_no_secrets_in_model_runs_or_api(env, monkeypatch):
     """Provider credentials never appear in persisted runs or API responses."""
     client, _ = env

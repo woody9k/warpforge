@@ -8,7 +8,7 @@
 </head>
 <body>
 <header>
-  <h1>Metric Forge <span class="version">v0.3</span></h1>
+  <h1>Metric Forge <span class="version">v0.4</span></h1>
   <nav>
     <button data-view="dashboard" class="active">Dashboard</button>
     <button data-view="metrics">Metric Library</button>
@@ -17,6 +17,7 @@
     <button data-view="matter">Matter</button>
     <button data-view="workers">Workers</button>
     <button data-view="jobs">Jobs</button>
+    <button data-view="sage">SAGE</button>
   </nav>
 </header>
 
@@ -146,6 +147,47 @@
       <tr><th>job</th><th>type</th><th>status</th><th>placement</th><th>attempts</th><th></th></tr>
     </thead><tbody></tbody></table>
     <div id="jb-detail"></div>
+  </section>
+
+  <section id="view-sage" class="view hidden">
+    <h2>SAGE — governed research orchestration</h2>
+    <p class="viz-meta">SAGE chooses what to investigate; Warp Forge decides what
+      is valid. Every iteration passes two human gates (hypothesis review, plan
+      approval bound to the plan hash) and every model call, tool attempt, and
+      decision is audited. Mock model provider only in v0.1; claims cap at
+      level 1 (observation).</p>
+
+    <p><label>Director name (recorded on every gate decision)
+      <input id="sg-director" type="text" value="ui-director"></label>
+      <span class="viz-meta">— client-supplied; meaningful under the
+      localhost/no-auth trust model only</span></p>
+
+    <h3>Pending approvals (director gates)</h3>
+    <table id="sg-approvals"><thead>
+      <tr><th>program</th><th>action</th><th>target hash</th><th>risk</th><th>reason</th><th>decide</th></tr>
+    </thead><tbody></tbody></table>
+
+    <h3>Create a research program</h3>
+    <form id="sg-form">
+      <label>Name <input id="sg-name" type="text" value="casimir-search"></label>
+      <label>Objective <input id="sg-objective" type="text" size="40"
+             value="reduce exotic energy within the trusted Casimir family"></label>
+      <label>Autonomy
+        <select id="sg-level">
+          <option value="0">L0 advisory (propose only)</option>
+          <option value="1" selected>L1 approved-plan execution</option>
+        </select>
+      </label>
+      <label>Baseline configuration <select id="sg-config"></select></label>
+      <button type="submit">Create (mutation operator: alter_separation)</button>
+      <span id="sg-status" class="viz-meta"></span>
+    </form>
+
+    <h3>Programs</h3>
+    <table id="sg-list"><thead>
+      <tr><th>id</th><th>name</th><th>status</th><th>L</th><th>tokens</th><th>iters</th><th>actions</th></tr>
+    </thead><tbody></tbody></table>
+    <div id="sg-detail"></div>
   </section>
 </main>
 <footer>

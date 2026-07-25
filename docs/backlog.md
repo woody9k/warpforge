@@ -118,8 +118,11 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
 * **S-6 Multi-model routing + quorum** for anomalies/promotions.
 * **S-7 Semantic research memory**: pgvector/embeddings over hypotheses,
   decisions, critiques, negative results (v0.1 uses Postgres text search).
-* **S-8 SAGE UI**: programs, research graph, approval queue, timeline, claim
-  detail, budget/policy, model runs.
+* **S-8 SAGE UI** — *partially shipped*: the director tab covers programs,
+  program creation, both human gates (approval queue + hypothesis review),
+  run start/step with waiting/stop reasons, claim detail with verified
+  evidence, and the decision trail. **Remaining:** research graph, timeline,
+  dedicated model-runs/budget/policy views.
 * **S-9 Versioned scientific entities**: `sage_*_versions` history tables so
   substance changes never depend on runtime merge discipline (limitations S2).
 
