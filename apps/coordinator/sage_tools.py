@@ -21,6 +21,8 @@ from __future__ import annotations
 import json
 import re
 
+from pydantic import ValidationError
+
 from apps.coordinator import store
 from apps.coordinator.runner import experiments_dir
 from apps.coordinator.sage_policy import PolicyDenied, authorize
@@ -135,10 +137,16 @@ def _get_experiment_validations(program, args):
             "validations": store.experiment_validations(args["experiment_id"])}
 
 
-def _get_bundle_manifest(program, args):
+def bundle_manifest(experiment_id: object) -> dict:
+    """Read one experiment's bundle manifest, safely.
+
+    Public because the MCP resource surface reads the same manifest through
+    the same containment checks — one implementation, no second path.
+    """
+
     # Defense in depth: id-shape validation *and* containment after resolving,
     # so neither a crafted id nor a symlinked bundle dir can escape the store.
-    exp_id = _safe_id(args["experiment_id"])
+    exp_id = _safe_id(experiment_id)
     root = experiments_dir().resolve()
     manifest_path = (root / exp_id / "manifest.json").resolve()
     if not manifest_path.is_relative_to(root):
@@ -146,6 +154,10 @@ def _get_bundle_manifest(program, args):
     if not manifest_path.is_file():
         raise ToolExecutionError(f"no bundle manifest for experiment {exp_id!r}")
     return json.loads(manifest_path.read_text())
+
+
+def _get_bundle_manifest(program, args):
+    return bundle_manifest(args["experiment_id"])
 
 
 def _compare_experiments(program, args):
@@ -186,7 +198,12 @@ def _create_hypothesis(program, args):
     reserved id is what makes crash recovery and duplicate submission
     converge on exactly one hypothesis.
     """
-    output = PlannerOutput.model_validate(args["planner_output"])
+    try:
+        output = PlannerOutput.model_validate(args["planner_output"])
+    except ValidationError as exc:
+        # A schema failure is a tool error, not an unhandled crash: it must
+        # fail loud *and* leave an audit row like every other tool outcome.
+        raise ToolExecutionError(f"planner_output failed schema validation: {exc}") from exc
     id_kwargs = (
         {"id": _safe_id(args["hypothesis_id"])} if args.get("hypothesis_id") else {}
     )

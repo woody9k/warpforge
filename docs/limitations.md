@@ -125,7 +125,9 @@ S1. **Human-gated loop; claims cap at level 2.** The persisted research loop
     are unreachable and will stay so** until a convergence study (level 3) and
     the independent-verification path (B-2/F-9, level 4) exist — nothing
     produces those requirement keys, so `assert_can_promote` refuses them.
-    The MCP adapter remains unbuilt (S-5); the UI ships a director tab
+    Two protocol surfaces reach this loop — native REST and the MCP
+    adapter (S-5, see S5 below) — and neither carries approval authority.
+    The UI ships a director tab
     (programs, both gates, runs, claims + repeat, decision trail) — research
     graph, timeline, and model-run views are still S-8.
 S1e. **A level-2 repeat is weak evidence, deliberately.** The repeat re-runs
@@ -186,3 +188,32 @@ S3. **Spec modules `planner.py` / `critic.py` / `memory.py` are deferred.**
 S4. **No semantic research memory.** v0.1 will use Postgres text search over
     hypotheses/decisions/critiques/negative results; vector/embedding search
     is S-7.
+S5. **MCP adapter has never been run against a real MCP client.** `apps/mcp/`
+    implements the spec §13 tool/resource/prompt surface and is tested by
+    driving its handlers directly, because the `mcp` SDK is an optional
+    dependency (`pip install 'metric-forge[mcp]'`) that CI does not install.
+    What is verified: the tool table matches the spec, reads agree with their
+    REST equivalents, writes route through `call_tool` into the audit,
+    denials surface with the full decision, undeclared arguments are refused,
+    unimplemented tools fail loud, and no admin action is reachable. What is
+    **not** verified: a single real MCP session. Nothing above the SDK
+    boundary has been exercised — transport framing, the SDK's decorator
+    names and type constructors (`ResourceTemplate`, `PromptArgument`,
+    `GetPromptResult`), and how a client renders a raised tool error are all
+    unconfirmed. Treat the first run against a real client as an integration
+    test, not a regression.
+S5a. **Resource reads are not in the tool-call audit.** A `warpforge://` URI
+    carries no research-program context, so resource reads call the same
+    service functions as the REST GET endpoints rather than passing through
+    `sage_tools.call_tool`; like those GETs they are unaudited R0 reads. Every
+    *write*, and every read a program performs as an agent, goes through the
+    audited tool surface.
+S5b. **Program creation declares its own autonomy level and allowlists.** On
+    both REST and MCP the caller supplies `autonomy_level`, allowed metric
+    hashes, matter configurations, and mutation operators when creating a
+    program, and a DRAFT program is already write-eligible. The gate that
+    matters is structural — the *approval* surface is a separate router that
+    neither protocol surface can reach — but a caller-declared allowlist is a
+    weaker constraint than it looks. Narrowing this (director-owned
+    allowlists, or DRAFT programs refusing submission tools) is future work
+    and would change REST semantics too, so it is not an MCP-only fix.

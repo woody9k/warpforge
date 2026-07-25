@@ -50,6 +50,8 @@ apps/coordinator/
 apps/api/
   sage.py                research surface (/api/v1/sage) — model-adjacent
   sage_admin.py          director surface (/api/v1/sage-admin) — approvals
+apps/mcp/                MCP adapter (S-5): server + tools_{geometry,matter,
+                         fabric,research} + resources; optional `mcp` SDK
 prompts/sage/*.md        versioned role prompts, content-hashed per ModelRun
 ```
 
@@ -229,9 +231,47 @@ idempotent: no duplicate submissions or objects, and explicit
 before the ledger settles — the final object is still unique
 (`limitations.md` S1d; threat model).
 
-## 8. Deliberately absent in v0.1
+## 8. Protocol surfaces: REST and MCP
 
-- **MCP adapter (S-5)** — the native API is the only surface.
+Two surfaces, one set of services. `apps/mcp/` (S-5) serves the architecture
+spec §13 surface — 18 tools, 7 `warpforge://` resource templates, 6 versioned
+prompts — over stdio, behind the optional `mcp` extra (`pip install
+'metric-forge[mcp]'`) imported lazily exactly like the gateway's Anthropic
+SDK, so the package and the whole test suite run without it.
+
+The adapter adds no authority and holds no logic of its own:
+
+- **Static binding.** Each MCP tool name is bound *in server code* to one
+  `(registry tool, role)` pair. A client cannot name a role, so the registry's
+  per-role allowlist keeps its meaning; a binding naming an unknown tool or a
+  role that tool forbids fails at import.
+- **One choke point.** Tool calls go through `sage_tools.call_tool` —
+  identical policy decisions, identical `sage_tool_calls` audit rows,
+  identical honest failure for registry tools this phase has not implemented
+  (six of the spec's names, which say so rather than stubbing). The two
+  operations with no registry tool — program creation and run step — call the
+  same `apps/api/sage.py` handler objects the REST routes expose, so drift
+  between surfaces is impossible.
+- **Reserve-first writes.** MCP writes take an `idempotency_key` argument and
+  reserve the artifact's id via the same `store.record_idempotent` ledger
+  before the side effect.
+- **Untrusted input stays inert.** Undeclared tool arguments are refused
+  loudly (`additionalProperties: false`) *and* projected out before dispatch;
+  prompt arguments are fenced by the gateway's own untrusted-context builder.
+  Nothing arriving over MCP can add a tool or widen a permission.
+- **MCP identity is never admin identity.** `apps/mcp` does not import
+  `sage_admin` or the reconciler, no tool name approves anything, and the
+  suite drives the entire surface with every admin entry point booby-trapped
+  to prove it. A model driving MCP cannot approve its own work.
+
+Resource reads mirror the REST GET endpoints and are therefore unaudited R0
+reads (`limitations.md` S5a), and the adapter has not yet been exercised
+against a real MCP client (S5).
+
+## 9. Deliberately absent in v0.1
+
+- **A real MCP client session (S-5 remainder)** — the adapter ships (§9) but
+  has only ever been driven by its own handlers, never by an MCP client.
 - **Local model provider and multi-model routing/quorum (S-1 rest, S-6)** —
   the hosted Anthropic provider ships; nothing runs offline but the mock.
 - **Semantic research memory (S-7)** — memory search is SQL text-match.

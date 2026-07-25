@@ -114,6 +114,8 @@ apps/
   coordinator  runner.py (experiments), matter_runner.py, fabric_runtime.py
                (CA, local host registration, dispatch, verification), provenance,
                sage_{gateway,policy,tools,evidence,runtime,scheduler,reconciler}.py
+  mcp        SAGE MCP adapter (S-5): server.py + tools_{geometry,matter,
+             fabric,research}.py + resources.py; optional `mcp` SDK
   agent      apps/agent/main.py (outbound-only worker agent), preflight.py
   worker_symbolic / worker_numerical   Celery workers (legacy queue path)
   web/static  vanilla-JS SPA (index.html, app.js, style.css)
@@ -240,7 +242,7 @@ What's next lives in **`docs/backlog.md`**: the B-series (platform: numerical
 Gate 3, EM path, independent solver B-2, then the campaign engine B-22 behind
 its gates), the F-series (fabric: container runtime adapters F-5, MinIO data
 plane F-8, cross-arch verification F-9, signed agent updates F-11), and the
-S-series (SAGE: real model providers, MCP S-5, routing/quorum S-6, semantic
+S-series (SAGE: real model providers, routing/quorum S-6, semantic
 memory S-7, UI S-8, versioned-entity history S-9). Unresolved questions are
 catalogued there too (U-, US-, UE-, F-U-).
 

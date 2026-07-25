@@ -38,6 +38,12 @@ dev = [
 llm = [
     "anthropic>=0.40",
 ]
+# The Model Context Protocol SDK, needed only to *serve* the SAGE MCP adapter
+# (`python -m apps.mcp.server`).  Deliberately optional for the same reason as
+# `llm`: `apps/mcp/*` imports and the whole test suite run without it.
+mcp = [
+    "mcp>=1.0",
+]
 
 [tool.setuptools]
 package-dir = { "" = "packages" }

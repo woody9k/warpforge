@@ -152,3 +152,45 @@ registry can reach these endpoints, so a model can never approve its own work.
 | GET | `/approvals` | pending approval queue |
 | POST | `/approvals/{id}/decide` | approve/reject; approval binds to the plan hash the human saw — a changed hash returns 409 |
 | POST | `/reconcile` | expire stale approvals + resume incomplete runs |
+
+### SAGE MCP surface (S-5) — adapter over the same services
+
+Not HTTP: `apps/mcp` speaks the Model Context Protocol over stdio. Install the
+optional SDK and run it:
+
+```bash
+pip install 'metric-forge[mcp]'
+DATABASE_URL=... python -m apps.mcp.server
+```
+
+Every tool is bound in server code to one `(registry tool, role)` pair and
+dispatched through `sage_tools.call_tool`, so policy denials, the append-only
+tool-call audit, and error semantics are identical to the REST surface. Writes
+take an `idempotency_key` argument with the same reserve-first semantics as
+the `x-idempotency-key` header. **Nothing on this surface reaches
+`/api/v1/sage-admin`** — no approve, reject, activate, resume, stop,
+hypothesis review, or reconcile.
+
+| MCP tool | routes to | status |
+|---|---|---|
+| `warp_forge.metrics.list` \| `.get` | `list_metrics` \| `get_metric` | available |
+| `warp_forge.experiments.get` \| `.results` \| `.validations` \| `.compare` | matching read tools | available |
+| `warp_forge.experiments.create` | `submit_geometry_experiment` | **fails loud** (not wired) |
+| `warp_forge.matter.configurations.mutate` \| `.simulate` | `mutate_matter_configuration` \| `submit_matter_analysis` | available (reserve-first) |
+| `warp_forge.matter.configurations.create` | `create_matter_configuration` | **fails loud** (not wired) |
+| `warp_forge.workers.capabilities` | `list_worker_capabilities` | available |
+| `warp_forge.research.programs.create` | `apps/api/sage.py::create_program` | available |
+| `warp_forge.research.hypotheses.create` | `create_hypothesis` | available (reserve-first) |
+| `warp_forge.research.run.step` | `apps/api/sage.py::step_run` | available |
+| `warp_forge.research.plans.create` \| `.claims.create` \| `.critiques.create` \| `.run.pause` | matching registry tools | **fail loud** (not wired) |
+
+Resources — `warpforge://metrics/{name}`, `…/experiments/{id}`,
+`…/experiments/{id}/manifest`, `…/research-programs/{id}`,
+`…/hypotheses/{id}`, `…/claims/{id}`, `…/policies/{id}` — mirror the REST GET
+surface. Prompts — `sage-plan-research-program`, `sage-design-experiment`,
+`sage-analyze-results`, `sage-criticize-plan`, `sage-challenge-claim`,
+`sage-summarize-program` — return the versioned `prompts/sage/*.md` files with
+their content hash; client-supplied arguments are fenced as untrusted data.
+
+See `docs/sage-protocol.md` for the full client contract and
+`docs/limitations.md` S5 for what is not yet verified.
