@@ -78,8 +78,15 @@ execution — used by tests and no-broker dev), `DATABASE_URL` (defaults to
 `sqlite:///./forge.db`; compose uses Postgres), `EXPERIMENTS_DIR` (bundle
 output), `FORGE_DATA_DIR` (fabric CA key + artifact secret + staging),
 `FORGE_PORT` (compose host port), `FORGE_DISABLE_LOCAL_WORKER=1`,
-`FORGE_SAGE_PROVIDER` (model provider, default `mock` — the only one shipped),
+`FORGE_SAGE_PROVIDER` (SAGE model provider: `mock` (default, keyless — the CI
+spine) or `anthropic`), `FORGE_SAGE_MODEL` (hosted model id, default
+`claude-opus-5`; must be present in `MODEL_PRICES_USD_PER_MTOK`),
+`ANTHROPIC_API_KEY` (read by the SDK only, never logged or persisted),
 `FORGE_SAGE_MOCK_SCRIPT` (JSON file scripting mock responses in tests).
+
+The `anthropic` provider needs the optional extra: `.venv/bin/pip install
+-e ".[llm]"`. It is deliberately not installed in the test environment — the
+whole suite must pass with no key and no network.
 
 ## 4. Architecture map
 

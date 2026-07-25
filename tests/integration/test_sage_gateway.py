@@ -154,6 +154,107 @@ def test_unknown_provider_fails_loud(env, monkeypatch):
         gateway.invoke_role(_program(), Role.PLANNER, {})
 
 
+# ------------------------------------------------ hosted provider, end to end
+#
+# Driven through the real gateway machinery with a fake SDK client — no key,
+# no network.  These pin the coordinator-side handling of a hosted provider,
+# not the Anthropic wire protocol (which CI cannot exercise; see
+# docs/limitations.md S1a).
+
+class _FakeAnthropicClient:
+    def __init__(self, result):
+        self._result = result
+
+    def with_options(self, **kwargs):
+        return self
+
+    @property
+    def messages(self):
+        return self
+
+    def create(self, **request):
+        if isinstance(self._result, Exception):
+            raise self._result
+        return self._result
+
+
+def _hosted(gateway, monkeypatch, result):
+    """Install a hosted provider whose SDK client returns/raises ``result``."""
+    import types
+    provider = gateway.AnthropicProvider.__new__(gateway.AnthropicProvider)
+    provider.model = "claude-opus-5"
+    provider.model_version = "claude-opus-5"
+    provider._sdk = types.SimpleNamespace(
+        APITimeoutError=TimeoutError, APIConnectionError=ConnectionError,
+        RateLimitError=type("RateLimitError", (Exception,), {}),
+        APIStatusError=type("APIStatusError", (Exception,), {}))
+    provider._client = _FakeAnthropicClient(result)
+    monkeypatch.setitem(gateway._provider_cache, "anthropic", provider)
+    monkeypatch.setenv("FORGE_SAGE_PROVIDER", "anthropic")
+    return provider
+
+
+def _hosted_response(text, **kw):
+    import types
+    return types.SimpleNamespace(
+        content=[types.SimpleNamespace(type="text", text=text)],
+        stop_reason=kw.get("stop_reason", "end_turn"),
+        stop_details=kw.get("stop_details"),
+        model=kw.get("model", "claude-opus-5"),
+        usage=types.SimpleNamespace(input_tokens=1000, output_tokens=200))
+
+
+def test_hosted_provider_run_records_real_provenance(env, monkeypatch):
+    store, gateway, _, _, _ = env
+    from forge_sage import Role
+    payload = json.dumps(gateway._CANNED["planner"])
+    _hosted(gateway, monkeypatch, _hosted_response(payload))
+    prog = _program()
+    store.save_program(prog)
+    run, updated = gateway.invoke_role(prog, Role.PLANNER, {"objective": "x"})
+    assert run.status.value == "succeeded"
+    assert run.provider == "anthropic" and run.model == "claude-opus-5"
+    assert run.model_version == "claude-opus-5"
+    assert run.prompt_tokens == 1000 and run.completion_tokens == 200
+    assert run.cost_usd == pytest.approx(1000 * 5.0 / 1e6 + 200 * 25.0 / 1e6)
+    assert updated.budget.usage.model_cost_usd == pytest.approx(run.cost_usd)
+
+
+def test_hosted_refusal_is_a_rejected_run_not_a_circuit_failure(env, monkeypatch):
+    store, gateway, _, _, _ = env
+    import types
+    from forge_sage import Role
+    gateway.reset_circuit()
+    details = types.SimpleNamespace(category="cyber")
+    _hosted(gateway, monkeypatch, _hosted_response(
+        "", stop_reason="refusal", stop_details=details))
+    prog = _program()
+    store.save_program(prog)
+    for _ in range(gateway.CIRCUIT_THRESHOLD + 1):
+        run, _ = gateway.invoke_role(prog, Role.PLANNER, {})
+        assert run.status.value == "rejected"
+        assert "cyber" in run.error
+    # A content refusal is not provider ill-health: the circuit stays closed.
+    assert gateway._consecutive_failures.get("anthropic", 0) == 0
+
+
+def test_hosted_error_text_is_scrubbed_before_it_is_persisted(env, monkeypatch):
+    store, gateway, _, _, _ = env
+    from forge_sage import Role
+    secret = "sk-ant-integration-secret-value"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", secret)
+    provider = _hosted(gateway, monkeypatch, None)
+    provider._client = _FakeAnthropicClient(
+        provider._sdk.APIStatusError(f"401 invalid x-api-key {secret}"))
+    provider._sdk.APIStatusError.status_code = 401
+    prog = _program()
+    store.save_program(prog)
+    run, _ = gateway.invoke_role(prog, Role.PLANNER, {})
+    assert run.status.value == "failed"
+    assert secret not in run.error
+    assert secret not in json.dumps(store.model_runs_for_program(prog.id))
+
+
 # -------------------------------------------------------------------- policy
 
 def test_unknown_tool_denied(env):

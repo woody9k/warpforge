@@ -101,9 +101,12 @@ validated results — while Warp Forge remains the sole authority on validity.
 Every iteration passes two human gates (hypothesis review, hash-bound plan
 approval), every model call and tool attempt is audited, claims are enforced
 against a 6-level evidence ladder in code, and evidence is re-verified
-artifact-by-artifact before a claim can cite it. v0.1 ships with a
-deterministic mock model provider (no keys, CI-runnable) and can produce
-level-1 observations only.
+artifact-by-artifact before a claim can cite it. It defaults to a
+deterministic mock model provider (no keys, CI-runnable); a hosted Anthropic
+provider is available behind the same interface
+(`FORGE_SAGE_PROVIDER=anthropic`, `pip install -e ".[llm]"`) but has not yet
+been exercised against the live API. SAGE can produce level-1 observations
+only.
 
 SAGE is **not** an autonomous physicist or a discovery engine, and it cannot
 open the campaign-search gates. See

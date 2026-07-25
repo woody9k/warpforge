@@ -31,9 +31,10 @@ packages/forge_sage      pure domain: entities, 9 state machines, policy
                          predicates (L0-L4, R0-R5), hard budgets, claim
                          ladder, evidence rules, tool registry, output schemas
 apps/coordinator/
-  sage_gateway.py        model gateway: mock provider, structured-output-or-
-                         failed-run, oversize cap, retries, circuit breaker,
-                         budget gating, full ModelRun provenance
+  sage_gateway.py        model gateway: mock + hosted Anthropic providers (all
+                         SDK I/O confined here), structured-output-or-failed-
+                         run, oversize cap, retries, circuit breaker, budget
+                         gating, full ModelRun provenance
   sage_policy.py         the authorization choke point (enforced outside the
                          model); explicit auditable decisions
   sage_tools.py          tool dispatch: authorize → execute → append-only
@@ -84,11 +85,38 @@ the concise structured decision, **never hidden chain-of-thought**; the audit
 trail's claim is "this recorded decision was made with this recorded input
 and output", not "this is what the model was thinking".
 
-v0.1 ships the deterministic mock provider only. It is the CI spine: the
-entire vertical slice runs without keys or network. Hosted/local providers
-and multi-model routing/quorum are S-series follow-ons behind the same
-interface; provider credentials, when they arrive, live only inside provider
-constructors — never in model context, records, or API responses.
+Two providers ship, selected by `FORGE_SAGE_PROVIDER`:
+
+- **`mock` (default)** — deterministic canned/scriptable outputs. It is the CI
+  spine: the entire vertical slice runs without keys or network.
+- **`anthropic`** — hosted, behind the same `ModelProvider` interface. The SDK
+  is an optional dependency (`pip install 'metric-forge[llm]'`) imported
+  inside the constructor, so the module imports fine without it. The role
+  prompt becomes the system prompt and the fenced untrusted context becomes
+  the user message — the trust boundary the prompt already states, now
+  structural. Structured output is requested via `output_config` with a
+  schema derived from the role's pydantic model and reduced to the API's
+  supported subset; a schema the subset cannot express (an open mapping) is
+  omitted rather than silently distorted. Post-validation against the
+  pydantic model remains the only gate. Usage is priced from one visible
+  per-model constant — an unpriced model is refused at construction, because
+  a silently free model would bypass the program budget.
+
+Failure mapping is explicit: timeout/connection/rate-limit/5xx are transient
+(gateway retries, then `TIMEOUT`); other 4xx are terminal `FAILED`; a
+content-policy refusal is a terminal `REJECTED` run carrying the refusal
+category and, deliberately, does **not** trip the circuit breaker — the
+provider is healthy, it declined. An unknown provider name, a missing SDK, or
+a missing credential fails loud; nothing ever falls back to the mock.
+
+Provider credentials are read from the environment by the SDK inside the
+provider constructor only — never in model context, records, or API
+responses. Error text crossing the provider boundary is scrubbed of any
+configured credential value before it can reach a persisted ModelRun.
+
+Multi-model routing/quorum (S-6) and a local OpenAI-compatible provider are
+still ahead; the hosted provider has not yet been exercised against the live
+API (`limitations.md` S1a).
 
 ## 5. Evidence and the claim ladder
 
@@ -134,7 +162,8 @@ before the ledger settles — the final object is still unique
 ## 8. Deliberately absent in v0.1
 
 - **MCP adapter (S-5)** — the native API is the only surface.
-- **Hosted/local model providers and routing/quorum (S-1 rest, S-6).**
+- **Local model provider and multi-model routing/quorum (S-1 rest, S-6)** —
+  the hosted Anthropic provider ships; nothing runs offline but the mock.
 - **Semantic research memory (S-7)** — memory search is SQL text-match.
 - **SAGE UI (S-8)** — API-only; audit reads exist for all records.
 - **Geometry-experiment execution** — the slice runs the matter path.
