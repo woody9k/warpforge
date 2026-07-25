@@ -291,3 +291,49 @@ S5b. **Program creation declares its own autonomy level and allowlists.** On
     weaker constraint than it looks. Narrowing this (director-owned
     allowlists, or DRAFT programs refusing submission tools) is future work
     and would change REST semantics too, so it is not an MCP-only fix.
+S6. **Multi-model quorum has only ever run on mock providers.** (S-6,
+    shipped.) Role→tier routing and the N-way quorum are wired end to end and
+    tested — role routing recorded on the ModelRun and in the decision trail,
+    a quorum that agrees despite differing prose, one that disagrees and
+    records every position without inventing a winner, one that cannot afford
+    N seats failing loud, a participant failing mid-quorum — but **every one
+    of those runs is several `mock:<model>` seats in one process**. No quorum
+    in this repo has ever contacted a live API, so the multi-provider path
+    inherits all of S1a's unknowns and adds its own: no real two-provider
+    deployment has been observed, and whether two genuinely different frontier
+    models converge on the same *decision projection* often enough for
+    unanimity to be workable in practice is unmeasured. It could turn out that
+    the honest answer is "they rarely agree", which would be a real finding
+    about the rule, not a bug — but it is currently untested either way.
+S6a. **The decision projection is a judgement call, not a derivation.** Which
+    fields "carry the decision" for each role
+    (`forge_sage.routing.QUORUM_PROJECTIONS`) was chosen by hand. A projection
+    that is too narrow declares consensus over a genuine disagreement in an
+    unprojected field; too wide and prose noise reads as dissent. The current
+    choices exclude `confidence` (never numerically equal between models) and
+    all free text. The rule is versioned (`QUORUM_RULE_ID`) and recorded on
+    every report so a stored outcome names the rule that produced it, but
+    there is no evidence yet that these are the *right* fields — only that
+    they are explicit, in code, and reviewable.
+S6b. **The archivist cannot participate in a quorum.** Its output is entirely
+    free prose with no structured decision field, and there is no honest
+    code-level test for "two summaries say the same thing". Configuring it as
+    a quorum role fails loud rather than falling back to a similarity
+    heuristic or a model adjudicator. Spec §11 lists archivist work as local
+    anyway, so this costs nothing today, but a role whose value *is* its prose
+    is simply outside what this rule can decide.
+S6c. **Circuit breaker and pricing are per provider name, not per seat.** Two
+    quorum seats on the same provider with different models
+    (`anthropic:claude-opus-5`, `anthropic:claude-sonnet-5`) share one circuit
+    breaker, so one model's ill-health can open the circuit for its sibling
+    seat. Combined with S1b (per-process gateway state) this means quorum
+    availability is coarser than quorum membership. Seats also run
+    **sequentially**, so an N-way quorum takes roughly N × the latency of a
+    single call; there is no concurrency in the gateway.
+S6d. **A quorum decision has no dedicated storage or UI.** The report is
+    persisted inside the `routing` field of a `model_routing` DecisionRecord
+    (JSON), reusing existing tables rather than adding a migration. That is
+    queryable and auditable but not indexed: "show me every divided quorum"
+    is a JSON scan, not a query. A `sage_quorum_reports` table with indexed
+    `outcome`/`role` columns, and a director-facing view of a divided panel,
+    are the natural follow-ons.

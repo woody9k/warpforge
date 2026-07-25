@@ -20,6 +20,11 @@ class DecisionType(StrEnum):
     ACTIVATE = "activate"
     RESUME = "resume"
     HUMAN_REVIEW = "human_review"
+    # Gateway decisions.
+    #: Which model (or quorum) served a role invocation, and why (spec §11:
+    #: "Persist every routing decision").  Carries the quorum report when the
+    #: role was routed to a quorum.
+    MODEL_ROUTING = "model_routing"
     # Loop decisions.
     OBSERVE = "observe"
     PROPOSE_HYPOTHESIS = "propose_hypothesis"

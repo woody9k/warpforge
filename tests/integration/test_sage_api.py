@@ -91,10 +91,18 @@ def test_propose_hypothesis_full_audit_trail(env):
     assert runs[0]["prompt_path"] == "prompts/sage/planner.md"
     assert runs[0]["prompt_hash"]
 
-    # Decision recorded and hashed.
+    # Decision recorded and hashed.  The trail carries the routing decision
+    # (spec §11, "persist every routing decision") ahead of the science
+    # decision it enabled, so index-independent lookup by type.
     decisions = client.get(f"/api/v1/sage/programs/{prog['id']}/decisions").json()
-    assert decisions[0]["decision_type"] == "propose_hypothesis"
-    assert decisions[0]["hash"]
+    by_type = {d["decision_type"]: d for d in decisions}
+    assert by_type["propose_hypothesis"]["hash"]
+    assert by_type["propose_hypothesis"]["model_run_id"] == body["model_run_id"]
+    routing = by_type["model_routing"]
+    assert routing["model_run_id"] == body["model_run_id"]
+    assert routing["routing"]["tier"] == "frontier"      # planner is a frontier role
+    assert routing["routing"]["provider_spec"] == "mock"
+    assert "frontier_roles" in routing["routing"]["reason"]
 
     # Tool call audited as allowed.
     calls = client.get(f"/api/v1/sage/programs/{prog['id']}/tool-calls").json()

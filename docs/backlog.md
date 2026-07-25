@@ -118,7 +118,7 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
   priced usage. **Remaining:** a live-API smoke run (the hosted provider is
   only tested against a fake SDK — limitations S1a), a local
   OpenAI-compatible provider (`FORGE_SAGE_LOCAL_BASE_URL`) for offline
-  inference, and multi-model routing/quorum (S-6).
+  inference. Multi-model routing/quorum landed separately as S-6.
 * **S-2 Policy engine + read-only copilot** — *shipped*: coordinator-enforced
   autonomy (L0–L4), risk (R0–R5), role tool allowlists, program-status and
   loop-cap gates; 17 read tools + planner hypothesis proposal; `/api/v1/sage`
@@ -172,7 +172,45 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
   (`experiments.create`, `matter.configurations.create`, `plans.create`,
   `claims.create`, `critiques.create`, `run.pause`) fail loud until their
   service impls land.
-* **S-6 Multi-model routing + quorum** for anomalies/promotions.
+* **S-6 Multi-model routing + quorum** — *shipped*: `packages/forge_sage/
+  routing.py` (pure) + the routing/quorum path in `apps/coordinator/
+  sage_gateway.py`. `ModelPolicy.local_roles`/`frontier_roles`/`quorum_roles`
+  now actually select the model — the fields were previously dead — with the
+  provider/model behind each tier set by `FORGE_SAGE_LOCAL_PROVIDER` /
+  `FORGE_SAGE_FRONTIER_PROVIDER` / `FORGE_SAGE_QUORUM_PROVIDERS` as
+  `<provider>[:<model>]` specs. No default tier: an unassigned or
+  doubly-assigned role fails loud. Spec §11's "persist every routing decision"
+  is literal — routing (tier, the rule that chose it, provider spec, quorum
+  id/index) is written on the `ModelRun` at creation, plus one `model_routing`
+  `DecisionRecord` per invocation. A quorum asks N seats the identical prompt
+  and combines **in code**: unanimity on a per-role *decision projection*
+  (`QUORUM_RULE_ID = "unanimous-decision-projection/1"`), never a model
+  adjudicating its own panel and never byte equality over prose. Three
+  recorded outcomes — `consensus`, `divided` (every position preserved, no
+  winner invented, raises so the loop stops for a human), `incomplete` (a
+  failed seat is never combined away into a smaller quorum). N-way worst-case
+  budget reservation before any provider is contacted; a quorum that cannot
+  afford all N is refused rather than silently degraded. Tested entirely on
+  mock providers (multiple `mock:<model>` seats scripted via the new
+  model-qualified `"<role>@<model>"` script keys).
+  **Remaining:** never run against live models (limitations S6) — in
+  particular, whether two real frontier models agree on a projection often
+  enough for unanimity to be practical is unmeasured; the projection field
+  choices are hand-picked judgement (S6a); the archivist cannot participate
+  (S6b); seats run sequentially and share a per-provider circuit breaker
+  (S6c); reports live in DecisionRecord JSON with no indexed table or director
+  UI for a divided panel (S6d) — a `sage_quorum_reports` migration is the
+  obvious follow-on but was deliberately left out of this change. The runtime
+  ships with `quorum_roles` empty, so no program is routed to a quorum until a
+  director opts in.
+* **S-7 Semantic research memory**: pgvector/embeddings over hypotheses,
+  decisions, critiques, negative results (v0.1 uses Postgres text search).
+* **S-8 SAGE UI** — *partially shipped*: the director tab covers programs,
+  program creation, both human gates (approval queue + hypothesis review),
+  run start/step with waiting/stop reasons, claim detail with verified
+  evidence, the repeat → level-2 action with its reproduction report, and the
+  decision trail. **Remaining:** research graph, timeline, dedicated
+  model-runs/budget/policy views.
 * **S-7 Semantic research memory** — *partially shipped*: similarity search
   over hypotheses, claims, critiques and decisions replaces the SQL `LIKE`
   scan, so a rephrased proposal surfaces the falsified work it duplicates

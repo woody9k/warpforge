@@ -17,6 +17,16 @@ Contract (architecture spec §5.5, §15; acceptance plan §3):
 * Transient provider errors (timeout/connection) are retried up to the model
   policy's ``max_retries``; a per-provider circuit breaker opens after
   ``CIRCUIT_THRESHOLD`` consecutive failures and fails loud until reset.
+* Routing is policy, not caller choice (spec §11).  The program's
+  ``ModelPolicy`` assigns each role to the *local*, *frontier*, or *quorum*
+  tier; the environment says which provider/model backs each tier.  Every
+  invocation persists which model served it and the rule that selected it —
+  on the ``ModelRun`` and as a ``model_routing`` ``DecisionRecord``.
+* A quorum asks N independently configured models the same question and
+  combines their answers **in code** (:func:`~forge_sage.combine_quorum`,
+  unanimity on a per-role decision projection).  Disagreement is a recorded
+  outcome that escalates, never a tie broken silently; a quorum that cannot
+  afford all N seats is refused rather than run with fewer.
 
 Two providers ship: the deterministic ``mock`` (the default and the CI spine —
 the whole platform runs with no key and no network) and ``anthropic``, a hosted
@@ -44,17 +54,34 @@ from typing import Protocol
 from pydantic import ValidationError
 
 from apps.coordinator import store
+from forge_domain.entities import new_id
 from forge_sage import (
     Budget,
     BudgetExceeded,
+    DecisionRecord,
+    DecisionType,
+    MIN_QUORUM_SIZE,
+    ModelPolicy,
     ModelRun,
+    QUORUM_CAPABLE_ROLES,
+    QUORUM_RULE_ID,
+    QuorumOutcome,
+    QuorumParticipant,
+    QuorumReport,
     ResearchProgram,
     Role,
     ROLE_OUTPUT_SCHEMAS,
     ROLE_PROMPT_PATHS,
+    RoutingError,
+    RoutingTier,
     build_prompt_template,
     can_afford,
     charge,
+    combine_quorum,
+    project_decision,
+    projection_hash,
+    routing_reason,
+    tier_for_role,
     transition,
 )
 from forge_sage.states import ModelRunStatus
@@ -95,6 +122,24 @@ class ProviderRefusal(GatewayError):
     Distinct from a transport failure: the provider is healthy, so this does
     not feed the circuit breaker.  The run is terminal ``REJECTED``.
     """
+
+
+class QuorumUnresolved(GatewayError):
+    """A quorum did not reach consensus, or did not complete.
+
+    Raised — never returned as if it were an answer — so that no caller can
+    proceed on a contested decision.  ``report`` is the persisted
+    :class:`~forge_sage.QuorumReport`: every participant's answer, every
+    distinct position, and the code-derived outcome.  The loop turns this into
+    a durable STOP (``advance()`` already classifies :class:`GatewayError`), so
+    a divided quorum surfaces to a human instead of being voted away.
+    """
+
+    def __init__(self, report: QuorumReport) -> None:
+        super().__init__(
+            f"quorum for role {report.role.value!r} is "
+            f"{report.outcome.value}: {report.detail}")
+        self.report = report
 
 
 def redact_secrets(text: str) -> str:
@@ -212,6 +257,10 @@ _CANNED: dict[str, dict] = {
 }
 
 
+#: Model name a mock provider reports when the spec names none.
+DEFAULT_MOCK_MODEL = "forge-mock"
+
+
 class MockProvider:
     """Deterministic mock — the CI spine (acceptance plan §16).
 
@@ -226,24 +275,38 @@ class MockProvider:
 
     When a role's list is exhausted (or absent) the built-in canned output is
     served, so scripts only need to override what a test cares about.
+
+    A mock instance carries a *model name* (``mock:<model>`` in a provider
+    spec), which lets a quorum be exercised with several distinguishable mock
+    participants and no network.  Script keys may therefore be qualified per
+    model — ``"skeptic@mock-b"`` is consumed only by the instance whose model
+    is ``mock-b``, and falls back to the unqualified ``"skeptic"`` queue and
+    then to the canned output.  Qualification is what makes a *disagreeing*
+    quorum scriptable; unqualified keys keep every pre-existing script working.
     """
 
     name = "mock"
-    model = "forge-mock"
     model_version = "1"
 
-    def __init__(self) -> None:
+    def __init__(self, model: str | None = None) -> None:
+        self.model = model or DEFAULT_MOCK_MODEL
         self._script: dict[str, list[dict]] = {}
         script_path = os.environ.get("FORGE_SAGE_MOCK_SCRIPT")
         if script_path:
             self._script = json.loads(Path(script_path).read_text())
 
+    def _next_entry(self, role: Role) -> dict | None:
+        """Pop this instance's next scripted entry (model-qualified first)."""
+
+        for key in (f"{role.value}@{self.model}", role.value):
+            queue = self._script.get(key)
+            if queue:
+                return queue.pop(0)
+        return None
+
     def complete(self, prompt: str, *, role: Role, timeout_s: float,
                  max_output_tokens: int) -> ProviderResponse:
-        entry: dict | None = None
-        queue = self._script.get(role.value)
-        if queue:
-            entry = queue.pop(0)
+        entry = self._next_entry(role)
         if entry is not None and "fail" in entry:
             if entry["fail"] == "timeout":
                 raise TransientProviderError("mock timeout")
@@ -394,7 +457,7 @@ class AnthropicProvider:
 
     name = "anthropic"
 
-    def __init__(self) -> None:
+    def __init__(self, model: str | None = None) -> None:
         try:
             import anthropic  # noqa: PLC0415 — optional dep, imported lazily
         except ModuleNotFoundError as exc:
@@ -404,7 +467,11 @@ class AnthropicProvider:
             ) from exc
         self._sdk = anthropic
 
-        self.model = os.environ.get("FORGE_SAGE_MODEL") or DEFAULT_ANTHROPIC_MODEL
+        # Precedence: the provider spec's explicit model (``anthropic:<model>``,
+        # how a routing tier or a quorum seat names its model), then the
+        # process-wide FORGE_SAGE_MODEL, then the default.
+        self.model = (model or os.environ.get("FORGE_SAGE_MODEL")
+                      or DEFAULT_ANTHROPIC_MODEL)
         self.model_version = self.model
         if self.model not in MODEL_PRICES_USD_PER_MTOK:
             raise GatewayError(
@@ -516,28 +583,160 @@ _PROVIDERS = {"mock": MockProvider, "anthropic": AnthropicProvider}
 _provider_cache: dict[str, ModelProvider] = {}
 
 
-def get_provider() -> ModelProvider:
-    """Resolve the configured provider (memoized); unknown names fail loud.
+def parse_provider_spec(spec: str) -> tuple[str, str | None]:
+    """Split a provider spec ``"<provider>[:<model>]"`` into its parts.
 
-    Memoization keeps per-instance state (e.g. the mock's scripted response
-    queue) coherent across calls within one process.  A provider that fails to
-    construct (missing SDK or credential) is not cached and never substituted.
+    The spec is the unit of routing configuration: a tier or a quorum seat
+    names *which provider and which model*, so two seats of the same provider
+    on different models are distinguishable ("mock:mock-a" vs "mock:mock-b",
+    "anthropic:claude-opus-5" vs "anthropic:claude-haiku-4-5").
     """
 
-    name = os.environ.get("FORGE_SAGE_PROVIDER", "mock")
-    if name not in _provider_cache:
+    cleaned = (spec or "").strip()
+    if not cleaned:
+        raise GatewayError("empty model provider spec")
+    name, sep, model = cleaned.partition(":")
+    name, model = name.strip(), model.strip()
+    if sep and not model:
+        raise GatewayError(
+            f"provider spec {spec!r} names a provider but an empty model")
+    return name, (model or None)
+
+
+def get_provider(spec: str | None = None) -> ModelProvider:
+    """Resolve a provider by spec (memoized); unknown names fail loud.
+
+    ``None`` means the process default ``FORGE_SAGE_PROVIDER``.  Memoization is
+    keyed on the *full spec* so each configured model gets its own instance —
+    which is what keeps per-instance state (e.g. the mock's scripted response
+    queue) separate between quorum seats.  A provider that fails to construct
+    (missing SDK or credential) is not cached and never substituted.
+    """
+
+    key = spec if spec is not None else os.environ.get("FORGE_SAGE_PROVIDER", "mock")
+    if key not in _provider_cache:
+        name, model = parse_provider_spec(key)
         factory = _PROVIDERS.get(name)
         if factory is None:
             raise GatewayError(
                 f"unknown model provider {name!r}; available: {sorted(_PROVIDERS)}")
-        _provider_cache[name] = factory()
-    return _provider_cache[name]
+        _provider_cache[key] = factory(model)
+    return _provider_cache[key]
 
 
 def reset_provider_cache() -> None:
     """Test hook: drop memoized providers (e.g. to re-read a mock script)."""
 
     _provider_cache.clear()
+
+
+# ------------------------------------------------------------------- routing
+#
+# Spec §11: a role is served by the local tier, the frontier tier, or a
+# multi-model quorum.  ``ModelPolicy`` (pure, per program) says *which tier*;
+# the environment says *which provider and model back each tier*, because
+# provider identity is deployment configuration, not scientific policy.
+
+#: Provider spec for each tier.  Both fall back to ``FORGE_SAGE_PROVIDER`` so a
+#: single-provider deployment (and the whole existing test suite) is unchanged.
+TIER_ENV_VARS = {
+    RoutingTier.LOCAL: "FORGE_SAGE_LOCAL_PROVIDER",
+    RoutingTier.FRONTIER: "FORGE_SAGE_FRONTIER_PROVIDER",
+}
+
+#: Comma-separated provider specs, one per quorum seat.  Deliberately has *no*
+#: default: a defaulted quorum would silently choose who votes.
+QUORUM_ENV_VAR = "FORGE_SAGE_QUORUM_PROVIDERS"
+
+
+@dataclass(frozen=True)
+class Routing:
+    """The resolved answer to "who serves this role, and why"."""
+
+    tier: RoutingTier
+    reason: str
+    #: One spec for local/frontier; N (>= MIN_QUORUM_SIZE) for a quorum.
+    specs: tuple[str, ...]
+
+    @property
+    def spec(self) -> str:
+        return self.specs[0]
+
+
+def _quorum_specs() -> tuple[str, ...]:
+    raw = os.environ.get(QUORUM_ENV_VAR, "").strip()
+    if not raw:
+        raise GatewayError(
+            f"a role is routed to the quorum tier but {QUORUM_ENV_VAR} is "
+            "unset; a quorum has no default membership — set it to a "
+            "comma-separated list of provider specs, e.g. "
+            "'anthropic:claude-opus-5,anthropic:claude-sonnet-5'")
+    specs = tuple(s.strip() for s in raw.split(",") if s.strip())
+    for spec in specs:
+        parse_provider_spec(spec)  # shape-check every seat before any call
+    if len(specs) < MIN_QUORUM_SIZE:
+        raise GatewayError(
+            f"{QUORUM_ENV_VAR} lists {len(specs)} provider(s); a quorum needs "
+            f"at least {MIN_QUORUM_SIZE} — one model asked once is not a quorum")
+    duplicates = sorted({s for s in specs if specs.count(s) > 1})
+    if duplicates:
+        # The same memoized instance answering twice is one opinion recorded
+        # twice, not two independent answers.  Refusing this is the difference
+        # between a quorum and a quorum-shaped lie.
+        raise GatewayError(
+            f"{QUORUM_ENV_VAR} repeats provider spec(s) {duplicates}; quorum "
+            "seats must be distinct models — the same model asked twice is one "
+            "opinion, not agreement")
+    return specs
+
+
+def resolve_routing(policy: ModelPolicy, role: Role) -> Routing:
+    """Decide which provider(s) serve ``role``, and record why (spec §11)."""
+
+    try:
+        tier = tier_for_role(policy, role)
+    except RoutingError as exc:
+        raise GatewayError(f"model routing policy error: {exc}") from exc
+    reason = routing_reason(policy, role, tier)
+
+    if tier is RoutingTier.QUORUM:
+        if role.value not in QUORUM_CAPABLE_ROLES:
+            raise GatewayError(
+                f"role {role.value!r} is in ModelPolicy.quorum_roles but has no "
+                "decision projection, so agreement between models cannot be "
+                "decided in code; quorum-capable roles: "
+                f"{sorted(QUORUM_CAPABLE_ROLES)}")
+        specs = _quorum_specs()
+        return Routing(tier=tier, reason=f"{reason}; {len(specs)} seats: "
+                                        f"{', '.join(specs)}", specs=specs)
+
+    env_var = TIER_ENV_VARS[tier]
+    spec = (os.environ.get(env_var)
+            or os.environ.get("FORGE_SAGE_PROVIDER", "mock")).strip()
+    source = env_var if os.environ.get(env_var) else "FORGE_SAGE_PROVIDER"
+    return Routing(tier=tier, reason=f"{reason}; provider spec {spec!r} from "
+                                     f"{source}", specs=(spec,))
+
+
+def _routing_payload(routing: Routing, spec: str, *, quorum_id: str | None = None,
+                     index: int | None = None) -> dict:
+    """The record persisted on a ModelRun: which model, and why that one."""
+
+    payload: dict = {
+        "tier": routing.tier.value,
+        "reason": routing.reason,
+        "provider_spec": spec,
+        "policy_source": "ResearchProgram.model_policy (spec §11)",
+    }
+    if quorum_id is not None:
+        payload.update({
+            "quorum_id": quorum_id,
+            "quorum_rule": QUORUM_RULE_ID,
+            "quorum_size": len(routing.specs),
+            "quorum_index": index,
+            "quorum_specs": list(routing.specs),
+        })
+    return payload
 
 
 # ------------------------------------------------------------- circuit breaker
@@ -582,40 +781,126 @@ def _finalize(run: ModelRun, status: ModelRunStatus, *, error: str | None = None
     return run
 
 
+def _compose_prompt(role: Role, context: dict) -> tuple[str, str, str]:
+    """Return (prompt_path, prompt, prompt_hash) for a role invocation.
+
+    Composed once per invocation and reused verbatim by every quorum seat: the
+    participants must differ only in *which model answered*, never in what
+    they were asked.
+    """
+
+    prompt_path = ROLE_PROMPT_PATHS[role]
+    prompt_body = (REPO_ROOT / prompt_path).read_text()  # missing file fails loud
+    template = build_prompt_template(role, prompt_body)
+    # Context is embedded as data, clearly fenced as untrusted.
+    return prompt_path, build_prompt(prompt_body, context), template.content_hash
+
+
+def _worst_case_tokens(prompt: str, policy: ModelPolicy) -> int:
+    """Upper bound on one call's token cost (prompt + the full output cap)."""
+
+    return len(prompt) // CHARS_PER_TOKEN + policy.max_output_tokens
+
+
+def _record_routing_decision(program: ResearchProgram, role: Role,
+                             research_run_id: str | None, *, summary: str,
+                             action: str, routing_payload: dict,
+                             model_run_id: str | None = None) -> DecisionRecord:
+    """Persist the routing decision itself (spec §11).
+
+    Every gateway invocation — single-model or quorum — leaves a
+    ``model_routing`` record in the program's decision trail carrying which
+    model served the call and the rule that selected it, so the trail answers
+    "who decided this, and why them?" without joining through another table.
+    """
+
+    record = DecisionRecord(
+        program_id=program.id, research_run_id=research_run_id,
+        decision_type=DecisionType.MODEL_ROUTING, summary=summary,
+        selected_action=action, routing=routing_payload,
+        model_run_id=model_run_id)
+    store.save_decision(record)
+    return record
+
+
 def invoke_role(program: ResearchProgram, role: Role, context: dict,
                 *, research_run_id: str | None = None) -> tuple[ModelRun, ResearchProgram]:
     """Run one role invocation end-to-end and return (run, updated program).
 
+    Routing is resolved first (spec §11): the role's tier in the program's
+    ``ModelPolicy`` selects the provider/model, and a role assigned to the
+    quorum tier is dispatched to :func:`invoke_quorum` transparently — callers
+    do not choose the tier, policy does.
+
     The returned program carries the post-charge budget; the caller is
     responsible for persisting it (this function saves the ModelRun itself at
     every status change).  Raises :class:`BudgetExceeded` (run persisted as
-    REJECTED) or :class:`ProviderUnavailable`; all other failures are recorded
-    on the run, which callers must inspect for a terminal SUCCEEDED status.
+    REJECTED), :class:`ProviderUnavailable`, or — for a quorum that did not
+    reach consensus — :class:`QuorumUnresolved`; all other failures are
+    recorded on the run, which callers must inspect for a terminal SUCCEEDED
+    status.
     """
 
-    provider = get_provider()
+    routing = resolve_routing(program.model_policy, role)
+    if routing.tier is RoutingTier.QUORUM:
+        report, runs, program = invoke_quorum(
+            program, role, context, research_run_id=research_run_id)
+        if report.outcome is not QuorumOutcome.CONSENSUS:
+            # Never returned as an answer: a divided or incomplete quorum has
+            # no result, and inventing one is the failure mode the quorum
+            # exists to prevent.
+            raise QuorumUnresolved(report)
+        by_id = {run.id: run for run in runs}
+        return by_id[report.representative_model_run_id], program
+
+    prompt_path, prompt, prompt_hash = _compose_prompt(role, context)
+    return _invoke_single(program, role, context, routing, routing.spec,
+                          prompt_path, prompt, prompt_hash,
+                          research_run_id=research_run_id, record_decision=True)
+
+
+def _invoke_single(program: ResearchProgram, role: Role, context: dict,
+                   routing: Routing, spec: str, prompt_path: str, prompt: str,
+                   prompt_hash: str, *, research_run_id: str | None,
+                   record_decision: bool, quorum_id: str | None = None,
+                   index: int | None = None,
+                   ) -> tuple[ModelRun, ResearchProgram]:
+    """One model call against one resolved provider spec.
+
+    Shared by the single-model tiers and every quorum seat, so a participant
+    is subject to exactly the same contract as an ordinary run: same schema
+    validation, same oversize cap, same retry/circuit-breaker classification,
+    same budget accounting, same persisted record.
+    """
+
+    provider = get_provider(spec)
     _circuit_check(provider.name)
     policy = program.model_policy
-
-    prompt_path = ROLE_PROMPT_PATHS[role]
-    prompt_file = REPO_ROOT / prompt_path
-    prompt_body = prompt_file.read_text()  # missing prompt file fails loud
-    template = build_prompt_template(role, prompt_body)
-    # Context is embedded as data, clearly fenced as untrusted.
-    prompt = build_prompt(prompt_body, context)
+    routing_payload = _routing_payload(routing, spec, quorum_id=quorum_id,
+                                       index=index)
 
     run = ModelRun(
         program_id=program.id, research_run_id=research_run_id, role=role,
         provider=provider.name, model=getattr(provider, "model", provider.name),
         model_version=getattr(provider, "model_version", "unknown"),
-        prompt_path=prompt_path, prompt_hash=template.content_hash,
+        prompt_path=prompt_path, prompt_hash=prompt_hash,
         schema_version="1", input_refs=sorted(str(k) for k in context),
+        # Written at creation: a terminal ModelRun is immutable in the store,
+        # so routing provenance cannot be back-filled after the answer lands.
+        routing=routing_payload,
     )
     store.save_model_run(run)  # PENDING — survives a crash mid-invocation
 
+    if record_decision:
+        _record_routing_decision(
+            program, role, research_run_id,
+            summary=f"{role.value} routed to {routing.tier.value} tier "
+                    f"({spec})",
+            action=spec, routing_payload=routing_payload, model_run_id=run.id)
+
     # Budget gate, worst case (prompt + max output), before the provider is
     # ever contacted.
-    worst_case_tokens = len(prompt) // CHARS_PER_TOKEN + policy.max_output_tokens
+    worst_case_tokens = _worst_case_tokens(prompt, policy)
     if not can_afford(program.budget, model_tokens=worst_case_tokens):
         _finalize(run, ModelRunStatus.REJECTED, error="budget_exhausted")
         raise BudgetExceeded(
@@ -701,3 +986,142 @@ def _charge_usage(program: ResearchProgram, run: ModelRun) -> ResearchProgram:
     updated = program.model_copy(update={"budget": new_budget})
     store.save_program(updated)
     return updated
+
+
+# ---------------------------------------------------------------------- quorum
+
+def invoke_quorum(program: ResearchProgram, role: Role, context: dict,
+                  *, research_run_id: str | None = None,
+                  ) -> tuple[QuorumReport, list[ModelRun], ResearchProgram]:
+    """Ask N independently configured models the same question, then combine.
+
+    Every seat gets the byte-identical prompt and the full single-call
+    contract (schema validation, oversize cap, retries, circuit breaker, budget
+    accounting, its own persisted ModelRun).  The answers are combined by
+    :func:`~forge_sage.combine_quorum` — *code*, never a model: an adjudicating
+    model would reintroduce the single point of failure the quorum removes.
+
+    Returns the report, every participant's run, and the post-charge program.
+    A non-consensus outcome is a **result**, not an exception, at this level —
+    :func:`invoke_role` is the layer that refuses to hand it on as an answer.
+    """
+
+    routing = resolve_routing(program.model_policy, role)
+    if routing.tier is not RoutingTier.QUORUM:
+        raise GatewayError(
+            f"role {role.value!r} is routed to the {routing.tier.value} tier, "
+            "not a quorum")
+
+    quorum_id = new_id()
+    prompt_path, prompt, prompt_hash = _compose_prompt(role, context)
+    input_refs = sorted(str(k) for k in context)
+
+    # Budgets are hard, and a quorum multiplies cost by N.  Reserve the
+    # worst case for *every* seat before contacting *any* provider: a quorum
+    # that cannot afford all N must fail loud, because quietly asking fewer
+    # models would make the recorded outcome ("N models agreed") a lie.
+    per_seat = _worst_case_tokens(prompt, program.model_policy)
+    total = per_seat * len(routing.specs)
+    if not can_afford(program.budget, model_tokens=total):
+        _reject_quorum_for_budget(
+            program, role, routing, quorum_id, prompt_path, prompt_hash,
+            input_refs, research_run_id, per_seat, total)
+        raise BudgetExceeded(
+            f"program {program.id} cannot afford a {len(routing.specs)}-way "
+            f"quorum for role {role.value!r}: needs up to {total} tokens "
+            f"({per_seat} per seat); the quorum is refused rather than run "
+            "with fewer models")
+
+    runs: list[ModelRun] = []
+    participants: list[QuorumParticipant] = []
+    for index, spec in enumerate(routing.specs):
+        provider_name, model_name = parse_provider_spec(spec)
+        try:
+            run, program = _invoke_single(
+                program, role, context, routing, spec, prompt_path, prompt,
+                prompt_hash, research_run_id=research_run_id,
+                record_decision=False, quorum_id=quorum_id, index=index)
+        except BudgetExceeded:
+            raise  # unreachable given the N-way reservation above; never masked
+        except GatewayError as exc:
+            # The seat never produced a run (open circuit, unconstructable
+            # provider).  Recorded as an explicit non-answer, which makes the
+            # whole quorum INCOMPLETE — it is not quietly dropped.
+            participants.append(QuorumParticipant(
+                index=index, model_run_id="", provider=provider_name,
+                model=model_name or provider_name, model_version="unknown",
+                provider_spec=spec, status="unavailable",
+                error=redact_secrets(str(exc))))
+            continue
+
+        runs.append(run)
+        projection: dict | None = None
+        proj_hash = ""
+        if run.status is ModelRunStatus.SUCCEEDED:
+            projection = project_decision(role, run.structured_output or {})
+            proj_hash = projection_hash(projection)
+        participants.append(QuorumParticipant(
+            index=index, model_run_id=run.id, provider=run.provider,
+            model=run.model, model_version=run.model_version,
+            provider_spec=spec, status=run.status.value,
+            projection=projection, projection_hash=proj_hash, error=run.error))
+
+    report = combine_quorum(quorum_id, program.id, role, participants)
+    _record_routing_decision(
+        program, role, research_run_id,
+        summary=f"{role.value} quorum ({len(routing.specs)} models): "
+                f"{report.outcome.value} — {report.detail}",
+        action=report.outcome.value,
+        routing_payload={
+            **_routing_payload(routing, ",".join(routing.specs),
+                               quorum_id=quorum_id),
+            "quorum_report": report.model_dump(mode="json"),
+        },
+        model_run_id=report.representative_model_run_id)
+    return report, runs, program
+
+
+def _reject_quorum_for_budget(program: ResearchProgram, role: Role,
+                              routing: Routing, quorum_id: str,
+                              prompt_path: str, prompt_hash: str,
+                              input_refs: list[str],
+                              research_run_id: str | None,
+                              per_seat: int, total: int) -> None:
+    """Record an unaffordable quorum: one REJECTED run per planned seat.
+
+    The seats' providers are never constructed, let alone contacted — the
+    records say what we *would* have asked and why we did not.  Mirrors the
+    single-call budget rejection so the audit trail reads the same either way.
+    """
+
+    participants: list[QuorumParticipant] = []
+    for index, spec in enumerate(routing.specs):
+        provider_name, model_name = parse_provider_spec(spec)
+        run = ModelRun(
+            program_id=program.id, research_run_id=research_run_id, role=role,
+            provider=provider_name, model=model_name or provider_name,
+            model_version="unknown", prompt_path=prompt_path,
+            prompt_hash=prompt_hash, schema_version="1", input_refs=input_refs,
+            routing=_routing_payload(routing, spec, quorum_id=quorum_id,
+                                     index=index))
+        store.save_model_run(run)
+        _finalize(run, ModelRunStatus.REJECTED, error="budget_exhausted_quorum")
+        participants.append(QuorumParticipant(
+            index=index, model_run_id=run.id, provider=provider_name,
+            model=model_name or provider_name, model_version="unknown",
+            provider_spec=spec, status=ModelRunStatus.REJECTED.value,
+            error="budget_exhausted_quorum"))
+
+    _record_routing_decision(
+        program, role, research_run_id,
+        summary=f"{role.value} quorum refused: budget cannot cover "
+                f"{len(routing.specs)} seats ({total} tokens worst case)",
+        action="budget_rejected",
+        routing_payload={
+            **_routing_payload(routing, ",".join(routing.specs),
+                               quorum_id=quorum_id),
+            "quorum_outcome": "budget_rejected",
+            "worst_case_tokens_per_seat": per_seat,
+            "worst_case_tokens_total": total,
+            "participants": [p.model_dump(mode="json") for p in participants],
+        })
