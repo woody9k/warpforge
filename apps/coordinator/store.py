@@ -329,6 +329,27 @@ class SageEntityVersionRow(Base):
     created_at = Column(DateTime, nullable=False)
 
 
+class SageProviderConfigRow(Base):
+    """Operator-supplied provider configuration, one row per provider name.
+
+    ``secret_ciphertext`` is encrypted by ``sage_secrets`` before it reaches
+    this table; the master key lives on disk under ``FORGE_DATA_DIR``, never
+    here, so a database file or dump does not carry usable credentials.  The
+    plaintext is *never* selected outside ``resolved_provider_credential``.
+    """
+
+    __tablename__ = "sage_provider_config"
+    provider = Column(String(32), primary_key=True)     # "anthropic", "local", …
+    model = Column(String(128), nullable=True)          # provider-specific id
+    base_url = Column(String(512), nullable=True)       # local/self-hosted only
+    secret_ciphertext = Column(Text, nullable=True)     # encrypted; may be absent
+    secret_last4 = Column(String(8), nullable=True)     # display only
+    secret_fingerprint = Column(String(80), nullable=True)  # display only
+    enabled = Column(Integer, nullable=False, default=0)
+    updated_by = Column(String(128), nullable=False, default="")
+    updated_at = Column(DateTime, nullable=False)
+
+
 class SageIdempotencyRow(Base):
     """Idempotency-key ledger for SAGE writes (architecture spec §14).
 
@@ -1160,6 +1181,108 @@ def contradictions_for_program(program_id: str) -> list[dict]:
         return [r.payload for r in s.query(SageContradictionRow)
                 .filter_by(program_id=program_id)
                 .order_by(SageContradictionRow.created_at).all()]
+
+
+def save_provider_config(*, provider: str, model: str | None = None,
+                         base_url: str | None = None, secret: str | None = None,
+                         enabled: bool | None = None,
+                         updated_by: str = "") -> dict:
+    """Upsert one provider's configuration.  Returns the *redacted* view.
+
+    ``secret`` is plaintext on the way in and is encrypted here; it is the
+    only entry point that accepts one.  Passing ``None`` leaves any stored
+    secret untouched (so an operator can change the model without re-entering
+    the key); passing ``""`` clears it.  Nothing in this function returns
+    plaintext, and no other read path decrypts.
+    """
+    from apps.coordinator import sage_secrets
+
+    with session() as s:
+        row = s.get(SageProviderConfigRow, provider)
+        if row is None:
+            row = SageProviderConfigRow(provider=provider, enabled=0)
+            s.add(row)
+        if model is not None:
+            row.model = model or None
+        if base_url is not None:
+            row.base_url = base_url or None
+        if secret is not None:
+            if secret == "":
+                row.secret_ciphertext = row.secret_last4 = row.secret_fingerprint = None
+            else:
+                row.secret_ciphertext = sage_secrets.encrypt(secret)
+                row.secret_last4 = sage_secrets.last4(secret)
+                row.secret_fingerprint = sage_secrets.fingerprint(secret)
+        if enabled is not None:
+            row.enabled = int(enabled)
+        row.updated_by = updated_by or row.updated_by or ""
+        row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        return _redacted_provider_config(row)
+
+
+def _redacted_provider_config(row: SageProviderConfigRow) -> dict:
+    """The ONLY shape provider config may take in an API response."""
+    return {
+        "provider": row.provider,
+        "model": row.model,
+        "base_url": row.base_url,
+        "enabled": bool(row.enabled),
+        "secret": ({"stored": True, "last4": row.secret_last4,
+                    "fingerprint": row.secret_fingerprint}
+                   if row.secret_ciphertext else {"stored": False}),
+        "updated_by": row.updated_by,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def list_provider_configs() -> list[dict]:
+    """All stored provider configs, redacted.  Never returns a secret."""
+    with session() as s:
+        return [_redacted_provider_config(r) for r in
+                s.query(SageProviderConfigRow)
+                 .order_by(SageProviderConfigRow.provider).all()]
+
+
+def provider_config(provider: str) -> dict | None:
+    """One provider's config, redacted.  Never returns a secret."""
+    with session() as s:
+        row = s.get(SageProviderConfigRow, provider)
+        return _redacted_provider_config(row) if row else None
+
+
+def delete_provider_config(provider: str) -> bool:
+    with session() as s:
+        row = s.get(SageProviderConfigRow, provider)
+        if row is None:
+            return False
+        s.delete(row)
+        return True
+
+
+def resolved_provider_credential(provider: str) -> str | None:
+    """Decrypt a stored credential for provider construction.
+
+    **The only path from ciphertext back to plaintext.**  Call sites are
+    limited to provider construction in ``sage_gateway``; the result must
+    never be logged, persisted, or returned by an endpoint.
+    """
+    from apps.coordinator import sage_secrets
+
+    with session() as s:
+        row = s.get(SageProviderConfigRow, provider)
+        if row is None or not row.secret_ciphertext:
+            return None
+        return sage_secrets.decrypt(row.secret_ciphertext)
+
+
+def resolved_provider_settings(provider: str) -> dict:
+    """Non-secret stored settings (model, base_url) for a provider."""
+    with session() as s:
+        row = s.get(SageProviderConfigRow, provider)
+        if row is None or not row.enabled:
+            return {}
+        return {k: v for k, v in
+                (("model", row.model), ("base_url", row.base_url)) if v}
 
 
 def save_tool_call(*, program_id: str, role: str, tool_name: str, allowed: bool,

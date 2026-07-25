@@ -114,7 +114,8 @@ def test_success_maps_text_usage_and_zero_cost(gateway):
     assert out.raw_text == '{"ok": true}'
     assert out.provider == "local"
     assert out.model == "llama3.1:8b"
-    assert out.model_version == "llama3.1:8b"      # no notes: nothing degraded
+    assert out.model_version == "llama3.1:8b"
+    assert out.notes == ()        # nothing degraded
     assert out.prompt_tokens == 1200 and out.completion_tokens == 34
     assert out.cost_usd == 0.0                     # local inference is free
 
@@ -237,8 +238,8 @@ def test_rejected_response_format_retries_once_and_records_it(gateway, caplog):
 
     assert out.raw_text == '{"ok": true}'
     # Recorded, not silent: on the run, in provider state, and in the log.
-    assert gateway.UNCONSTRAINED_NOTE in out.model_version
-    assert out.model_version.startswith("llama3.1:8b")
+    assert gateway.UNCONSTRAINED_NOTE in out.notes
+    assert out.model_version == "llama3.1:8b"  # provenance stays clean
     assert provider.json_object_supported is False
     assert provider.unconstrained_calls == 1
     assert "UNCONSTRAINED" in caplog.text
@@ -252,7 +253,7 @@ def test_later_calls_skip_the_doomed_attempt_but_still_record(gateway):
     # Third HTTP call only (2 for the first completion, 1 for the second).
     assert len(provider.handler.payloads) == 3
     assert "response_format" not in provider.handler.payloads[2]
-    assert gateway.UNCONSTRAINED_NOTE in out.model_version
+    assert gateway.UNCONSTRAINED_NOTE in out.notes
     assert provider.unconstrained_calls == 2
 
 
@@ -372,7 +373,7 @@ def test_absent_usage_is_recorded_not_estimated(gateway):
     provider = _provider(gateway, _ok(_json_response(usage=None)))
     out = _complete(provider)
     assert out.prompt_tokens == 0 and out.completion_tokens == 0
-    assert gateway.NO_USAGE_NOTE in out.model_version
+    assert gateway.NO_USAGE_NOTE in out.notes
 
 
 def test_partial_usage_is_read_without_a_note(gateway):
@@ -380,7 +381,7 @@ def test_partial_usage_is_read_without_a_note(gateway):
         usage={"prompt_tokens": 900})))
     out = _complete(provider)
     assert out.prompt_tokens == 900 and out.completion_tokens == 0
-    assert gateway.NO_USAGE_NOTE not in out.model_version
+    assert gateway.NO_USAGE_NOTE not in out.notes
 
 
 def test_garbage_usage_values_do_not_crash_the_run(gateway):
@@ -388,12 +389,12 @@ def test_garbage_usage_values_do_not_crash_the_run(gateway):
         usage={"prompt_tokens": "lots", "completion_tokens": None})))
     out = _complete(provider)
     assert out.prompt_tokens == 0 and out.completion_tokens == 0
-    assert gateway.NO_USAGE_NOTE in out.model_version
+    assert gateway.NO_USAGE_NOTE in out.notes
 
 
 def test_both_notes_are_recorded_together(gateway):
     provider = _provider(gateway, _ok({"error": "no response_format"}, 400),
                          _ok(_json_response(usage=None)))
     out = _complete(provider)
-    assert gateway.UNCONSTRAINED_NOTE in out.model_version
-    assert gateway.NO_USAGE_NOTE in out.model_version
+    assert gateway.UNCONSTRAINED_NOTE in out.notes
+    assert gateway.NO_USAGE_NOTE in out.notes

@@ -142,7 +142,10 @@ def test_degradation_is_visible_on_the_persisted_run(env):
 
     assert run.status.value == "succeeded"
     stored = store.model_runs_for_program(prog.id)[0]
-    assert gateway.UNCONSTRAINED_NOTE in stored["model_version"]
+    # Degradation is recorded as structure on the run, and provenance
+    # stays a clean version string (quorum records read model_version).
+    assert stored["model_version"] == "llama3.1:8b"
+    assert gateway.UNCONSTRAINED_NOTE in stored["routing"]["provider_notes"]
 
 
 def test_unreachable_server_exhausts_retries_as_a_timeout(env):
