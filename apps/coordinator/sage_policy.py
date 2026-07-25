@@ -54,11 +54,20 @@ _READABLE = frozenset({
     ProgramStatus.PAUSED, ProgramStatus.BUDGET_EXHAUSTED,
 })
 
-#: Program statuses in which write tools may run.  Draft is included because
-#: Level-0 advisory proposals (hypotheses, critiques) are legitimate before a
-#: program is activated; *submission* tools are additionally gated on autonomy
-#: level, which a draft-stage program policy must grant explicitly.
+#: Program statuses in which *proposal* write tools may run.  Draft is included
+#: because Level-0 advisory proposals (hypotheses, critiques) are legitimate
+#: before a program is activated.
 _WRITABLE = frozenset({ProgramStatus.DRAFT, ProgramStatus.ACTIVE})
+
+#: Program statuses in which *submission* tools may run — ACTIVE only.
+#:
+#: A program's ``autonomy_level`` is declared by whoever created it, so on its
+#: own it is a self-assertion, not a governance control.  Requiring ACTIVE
+#: means a director must explicitly activate the program (admin surface)
+#: before anything it declares about itself can touch the platform: a caller
+#: can self-grant Level 1, but not the activation that makes Level 1 mean
+#: anything.  Draft-stage programs keep proposing (above) and reading.
+_SUBMITTABLE = frozenset({ProgramStatus.ACTIVE})
 
 
 class PolicyDenied(RuntimeError):
@@ -131,6 +140,16 @@ def authorize(program: ResearchProgram, role: Role, tool_name: str) -> PolicyDec
         if status not in _READABLE:
             return _deny(tool_name, role, int(spec.risk),
                          f"program status {status.value!r} does not permit reads",
+                         checks | {"program_status": status.value})
+    elif tool_name in SUBMISSION_TOOLS:
+        # Submission needs an activated program: a self-declared autonomy level
+        # must not be able to touch the platform without a director's
+        # activation (see _SUBMITTABLE).
+        if status not in _SUBMITTABLE:
+            return _deny(tool_name, role, int(spec.risk),
+                         f"program status {status.value!r} does not permit "
+                         f"submission — a director must activate the program "
+                         f"first",
                          checks | {"program_status": status.value})
     else:
         if status not in _WRITABLE:

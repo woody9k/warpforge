@@ -112,6 +112,18 @@ def _create_program(server, *, autonomy_level=1, config_id=None, key="mcp-prog")
     return server.dispatch_tool("warp_forge.research.programs.create", args)
 
 
+def _activate(client, program_id):
+    """Activate via the *admin* surface — deliberately not reachable from MCP.
+
+    Submission tools require an ACTIVE program, because a program's declared
+    autonomy level is self-asserted by whoever created it.  These tests
+    therefore have to step outside MCP to activate, which is itself the point.
+    """
+    r = client.post(f"/api/v1/sage-admin/programs/{program_id}/activate",
+                    json={"decision": "approve", "decided_by": "test-director"})
+    assert r.status_code == 200, r.text
+
+
 def _tool_calls(client, program_id):
     r = client.get(f"/api/v1/sage/programs/{program_id}/tool-calls")
     assert r.status_code == 200, r.text
@@ -292,6 +304,7 @@ def test_policy_denial_surfaces_as_an_mcp_error_and_is_audited(env):
 
     config_id = _seed_configuration()
     program = _create_program(server, autonomy_level=0, config_id=config_id)["program"]
+    _activate(client, program["id"])  # isolate the level gate from the status gate
 
     with pytest.raises(McpToolError) as exc:
         server.dispatch_tool("warp_forge.matter.configurations.mutate", {
@@ -390,6 +403,7 @@ def test_unimplemented_spec_tools_fail_loud_and_are_audited(env):
     from apps.mcp._core import McpToolError
 
     program = _create_program(server)["program"]
+    _activate(client, program["id"])  # reach the impl check, not the status gate
     unimplemented = {
         "warp_forge.experiments.create": "submit_geometry_experiment",
         "warp_forge.matter.configurations.create": "create_matter_configuration",

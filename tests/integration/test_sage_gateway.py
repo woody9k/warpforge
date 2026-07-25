@@ -272,17 +272,24 @@ def test_role_allowlist_denied(env):
 
 
 def test_level_0_cannot_submit(env):
+    """The autonomy gate, isolated: an *activated* L0 program still cannot
+    submit, so the denial is about the level rather than the status."""
     _, _, policy, _, _ = env
-    from forge_sage import Role
+    from forge_sage import ProgramStatus, Role
     prog = _program()  # default L0 advisory
+    prog.status = ProgramStatus.ACTIVE
     d = policy.authorize(prog, Role.DESIGNER, "submit_geometry_experiment")
     assert not d.allowed and "cannot submit" in d.reason
 
 
 def test_level_1_may_submit(env):
+    """L1 submits only once a director has activated the program — the level
+    alone is self-declared (see test_self_declared_autonomy_cannot_submit_
+    before_activation)."""
     _, _, policy, _, _ = env
-    from forge_sage import AutonomyLevel, AutonomyPolicy, Role
+    from forge_sage import AutonomyLevel, AutonomyPolicy, ProgramStatus, Role
     prog = _program(policy=AutonomyPolicy(level=AutonomyLevel.L1_APPROVED_PLAN))
+    prog.status = ProgramStatus.ACTIVE
     d = policy.authorize(prog, Role.DESIGNER, "submit_geometry_experiment")
     assert d.allowed
 
@@ -384,3 +391,29 @@ def test_read_tools_execute_and_audit(env):
     assert out["autonomy"]["level"] == 0
     calls = store.tool_calls_for_program(prog.id)
     assert [c["allowed"] for c in calls] == [True, True]
+
+
+def test_self_declared_autonomy_cannot_submit_before_activation(env):
+    """S5b regression: a caller declares its own ``autonomy_level`` at program
+    creation, so Level 1 on its own is a self-assertion, not a governance
+    control.  A DRAFT program must therefore be unable to reach a submission
+    tool no matter what level it claims — a director has to activate it first.
+    Proposal-class writes stay available in draft (Level-0 advisory work)."""
+    _, _, policy, _, _ = env
+    from forge_sage import AutonomyLevel, AutonomyPolicy, ProgramStatus, Role
+
+    prog = _program(policy=AutonomyPolicy(level=AutonomyLevel.L1_APPROVED_PLAN))
+    assert prog.status == ProgramStatus.DRAFT  # self-declared L1, never activated
+
+    for tool in ("submit_matter_analysis", "mutate_matter_configuration",
+                 "submit_geometry_experiment"):
+        decision = policy.authorize(prog, Role.DESIGNER, tool)
+        assert not decision.allowed, f"{tool} reachable from a DRAFT program"
+        assert "activate" in decision.reason
+
+    # Proposing is still legitimate before activation.
+    assert policy.authorize(prog, Role.PLANNER, "create_hypothesis").allowed
+
+    # Once a director activates it, submission is permitted.
+    prog.status = ProgramStatus.ACTIVE
+    assert policy.authorize(prog, Role.DESIGNER, "submit_matter_analysis").allowed
