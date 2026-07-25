@@ -87,11 +87,17 @@ state machines, autonomy/risk policy, budgets, the 1–6 claim ladder, evidence
 rules, tool allowlist, model-output schemas) + persistence + Alembic migration
 `afd4a495a7c7` + `sage_idempotency` ledger. Remaining, in order:
 
-* **S-1 Model gateway** — *shipped (mock provider)*: provider-neutral gateway
-  with structured-output-or-failed-ModelRun, retries, timeout classification,
-  circuit breaker, budget gating, token/cost/model-version provenance, and
-  prompt hashes; deterministic mock is the CI path. **Remaining:** hosted and
-  local OpenAI-compatible providers behind the same interface.
+* **S-1 Model gateway** — *shipped (mock + hosted Anthropic provider)*:
+  provider-neutral gateway with structured-output-or-failed-ModelRun, retries,
+  timeout classification, circuit breaker, budget gating, token/cost/
+  model-version provenance, and prompt hashes; deterministic mock is the
+  default and the CI path. The `anthropic` provider (`FORGE_SAGE_PROVIDER=
+  anthropic`, optional `[llm]` extra) adds structured output derived from the
+  role's pydantic schema, refusal → rejected run, error classification, and
+  priced usage. **Remaining:** a live-API smoke run (the hosted provider is
+  only tested against a fake SDK — limitations S1a), a local
+  OpenAI-compatible provider (`FORGE_SAGE_LOCAL_BASE_URL`) for offline
+  inference, and multi-model routing/quorum (S-6).
 * **S-2 Policy engine + read-only copilot** — *shipped*: coordinator-enforced
   autonomy (L0–L4), risk (R0–R5), role tool allowlists, program-status and
   loop-cap gates; 17 read tools + planner hypothesis proposal; `/api/v1/sage`

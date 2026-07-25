@@ -120,7 +120,7 @@ coordinator.
 | fabricated or foreign evidence | claims accept only coordinator-re-verified evidence: ledger-proven ownership, funnel status, and per-artifact checksum re-verification; post-link tampering detected on re-verification |
 | runaway loops / budget exhaustion | hard budgets charged outside the model (worst-case reservation before invocation); loop caps move the program to `budget_exhausted`; immediate pause blocks runs before any handler |
 | malformed / oversized model output | schema-or-failed-run per role; oversize rejected before parsing; failures are terminal, immutable ModelRuns |
-| provider compromise / outage | circuit breaker fails loud; v0.1 ships the deterministic mock only, so no provider credentials exist yet; when they do, they live only in provider constructors, never in context/records/responses (tested) |
+| provider compromise / outage | circuit breaker fails loud (a content refusal is rejected without tripping it — the provider is healthy); the default `mock` provider needs no credential; the hosted `anthropic` provider's credential is resolved by the SDK inside the provider constructor and never enters context, records, or responses, and provider error text is scrubbed of credential values before it is persisted (tested) |
 | audit tampering | decisions/evidence/tool-calls are append-only; terminal records immutable at the store layer; decision records content-hashed |
 
 Residual (documented in limitations): concurrent duplicate-key requests can

@@ -11,11 +11,25 @@ SAGE is additive and always mounted; with no programs it does nothing.
 
 | env | meaning |
 |---|---|
-| `FORGE_SAGE_PROVIDER` | model provider; default and only shipped value `mock` |
+| `FORGE_SAGE_PROVIDER` | model provider: `mock` (default, keyless) or `anthropic` |
+| `FORGE_SAGE_MODEL` | hosted model id; default `claude-opus-5` |
+| `ANTHROPIC_API_KEY` | credential for `anthropic`; read by the SDK only |
 | `FORGE_SAGE_MOCK_SCRIPT` | JSON file scripting mock responses (tests/demos) |
 
-There are no SAGE credentials in v0.1 (mock only). Unknown provider names
-fail loud at first use.
+The default deployment needs no credentials. Selecting `anthropic` requires
+the optional extra (`pip install -e ".[llm]"`) **and** a credential; a missing
+SDK, a missing credential, an unpriced `FORGE_SAGE_MODEL`, or an unknown
+provider name all fail loud at first use — the gateway never falls back to the
+mock. Credential values never appear in logs, ModelRun records, or API
+responses (error text from the provider is scrubbed).
+
+Cost control before enabling a hosted provider: program budgets are enforced
+by the coordinator (worst-case reservation before the call, actual usage
+charged after), so set `Budget.limits` deliberately — pricing comes from the
+`MODEL_PRICES_USD_PER_MTOK` table in `apps/coordinator/sage_gateway.py`, which
+is hand-maintained and can drift from published prices. The hosted provider
+has not been exercised against the live API (`limitations.md` S1a): run one
+program at a small budget first and read the model-runs endpoint.
 
 ## Disable procedure
 

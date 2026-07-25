@@ -134,10 +134,27 @@ S1d. **Concurrent duplicate-key model spend.** Two truly simultaneous
     identical write requests can each invoke the model once before the ledger
     settles (the final object is still unique). A stateful claim row would
     close this; single-coordinator deployments are unaffected in practice.
-S1a. **Mock model provider only.** The gateway ships with the deterministic
-    mock provider; no hosted or local model is wired (deliberate v0.1
-    decision). Everything a model "decides" in tests is scripted or canned.
-    Hosted/local providers are S-1 follow-ups behind the same interface.
+S1a. **Hosted provider is wired but unexercised against the live API.** The
+    gateway ships two providers: the deterministic `mock` (the default, and
+    the only one CI uses — everything a model "decides" in tests is scripted
+    or canned) and `anthropic`, a hosted provider behind the same interface.
+    What is verified: request construction (system/user split, structured-
+    output schema, no rejected sampling params), refusal handling, error
+    classification, usage/cost mapping, secret scrubbing, and fail-loud
+    selection — all against a **fake SDK object**, since the `anthropic`
+    package is an optional dependency (`pip install 'metric-forge[llm]'`)
+    that CI does not install. What is **not** verified: a single real HTTP
+    call. Nobody has run this provider against the live Anthropic API, so
+    wire-level details (structured-output schema acceptance, exact error
+    shapes, field names on the usage object) are unconfirmed, and the
+    per-model price table is a hand-maintained constant that will drift.
+    Treat the first live run as an integration test, not a regression.
+    Two known functional gaps: role schemas containing an open mapping
+    (`DesignerOutput.steps[].parameters`) cannot be expressed in the API's
+    structured-output subset, so those calls send no schema and rely on the
+    role prompt plus post-validation; and no local/OpenAI-compatible
+    provider exists yet (remaining S-1 work), so there is still no offline
+    inference path.
 S1b. **Single-process gateway state.** The circuit breaker and provider cache
     are per-process; multi-worker deployments each track failures
     independently until the runtime phase centralizes reconciliation.
