@@ -144,8 +144,9 @@ async function renderResult() {
      ${exp.error ? `<br><span class="status-failed">error: ${exp.error}</span>` : ""}</p>`;
   document.querySelector("#r-validations tbody").innerHTML = validations.map(v =>
     `<tr><td>${v.validation_type}</td>` + statusCell(v.status) +
+    `<td>${v.independently_verified ? "yes" : "—"}</td>` +
     `<td>${v.residual ?? "—"}</td><td>${v.tolerance}</td><td>${v.evidence}</td></tr>`
-  ).join("") || `<tr><td colspan="5">no validations recorded</td></tr>`;
+  ).join("") || `<tr><td colspan="6">no validations recorded</td></tr>`;
 
   let viz = { fields: {}, warnings: [] };
   try { viz = await api(`/experiments/${id}/visualizations`); } catch (e) { /* no bundle */ }

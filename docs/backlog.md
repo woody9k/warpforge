@@ -4,11 +4,11 @@ Ordered within each tier. IDs are stable for cross-referencing.
 
 > **Matter Forge search gating.** Campaign execution
 > (`/api/v1/matter/campaigns/{id}/start`) stays disabled until **B-2**
-> (independent solver verification), **B-5** (geodesic + tidal
-> diagnostics), **B-7** (quarantine/promotion workflow), **B-13** (worker
-> capability enforcement), and **B-18** (proper-volume energy accounting)
-> are complete. The API enforces this with 501 responses; see
-> docs/matter-forge-design.md §9.
+> (independent solver verification — *geometry path shipped in v0.4, matter
+> path still open*), **B-5** (geodesic + tidal diagnostics), **B-7**
+> (quarantine/promotion workflow), **B-13** (worker capability enforcement),
+> and **B-18** (proper-volume energy accounting) are complete. The API
+> enforces this with 501 responses; see docs/matter-forge-design.md §9.
 
 ## Matter Forge tier (v0.2.x)
 
@@ -38,10 +38,31 @@ Ordered within each tier. IDs are stable for cross-referencing.
 * **B-1 Numeric Kretschmann + curvature maps** for warp metrics (lambdify the
   unsimplified contraction; validates limitation #4) and invariant-based
   singularity classification near flagged regions.
-* **B-2 Independent verification backend**: second symbolic path (e.g.
-  xAct/Cadabra worker, or SymPy with an independently written pipeline) and
-  cross-backend comparison records → `independently_verified` flag becomes
-  meaningful.
+* **B-2 Independent verification backend** — **shipped (v0.4)**, with one
+  honest gap. `packages/forge_verify` is a second symbolic path derived
+  independently of `forge_math.pipeline`: orthonormal tetrad → anholonomy
+  coefficients → Ricci rotation coefficients → curvature, with no coordinate
+  Christoffel symbols and no metric-matrix inverse. `forge_verify.compare`
+  produces cross-backend comparison records (per-quantity verdict, the
+  equivalence method that decided it, explicit epistemic status), and
+  `forge_validation.cross_backend` turns them into `ValidationResult` rows,
+  so `independently_verified` is now set from a real comparison instead of
+  being permanently `False`. Runs by default for metrics inside the
+  simplification budget; `FORGE_CROSS_VERIFY=1` forces it for warp metrics.
+  **Remaining gap:** both backends use SymPy, so a bug *inside* SymPy is
+  invisible to the pair — an actually-independent CAS (xAct/Cadabra) is
+  still open. Knock-on effects:
+  * **B-14 (quorum validation)** can now compare two *derivations*, not just
+    two runs of the same code; what is still missing there is duplicate
+    assignment to independent workers and reputation.
+  * **SAGE claim level 4** (`INDEPENDENTLY_REPRODUCED`) has two of its three
+    requirement keys satisfiable with real evidence — `independent_backend`
+    and `comparison_within_tolerance`; `independent_host_or_architecture`
+    still waits on F-9 (cross-architecture verification).
+  * **Matter Forge C4** still needs the independent solver for the *matter*
+    path (Casimir/classical models); B-2 covers the geometry path only.
+  * **Campaign-engine gating**: B-2 is discharged as a blocker; execution
+    stays 501 behind B-5, B-7, B-13 and B-18.
 * **B-3 Automated cross-deployment reproducibility check**: rerun a bundle
   inside CI's Docker stack and diff artifact checksums automatically.
 * **B-4 Assumption-aware simplification** (sympy `assuming` plumbing).
@@ -189,7 +210,9 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
 
 * **B-14 Signed job manifests + quorum validation**: duplicate assignment to
   independent workers, artifact-checksum comparison, malicious-worker
-  detection and reputation. (Bundle format already designed for this.)
+  detection and reputation. (Bundle format already designed for this; since
+  B-2 the quorum can be over two independent *derivations* rather than two
+  runs of identical code, which is what makes a disagreement diagnostic.)
 * **B-15 Search framework extension points**: random/grid → Bayesian
   (ask-tell interface), CMA-ES, novelty search; candidate generation strictly
   separated from validation (B-7 gate applies to every generated candidate).

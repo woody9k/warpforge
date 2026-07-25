@@ -47,7 +47,8 @@ broker-less development, never a silent fallback.
 | `packages/forge_domain` | Pydantic domain entities, hashing, result-quality taxonomy |
 | `packages/forge_math` | symbolic tensor pipeline, numeric grid evaluation, units |
 | `packages/forge_metrics` | restricted parser, JSON-Schema validation, metric loader |
-| `packages/forge_validation` | energy conditions, known-answer validation suites |
+| `packages/forge_validation` | energy conditions, known-answer validation suites, cross-backend verification records (`cross_backend.py`) |
+| `packages/forge_verify` | independent verification backend (B-2): orthonormal-tetrad/Cartan curvature path derived independently of `forge_math.pipeline`, the equivalence ladder that decides symbolic agreement (and records *which* rung decided), and cross-backend comparison records. Same CAS, independent implementation — see docs/validation-report.md §9 |
 | `packages/forge_scoring` | versioned candidate scoring (framework only in v0.1) |
 | `packages/forge_matter` | Matter Forge (v0.2): configuration compiler, material DB, Casimir + classical models, solver funnel, mutations (§11) |
 | `packages/forge_fabric` | Worker Fabric (v0.3): entities + state machines, enrollment tokens, Ed25519 identity/CA, resource accounting, scheduler, self-tests, rate limiting (§13) |
@@ -185,19 +186,29 @@ return: `confirmed_violation` (counterexample found), `no_violation_detected`
 
 ## 6. Solver-backend interface
 
-v0.1 ships two backends behind stable seams:
+Backends behind stable seams:
 
 * **Symbolic** — `compute_geometry(matrix, coords, simplify_level,
   compute_kretschmann) -> GeometryResult`. Any future backend (e.g. a
   Cadabra- or xAct-based worker) must return the same `GeometryResult`
   contract and pass the identical validation suites.
+* **Symbolic, independent (v0.4, B-2)** — `compute_frame_geometry(...) ->
+  FrameGeometry` in `packages/forge_verify`: the same physics by an
+  independently derived orthonormal-frame route (tetrad → anholonomy
+  coefficients → rotation coefficients → curvature), sharing no computation
+  code with the pipeline above. It exists to be *compared*, not preferred:
+  `forge_verify.compare` produces the cross-backend record, and
+  `ValidationResult.independently_verified` is set only from a conclusive
+  agreement. Same CAS on both sides — the honest scope of that independence
+  is stated in docs/validation-report.md §9.1 and quoted into every record.
 * **Numerical** — `evaluate_on_grid` / `evaluate_matrix` over a `GridSpec`.
   NumPy today; JAX is the intended GPU backend (workers already advertise
   `backends` capability, and `worker_numerical.capabilities()` detects JAX
   when present).
 
 A result is not trusted because a solver completed: trust comes from the
-validation suites (§8) and, in the future, cross-backend quorum (§9).
+validation suites (§8), the cross-backend comparison above, and — still
+future work — quorum across independent *workers* (§9, B-14).
 
 ## 7. Persistence and provenance
 
@@ -210,6 +221,9 @@ experiments/<id>/
   metric.json      full metric definition (content-hashed)
   expressions.json symbolic results (sympy srepr)
   validations.json known-answer results with residuals and evidence
+  cross_backend.json  independent-backend comparison record (B-2): per-quantity
+                   verdict, the equivalence method that decided it, and the
+                   honest statement of how independent the backends are
   energy_conditions.json, arrays/*.npz   (when a grid was requested)
   summary.md       human-readable report
 ```
@@ -221,7 +235,7 @@ pinned at submission — if the on-disk definition changes, the run refuses.
 
 ## 8. Validation strategy
 
-Four test layers (all in CI scope):
+Five test layers (all in CI scope):
 
 1. **Unit** — parser security, loader schema, pipeline on analytic cases
    (2-sphere curvature, Rindler flatness — nonzero Christoffels with zero
@@ -235,9 +249,17 @@ Four test layers (all in CI scope):
      negative-energy presence; NEC+WEC `confirmed_violation` on grid.
    * Natário: zero-expansion θ ≡ 0 proven symbolically (with sin/cos(θ)
      abstracted to avoid polar-axis Piecewise artifacts); WEC violation.
-3. **Integration** — full API path: submit → compute → persist → validate →
+3. **Cross-backend** (`tests/validation/test_cross_backend.py`, v0.4) — the
+   independent frame backend must first reproduce the same known answers
+   standing alone (`test_independent_backend.py`), then agree with the
+   coordinate pipeline on the trusted library. Negative controls are part of
+   the suite: knowingly-different geometries, a one-character g_tt typo, and
+   a near-tie that must come back `inconclusive` rather than `agree` — a
+   referee that cannot fail proves nothing. Warp-metric comparisons are
+   `slow`-marked (≈19 s Alcubierre, ≈50 s Natário).
+4. **Integration** — full API path: submit → compute → persist → validate →
    export → rerun with checksum comparison; hostile-input rejection.
-4. **Convergence** — resolution-doubling drift of the Alcubierre minimum
+5. **Convergence** — resolution-doubling drift of the Alcubierre minimum
    energy density (<2% at finest level), plus a *negative control*: an
    under-resolved σ=40 wall must show detectable drift, guarding against
    convergence checks that always pass.
