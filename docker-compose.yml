@@ -4,13 +4,63 @@ x-app: &app
   build:
     context: .
     dockerfile: docker/app.Dockerfile
+    args:
+      # Stamped by scripts/forge-up.sh. Left "unknown" the image keeps that
+      # literal string, and because it is truthy provenance.source_commit()
+      # short-circuits before its git fallback — so every bundle the stack
+      # produced recorded source_commit "unknown", quietly weakening the
+      # reproducibility guarantee bundles exist to provide.
+      FORGE_SOURCE_COMMIT: ${FORGE_SOURCE_COMMIT:-unknown}
   environment: &app-env
     DATABASE_URL: postgresql+psycopg2://forge:forge@postgres:5432/forge
     REDIS_URL: redis://redis:6379/0
     EXPERIMENTS_DIR: /data/experiments
     METRICS_DIR: /app/metrics
+    # SAGE model provider. Defaults to the deterministic mock so the stack
+    # comes up with no keys and no egress. Override in the shell, or .env
+    # (which .gitignore now excludes — it is where a real key would land).
+    #
+    # Every other variable below is a bare key on purpose: compose then passes
+    # it through only when the host actually sets it. `${VAR:-}` would inject
+    # an empty string instead, and empty is not the same as unset — an empty
+    # FORGE_SAGE_EMBEDDER raises EmbedderUnavailable, and an empty
+    # FORGE_SAGE_CLAIM_*_S raises "is not a number".
+    FORGE_SAGE_PROVIDER: ${FORGE_SAGE_PROVIDER:-mock}
+    FORGE_SAGE_MODEL:
+    ANTHROPIC_API_KEY:
+    # Local (OpenAI-compatible) provider. A server running on the *host* is
+    # not at "localhost" from inside a container — use
+    # http://host.docker.internal:11434/v1, which the extra_hosts entry below
+    # makes resolvable on Linux as well as macOS/Windows.
+    FORGE_SAGE_LOCAL_BASE_URL:
+    FORGE_SAGE_LOCAL_MODEL:
+    FORGE_SAGE_LOCAL_API_KEY:
+    # Per-tier routing and quorum (S-6). Each falls back to FORGE_SAGE_PROVIDER
+    # when unset, so split routing needs no compose edit to stay off.
+    FORGE_SAGE_LOCAL_PROVIDER:
+    FORGE_SAGE_FRONTIER_PROVIDER:
+    FORGE_SAGE_QUORUM_PROVIDERS:
+    # Research memory (S-7). Default embedder is local, deterministic, keyless.
+    FORGE_SAGE_EMBEDDER:
+    FORGE_SAGE_EMBED_MODEL:
+    # Idempotency-claim tuning; defaults 900 / 30 / 0.05 s.
+    FORGE_SAGE_CLAIM_LEASE_S:
+    FORGE_SAGE_CLAIM_WAIT_S:
+    FORGE_SAGE_CLAIM_POLL_S:
+    # Cross-backend independent verification (B-2).
+    FORGE_CROSS_VERIFY:
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   volumes:
     - experiments:/data/experiments
+    # Long-lived local secrets and state: the fabric CA key, per-agent keys,
+    # the artifact-upload secret, the SAGE provider master key, and upload
+    # staging. FORGE_DATA_DIR points here (see docker/app.Dockerfile). This
+    # MUST be a volume: on the container layer a rebuild regenerates the CA
+    # (invalidating every enrolled worker's certificate) and the provider
+    # master key (making every stored credential permanently undecryptable,
+    # because the ciphertext survives in Postgres but the key does not).
+    - forgedata:/data/fabric
   depends_on:
     postgres:
       condition: service_healthy
@@ -88,3 +138,4 @@ services:
 volumes:
   pgdata:
   experiments:
+  forgedata:

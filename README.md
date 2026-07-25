@@ -124,15 +124,42 @@ FORGE_EAGER=1 python scripts/run_sage_demo.py   # the full governed loop, narrat
 
 ## Quick start (Docker)
 
+Docker is the portable path: it brings up Postgres, Redis, the API/UI and both
+Celery workers, and runs the migrations for you.
+
 ```bash
 git clone <repository>
 cd metric-forge
-docker compose up --build
+scripts/forge-up.sh
 ```
 
 Then open <http://localhost:8000>. Select a metric, configure parameters and
 a 2-D grid slice, submit, and watch it run through the symbolic and numerical
 workers. Export the reproducible bundle from the Results Explorer.
+
+| script | what it does |
+|---|---|
+| `scripts/forge-up.sh` | start the stack; waits for health and prints the URLs. `--build` after code changes |
+| `scripts/forge-down.sh` | stop it. **Keeps** the database, bundles, keys and stored credentials |
+| `scripts/forge-clean.sh` | stop it and **destroy** all three volumes. Prompts first; irreversible |
+| `scripts/forge-status.sh` | container states, API health, and where the volumes live |
+
+`FORGE_PORT=8100 scripts/forge-up.sh` moves the stack off port 8000.
+
+Three named volumes hold everything that must outlive a container: `pgdata`
+(the database), `experiments` (bundles), and `forgedata` (the fabric CA key,
+per-agent keys, the artifact-upload secret and the SAGE provider master key).
+Destroying `forgedata` makes every credential stored through the SAGE admin
+screen permanently undecryptable — the ciphertext lives in Postgres, the key
+lives here, and you need both. See `docs/admin-guide.md` for backup guidance.
+
+By default SAGE runs on the deterministic mock provider, so the stack comes up
+with no API key and no network egress. Select a real provider with
+`FORGE_SAGE_PROVIDER`, or store a key on the SAGE admin screen. The image
+ships the `anthropic` SDK so a stored key has a client to use — but note that
+neither HTTP provider has yet been exercised against a live endpoint
+(`docs/limitations.md` S1a/S1c), and the built-in provider test only
+*constructs* the provider, it does not call the API.
 
 ## Quick start (local, no Docker)
 
