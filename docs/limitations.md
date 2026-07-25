@@ -166,15 +166,52 @@ S1e. **A level-2 repeat is weak evidence, deliberately.** The repeat re-runs
     floating-point ordering noise and nothing else; a caller may widen them,
     and the widened value is recorded in the decision trail so a loose
     tolerance is visible rather than hidden.
-S1c. **Slice executes the matter path only.** Plans are exactly
-    baseline+mutation matter analyses; `submit_geometry_experiment` is in the
-    tool registry but not wired. Multi-step campaigns, branching, and
-    concurrent plans per program are S-series follow-ons behind the campaign
-    gates.
-S1d. **Concurrent duplicate-key model spend.** Two truly simultaneous
-    identical write requests can each invoke the model once before the ledger
-    settles (the final object is still unique). A stateful claim row would
-    close this; single-coordinator deployments are unaffected in practice.
+S1c. **The autonomous *plan* still executes the matter path only.**
+    `submit_geometry_experiment` is now wired: a designer at L1+ in an
+    activated program can submit a geometry experiment, it runs through the
+    same `runner.execute_experiment` path as `POST /api/v1/experiments`, the
+    metric allowlist is enforced by content hash and fails closed (an empty
+    allowlist permits nothing), the call is audited through `call_tool` like
+    every other tool, a caller-reserved id is honoured so the reserve-first
+    ledger can hold the experiment id before the side effect, and the bundle
+    is re-verified from disk by `sage_evidence.verify_geometry_experiment`
+    (existence, `completed` status, ledger-proven ownership, every artifact
+    checksum) before it can back a claim. What is **not** done: the runtime's
+    `ExperimentPlan` shape is still exactly baseline+mutation *matter*
+    analyses, so the autonomous loop never emits a geometry step on its own —
+    the tool is reachable from the API/MCP tool surface, not from a plan.
+    Multi-step campaigns, branching, and concurrent plans per program remain
+    S-series follow-ons behind the campaign gates. One stale artifact: the MCP
+    binding's `warp_forge.experiments.create` *description* still says "NOT
+    AVAILABLE in this phase" (`apps/mcp/tools_geometry.py`); the call works,
+    only the prose is wrong.
+S1d. **Concurrent duplicate keys no longer double-spend the model.** The
+    ledger row now carries a claim — `state` (`reserved`/`completed`) plus a
+    `holder`/`claimed_at` lease. A second request with the same key sees the
+    live holder, waits for it, and replays its result rather than invoking the
+    model again; if it outlasts the wait budget (`FORGE_SAGE_CLAIM_WAIT_S`,
+    default 30 s) it fails loud with 409 instead of duplicating. Acquisition
+    is a single unique-constrained INSERT and takeover a single conditional
+    UPDATE whose row count decides the winner, so **the guarantee is the same
+    on SQLite and PostgreSQL** — nothing here relies on PostgreSQL-only
+    locking. What differs is contention behaviour, not correctness: SQLite
+    serializes writers on the whole database file and can surface `database is
+    locked` under multi-process write pressure (loudly, never silently), which
+    is why multi-worker deployments run PostgreSQL. Honest edges: (a) a
+    *crashed* holder blocks its key until the lease expires
+    (`FORGE_SAGE_CLAIM_LEASE_S`, default 900 s — ~2.5x the worst-case
+    legitimate hold of one model call at `request_timeout_s` 120 s x 2
+    retries plus its side effect); a clean failure releases immediately and
+    does not wait. (b) Preempting a slow-but-alive holder is possible and
+    costs duplicated *work*, never a duplicated object: takeover transfers who
+    works, never which `object_id`, so the worst case degrades to the old
+    behaviour. (c) Claims are held by `propose_hypothesis` and by the runtime
+    steps that spend a model call or submit an analysis; `create_program`,
+    `start_run`, and the plan-scoped repeat still use the plain unclaimed
+    mapping, which was already safe because their side effects are cheap and
+    self-idempotent. (d) A single eager geometry experiment on a warp metric
+    can exceed the default lease; raise `FORGE_SAGE_CLAIM_LEASE_S` for such
+    deployments.
 S1a. **Hosted provider is wired but unexercised against the live API.** The
     gateway ships two providers: the deterministic `mock` (the default, and
     the only one CI uses — everything a model "decides" in tests is scripted

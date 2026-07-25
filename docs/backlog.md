@@ -138,8 +138,19 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
   checksum, funnel status, and plan ownership (via the submission ledger)
   before any claim; evidence-linked level-1 claim with code-enforced ladder;
   full 15-step slice + restart/replay green in CI on the mock model.
-  **Remaining:** `submit_geometry_experiment` tool wiring (slice uses the
-  matter path), independent-verification request flow (needs B-2/F-9).
+  `submit_geometry_experiment` is now wired too: it runs through the same
+  `runner.execute_experiment` path the human API uses, enforces the metric
+  allowlist by content hash (fail-closed — an empty allowlist permits
+  nothing), takes a caller-reserved experiment id so the reserve-first ledger
+  holds it before the side effect, is audited through `call_tool`, and is
+  re-verified by `sage_evidence.verify_geometry_experiment` (status, ledger
+  ownership, every artifact checksum) before it can back a claim.
+  **Remaining:** the runtime's `ExperimentPlan` shape is still
+  baseline+mutation matter analyses, so the autonomous loop cannot yet *emit*
+  a geometry step (a geometry plan kind is the follow-on); the MCP binding's
+  description text for `warp_forge.experiments.create` still says "not wired"
+  and needs a one-line correction in `apps/mcp/tools_geometry.py`;
+  independent-verification request flow (needs B-2/F-9).
 * **S-4b Level-2 claim promotion (repeat within tolerance)** — *shipped*:
   `apps/coordinator/sage_repeat.py` + `POST /api/v1/sage/claims/{id}/repeat`.
   Re-runs an approved, completed plan's two analyses through the same

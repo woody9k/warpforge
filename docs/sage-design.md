@@ -229,6 +229,23 @@ multi-model quorum in this repo has ever contacted a live API — see
 4. links store the manifest checksum and are re-verified again on demand, so
    post-link tampering is detected.
 
+Two evidence sources exist, verified identically and registered in one table
+(`sage_evidence._SOURCES`) so adding a third means adding a verifier, never a
+"trust it" branch:
+
+| `source_type` | produced by | verifier | ledger key |
+|---|---|---|---|
+| `matter_analysis` | `submit_matter_analysis` | `verify_matter_analysis` | `plan:<id>:analysis:<step>` |
+| `experiment` | `submit_geometry_experiment` | `verify_geometry_experiment` | `plan:<id>:experiment:<step>` |
+
+`submit_geometry_experiment` submits through the same
+`runner.execute_experiment` path the human API uses — SAGE cannot skip a
+validation, and the tool's own return value is derived from the manifest
+re-read off disk rather than from anything the pipeline reported in memory.
+Its metric allowlist is by **content hash** and fails closed
+(`forge_sage.policies.metric_allowed`): an empty `allowed_metric_hashes`
+permits nothing.
+
 Claim levels 1–6 are enforced by `forge_sage.claims`: a new claim starts at
 level 1, promotion is exactly one rung with accumulated requirements, and
 level 6 is never autonomous. SAGE reaches **level 2 (reproducible
@@ -378,10 +395,47 @@ non-terminal run through the same `advance()` as the live path. Because side
 effects are ledger-guarded (reserve-first: every key is written before its
 side effect) and state moves go through the domain state machine, recovery is
 idempotent: no duplicate submissions or objects, and explicit
-`waiting_for`/`stop_reason` on every run. One residual, stated honestly: two
-*truly concurrent* identical write requests can each spend one model call
-before the ledger settles — the final object is still unique
-(`limitations.md` S1d; threat model).
+`waiting_for`/`stop_reason` on every run.
+
+### The ledger claim (S1d)
+
+Reserve-first made the *object* unique. It did not stop two simultaneous
+requests with the same key from each invoking the model before either settled.
+The ledger row therefore carries a claim as well as a mapping:
+
+| column | meaning |
+|---|---|
+| `object_id` | the id the artifact has or will have — **never changes** |
+| `state` | `reserved` while the work is unfinished, `completed` once observed done |
+| `holder` / `claimed_at` | the lease: who is doing the work, and since when |
+
+`store.idempotent_claim(...)` writes the row *before* the side effect (the
+reserve-first rule is unchanged) and holds it for the duration. A second caller
+with the same key sees the live holder and waits; when the holder finishes it
+finds the object and replays it, so exactly one model call is spent. Three
+failure modes, three explicit rules:
+
+- **The holder crashed.** The lease expires (`FORGE_SAGE_CLAIM_LEASE_S`,
+  default 900 s) and the next caller takes it over by compare-and-swap. 900 s
+  is roughly 2.5x the longest legitimate hold — one model call at
+  `ModelPolicy.request_timeout_s` (120 s) times `max_retries` 2, plus the
+  submission it guards. The choice is safe to be generous because a *wrong*
+  takeover cannot corrupt anything: the `object_id` is untouched, so preempting
+  a slow-but-alive holder costs duplicated work and still yields one object —
+  exactly the behaviour that existed before claims.
+- **The attempt failed cleanly.** Leaving the claim by raising releases the
+  lease immediately and leaves `state='reserved'`, so the retry starts at once
+  rather than waiting out the lease. Only a hard crash falls back to the lease.
+- **The waiter is starved.** Waiting is bounded by `FORGE_SAGE_CLAIM_WAIT_S`
+  (default 30 s); past that the caller fails loud — 409 on the API,
+  `waiting_for="concurrent_step"` in the runtime (contention is not a
+  scientific failure, so the run blocks rather than stopping).
+
+Acquisition is one unique-constrained INSERT; takeover is one conditional
+UPDATE whose row count decides the winner. Both are atomic statements on
+SQLite and PostgreSQL alike, so the guarantee does not depend on
+PostgreSQL-only locking — see `limitations.md` S1d for the contention
+differences that remain.
 
 ## 7.1 Never rewriting history (S-9)
 

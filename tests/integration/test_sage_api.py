@@ -156,6 +156,81 @@ def test_crashed_attempt_completes_under_reserved_id(env):
     assert len(store.hypotheses_for_program(prog["id"])) == 1
 
 
+def test_simultaneous_duplicate_keys_invoke_the_model_once(env, monkeypatch):
+    """S1d: two *concurrent* identical proposals, one model call, one object.
+
+    Driven with real threads through the endpoint function (not a sequential
+    replay), with the gateway slowed so the two requests genuinely overlap.
+    """
+    import threading
+    import time
+
+    client, _ = env
+    prog = _create_program(client)
+
+    from apps.api import sage as sage_api
+    from apps.coordinator import sage_gateway, store
+
+    real_invoke = sage_gateway.invoke_role
+    invocations: list[str] = []
+    lock = threading.Lock()
+
+    def slow_invoke(program, role, context, **kw):
+        with lock:
+            invocations.append(role.value)
+        time.sleep(0.4)
+        return real_invoke(program, role, context, **kw)
+
+    monkeypatch.setattr(sage_gateway, "invoke_role", slow_invoke)
+
+    results: list = [None, None]
+    start = threading.Barrier(2)
+
+    def attempt(i):
+        start.wait()
+        try:
+            results[i] = sage_api.propose_hypothesis(
+                prog["id"], x_idempotency_key="k-race")
+        except BaseException as exc:  # surfaced by the assertions below
+            results[i] = exc
+
+    threads = [threading.Thread(target=attempt, args=(i,)) for i in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert not any(t.is_alive() for t in threads)
+    assert all(not isinstance(r, BaseException) for r in results), results
+
+    assert len(invocations) == 1, f"the model was invoked {len(invocations)} times"
+    hyps = store.hypotheses_for_program(prog["id"])
+    assert len(hyps) == 1
+    assert {r["hypothesis"]["id"] for r in results} == {hyps[0]["id"]}
+    # Exactly one caller did the work; the other replayed it.
+    assert sorted(r["replayed"] for r in results) == [False, True]
+    assert len(store.model_runs_for_program(prog["id"])) == 1
+
+
+def test_in_flight_duplicate_beyond_the_wait_budget_returns_409(env, monkeypatch):
+    """A waiter fails loud rather than duplicating the spend."""
+    from fastapi import HTTPException
+
+    client, _ = env
+    prog = _create_program(client)
+    from apps.api import sage as sage_api
+    from apps.coordinator import store
+
+    monkeypatch.setenv("FORGE_SAGE_CLAIM_WAIT_S", "0.1")
+    monkeypatch.setenv("FORGE_SAGE_CLAIM_POLL_S", "0.01")
+    held = store.acquire_idempotent(prog["id"], "k-busy", "hypothesis", "obj-A")
+    with pytest.raises(HTTPException) as exc:
+        sage_api.propose_hypothesis(prog["id"], x_idempotency_key="k-busy")
+    assert exc.value.status_code == 409
+    assert "same key" in str(exc.value.detail)
+    assert len(store.model_runs_for_program(prog["id"])) == 0
+    store.release_idempotent(held)
+
+
 def test_budget_exhaustion_returns_429_and_charges_nothing(env):
     client, _ = env
     prog = _create_program(client, key="k-tiny",
