@@ -65,9 +65,12 @@ FORGE_EAGER=1 .venv/bin/python scripts/run_sage_demo.py  # SAGE governed loop
 FORGE_EAGER=1 .venv/bin/uvicorn apps.api.main:app --reload
 # then open http://localhost:8000
 
-# full stack (Postgres + Redis + Celery workers + API)
-docker compose up --build
-# NOTE: if host port 8000 is taken, use:  FORGE_PORT=8100 docker compose up
+# full stack (Postgres + Redis + Celery workers + API). Prefer the helpers:
+scripts/forge-up.sh            # start; --build after code changes
+scripts/forge-down.sh          # stop, keep all data
+scripts/forge-clean.sh         # stop and DESTROY all three volumes (prompts)
+scripts/forge-status.sh        # containers + health + volume locations
+# NOTE: if host port 8000 is taken, use:  FORGE_PORT=8100 scripts/forge-up.sh
 
 # database migrations (Alembic; DATABASE_URL selects backend)
 DATABASE_URL=sqlite:///./dev.db PYTHONPATH=. .venv/bin/alembic upgrade head
@@ -225,6 +228,23 @@ point at the gating list. That framing is explicitly out of scope.
 - Docker: named volumes inherit ownership from the image path — the Dockerfile
   `chown`s `/data` for the non-root `forge` user. Bundle/CA writes fail
   otherwise.
+- **Anything the app writes outside a named volume is lost on rebuild, and some
+  of it is unrecoverable.** `FORGE_DATA_DIR=/data/fabric` went unmounted for a
+  while: a rebuild regenerated the fabric CA (invalidating every enrolled
+  worker) *and* the SAGE provider master key, which orphans stored credentials
+  for good — the ciphertext is in Postgres, the key was on the container layer.
+  It is on the `forgedata` volume now. When you add state, add the volume.
+- **New runtime data directories must be added to `docker/app.Dockerfile`'s
+  COPY list.** `prompts/` was missing for several merges, so SAGE raised
+  `FileNotFoundError: /app/prompts/sage/planner.md` on the first hypothesize
+  step — in Docker only. The test suite never caught it because it runs from a
+  source checkout where the path exists.
+- `docker/requirements.txt` is a hand-maintained parallel to `pyproject.toml`.
+  Optional extras are *not* installed unless listed there; `anthropic` is (the
+  in-app credential screen needs it), `voyageai` and `mcp` deliberately are not.
+- Verify Docker changes against Postgres, not just the SQLite test path. The
+  suite runs on SQLite, so Postgres-only faults (JSON NaN rejection, migration
+  ordering) are invisible to it.
 
 **Fabric / agent**
 - Enrollment tokens are **hex**, not `token_urlsafe` — a leading `-` was parsed

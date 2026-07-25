@@ -14,3 +14,15 @@ redis>=5.0
 cryptography>=42.0
 psutil>=5.9
 httpx>=0.27
+
+# Hosted SAGE model provider. Optional in pyproject (the `llm` extra) because
+# the test suite runs keyless against the mock, but the image ships it: the
+# in-app credential screen is pointless if the container cannot call the API
+# a stored key unlocks. Still inert until FORGE_SAGE_PROVIDER selects it.
+anthropic>=0.40
+
+# Not installed here, deliberately:
+#   voyageai  — hosted embeddings; the default embedder is local and keyless
+#   mcp       — only needed to *serve* `python -m apps.mcp.server`
+# Add either to this file and rebuild if you need it.
+

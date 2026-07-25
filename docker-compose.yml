@@ -9,8 +9,30 @@ x-app: &app
     REDIS_URL: redis://redis:6379/0
     EXPERIMENTS_DIR: /data/experiments
     METRICS_DIR: /app/metrics
+    # SAGE model provider. Defaults to the deterministic mock so the stack
+    # comes up with no keys and no egress. Override in .env or the shell.
+    FORGE_SAGE_PROVIDER: ${FORGE_SAGE_PROVIDER:-mock}
+    FORGE_SAGE_MODEL: ${FORGE_SAGE_MODEL:-}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    # Local (OpenAI-compatible) provider. A server running on the *host* is
+    # not at "localhost" from inside a container — use
+    # http://host.docker.internal:11434/v1, which the extra_hosts entry below
+    # makes resolvable on Linux as well as macOS/Windows.
+    FORGE_SAGE_LOCAL_BASE_URL: ${FORGE_SAGE_LOCAL_BASE_URL:-}
+    FORGE_SAGE_LOCAL_MODEL: ${FORGE_SAGE_LOCAL_MODEL:-}
+    FORGE_SAGE_LOCAL_API_KEY: ${FORGE_SAGE_LOCAL_API_KEY:-}
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   volumes:
     - experiments:/data/experiments
+    # Long-lived local secrets and state: the fabric CA key, per-agent keys,
+    # the artifact-upload secret, the SAGE provider master key, and upload
+    # staging. FORGE_DATA_DIR points here (see docker/app.Dockerfile). This
+    # MUST be a volume: on the container layer a rebuild regenerates the CA
+    # (invalidating every enrolled worker's certificate) and the provider
+    # master key (making every stored credential permanently undecryptable,
+    # because the ciphertext survives in Postgres but the key does not).
+    - forgedata:/data/fabric
   depends_on:
     postgres:
       condition: service_healthy
@@ -88,3 +110,4 @@ services:
 volumes:
   pgdata:
   experiments:
+  forgedata:
