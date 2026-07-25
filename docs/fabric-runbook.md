@@ -112,7 +112,7 @@ scheduling until re-validated.
 | temporarily hold | `POST /workers/{id}/pause` → `/resume` |
 | suspected compromise / bad results | `POST /workers/{id}/quarantine` (blocks auth immediately) |
 | retire a host | `POST /workers/{id}/revoke` (terminal; certificate rejected henceforth) |
-| force a scheduling pass | `POST /scheduler/dispatch` (also runs on interval) |
+| run a scheduling pass | `POST /scheduler/dispatch` — **manual only**: there is no beat schedule and no background task, so nothing calls it unless you (or the *dispatch* button in the Workers view) do. Drive it from cron/systemd for unattended fleets |
 | inspect a worker | `GET /workers/{id}` (inventory, capabilities, leases, events) |
 | trace a job | `GET /jobs/{id}` (full attempt tree) |
 
