@@ -75,6 +75,43 @@ def test_windows_installer_served_with_coordinator_url(client):
     assert "winget install Python.Python.3.12" in body  # never installs, instructs
 
 
+def test_windows_daemonization_verifies_before_reporting_success(client):
+    """The first physical-Windows run (2026-07-26) hit a real bug: schtasks
+    /Create failed with 'Access is denied', but the installer printed
+    "registered ... and started" unconditionally, because it never checked
+    whether the task actually exists afterward. The agent was consequently
+    never running, and last_heartbeat stayed null forever with no visible
+    sign anything was wrong.
+
+    Two things must hold: success is reported only after independently
+    verifying the task exists (not by trusting /Create or /Run's own exit
+    code, which schtasks can report misleadingly), and the /TR action is a
+    single plain quoted path with no nested quoting — building /TR from a
+    compound "powershell.exe ... -File \"...\"" string handed to schtasks as
+    one argument is the same class of native-argv quoting bug this file
+    already documents for .Split() on Windows.
+    """
+    r = client.get("/install/agent.ps1")
+    body = r.text
+
+    # Verification happens by asking schtasks whether the task exists, not
+    # by trusting /Create or /Run's own reported exit code.
+    assert "schtasks /Query /TN $TaskName 2>&1 | Out-Null" in body
+    assert "$registered = $LASTEXITCODE -eq 0" in body
+    assert "if ($registered) {" in body
+    # A failure must be visibly reported as a failure, with a concrete
+    # foreground fallback the operator can run immediately.
+    assert "FAILED" in body
+    assert "start it yourself for now" in body  # manual-start fallback on failure
+
+    # /TR points schtasks at a single quoted .cmd path — never at $StartCmd,
+    # which contains an embedded escaped double-quote and is exactly what
+    # broke on real hardware.
+    assert "agent-start.cmd" in body
+    assert "/TR $TaskAction" in body
+    assert "/TR $StartCmd" not in body
+
+
 def test_windows_architecture_supported():
     from forge_fabric.resources import _normalize_arch
     from apps.agent.preflight import SUPPORTED_ARCHES

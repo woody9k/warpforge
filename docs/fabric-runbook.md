@@ -159,7 +159,8 @@ failures.
 
 No container runtime adapters yet (native adapter only — F-5), no package-
 installing provisioners (validation-only plans — F-7), no MinIO data plane
-(staging endpoint — F-8), no signed agent updates (F-11), no Windows/ARM
-agents in production (documented paths — F-9/F-10). Campaign-scale fabric
+(staging endpoint — F-8), no signed agent updates (F-11), no ARM agents in
+production (documented path, untested hardware — F-9). Windows agents are
+confirmed on physical hardware (F-10 closed 2026-07-26). Campaign-scale fabric
 scheduling for Matter Forge search is gated with the other B-22 prerequisites.
 The full limitation list is in docs/limitations.md.

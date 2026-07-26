@@ -337,7 +337,7 @@ lease time, not discovered later.
 |---|---|---|
 | Linux x86_64 (Ubuntu/Debian) | full worker (symbolic, numerical, matter) | **implemented** (native adapter; docker adapter interface) |
 | Linux + NVIDIA | GPU numerical | designed; self-test defined; blocked on docker-cuda adapter (F-5) + GPU host |
-| Windows x86_64 | native CPU worker (symbolic, numerical) | **implemented** — PowerShell one-liner installer (`/install/agent.ps1`), Scheduled Task daemonization, `windows-x86_64` architecture in scheduling/anti-affinity; installer syntax + cmdlet flow CI-verified against real PowerShell; first run on physical Windows hardware pending (F-10 closes then) |
+| Windows x86_64 | native CPU worker (symbolic, numerical) | **implemented and confirmed on physical hardware (F-10 closed 2026-07-26)** — PowerShell one-liner installer (`/install/agent.ps1`), Scheduled Task daemonization, `windows-x86_64` architecture in scheduling/anti-affinity; a bug found on the first physical run (daemonization silently failing) was fixed and verified with a second run showing steady heartbeats |
 | macOS ARM64 | cross-platform verification worker | designed (native adapter is OS-agnostic Python); self-test tolerances defined; untested hardware (F-9) |
 | storage node | object storage + bundle verification | F-8 (MinIO profile) |
 | SLURM / BOINC / cloud | future gateways | interfaces sketched only (F-12) |
@@ -351,8 +351,8 @@ gate (v0.3.0 ✓ CPU; GPU defined) · F-4 resource-aware scheduler + leases
 signed images) · F-6 worker/job management UI (v0.3.0 minimal ✓; full
 fleet dashboard iterating) · F-7 provisioning executors (package install,
 NVIDIA toolkit, rollback) · F-8 MinIO data plane + retention · F-9
-cross-architecture verification hosts (ARM64) + comparison records · F-10
-Windows/WSL2 support · F-11 signed agent updates with staged
+cross-architecture verification hosts (ARM64) + comparison records ·
+F-11 signed agent updates with staged
 activation/rollback · F-12 SLURM/BOINC/cloud gateways · F-13 fabric
 metrics dashboards (extends B-12).
 

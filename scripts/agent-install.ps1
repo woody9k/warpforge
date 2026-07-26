@@ -124,29 +124,65 @@ $StartScript = Join-Path $Prefix "agent-start.ps1"
 $StartCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
 Say "start script written to $StartScript"
 
+# schtasks' /TR takes this StartCmd is a *second* quoting problem on top of it:
+# passing a string that already contains an escaped inner double-quote as a
+# single native-command argument is a known PowerShell/native-argv pitfall
+# (the same family of bug CLAUDE.md already documents for this installer's
+# array-slicing). A .cmd wrapper lets /TR point at one plain quoted path with
+# no nested quoting at all, which is what actually failed for the first
+# physical Windows run of this script.
+$StartCmdFile = Join-Path $Prefix "agent-start.cmd"
+@"
+@echo off
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$StartScript"
+"@ | Set-Content -Path $StartCmdFile -Encoding ASCII
+$TaskAction = "`"$StartCmdFile`""
+
+# Returns $true only if the task can actually be found afterward — not if
+# /Create or /Run merely returned exit code 0. schtasks writes its own errors
+# straight to stderr, which `| Out-Null` does not silence (that only redirects
+# a native command's success stream), so a failed /Create was previously
+# masked by an unconditional "registered ... and started" message while the
+# real "ERROR: Access is denied." from schtasks itself still printed to the
+# console right above it — confusing, and wrong either way.
 function Install-Daemon {
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
                ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if ($isAdmin) {
-        schtasks /Create /F /TN $TaskName /TR $StartCmd /SC ONSTART /RU SYSTEM | Out-Null
-        schtasks /Run /TN $TaskName | Out-Null
-        Say "Scheduled Task '$TaskName' registered to run at system startup (as SYSTEM) and started."
+        $createErr = (schtasks /Create /F /TN $TaskName /TR $TaskAction /SC ONSTART /RU SYSTEM 2>&1)
+        schtasks /Run /TN $TaskName 2>&1 | Out-Null
     } else {
-        schtasks /Create /F /TN $TaskName /TR $StartCmd /SC ONLOGON | Out-Null
-        schtasks /Run /TN $TaskName | Out-Null
-        Say "Scheduled Task '$TaskName' registered to run at your logon and started."
-        Say "NOTE: run the installer from an elevated PowerShell to register it at"
-        Say "system startup instead (runs without anyone logged in)."
+        $createErr = (schtasks /Create /F /TN $TaskName /TR $TaskAction /SC ONLOGON 2>&1)
+        schtasks /Run /TN $TaskName 2>&1 | Out-Null
     }
-    schtasks /Query /TN $TaskName
+    schtasks /Query /TN $TaskName 2>&1 | Out-Null
+    $registered = $LASTEXITCODE -eq 0
+
+    if ($registered) {
+        if ($isAdmin) {
+            Say "Scheduled Task '$TaskName' registered to run at system startup (as SYSTEM) and started."
+        } else {
+            Say "Scheduled Task '$TaskName' registered to run at your logon and started."
+            Say "NOTE: run the installer from an elevated PowerShell to register it at"
+            Say "system startup instead (runs without anyone logged in)."
+        }
+    } else {
+        Write-Host "[warp-forge] Scheduled Task registration FAILED — the agent is NOT running." -ForegroundColor Red
+        Write-Host "[warp-forge] schtasks said: $createErr" -ForegroundColor Red
+        Say "start it yourself for now (foreground, this window):"
+        Say "  $StartCmd"
+        Say "then retry daemonization, or register the task manually — see docs/fabric-runbook.md."
+    }
+    return $registered
 }
 
+$Daemonized = $false
 switch ($DaemonMode) {
-    "1" { Install-Daemon }
+    "1" { $Daemonized = Install-Daemon }
     "0" { Say "skipping daemonization; register later with the commands in the runbook, start script: $StartCmd" }
     default {
         if (Ask "Start the agent now and register it as a Scheduled Task (survives reboot)?") {
-            Install-Daemon
+            $Daemonized = Install-Daemon
         } else {
             Say "not daemonized. Start manually with:"
             Say "  $StartCmd"
@@ -154,4 +190,9 @@ switch ($DaemonMode) {
     }
 }
 
-Say "done. This host appears in the Workers view; identity lives in $State"
+if ($Daemonized) {
+    Say "done. This host appears in the Workers view; identity lives in $State"
+} else {
+    Say "enrollment done, but nothing is running yet — see above. Once started,"
+    Say "this host's heartbeat will appear in the Workers view within 15s."
+}

@@ -87,7 +87,7 @@ gate, F-4 resource-aware scheduler + leases. Remaining:
   identical credential contract).
 * **F-9 Cross-architecture verification hosts** (ARM64) + comparison records
   + empirical GPU float64 tolerances (F-U4).
-* **F-10 Windows/WSL2 support.**
+* ~~**F-10 Windows/WSL2 support.**~~ **Closed 2026-07-26** — native Windows agent confirmed end to end on physical hardware: enrollment, certificate issuance, self-tests, and a persistently daemonized agent sending steady heartbeats (limitations #26).
 * **F-11 Signed agent updates** with staged activation and automatic rollback.
 * **F-12 SLURM/BOINC/cloud gateways.**
 * **F-13 Fabric metrics dashboards** (extends B-12).

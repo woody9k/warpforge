@@ -275,9 +275,26 @@ point at the gating list. That framing is explicitly out of scope.
   endpoint disagree with the archive it described when the bundle rebuilt
   per request.
 - PowerShell array ranges run backwards; never slice a maybe-single-element
-  `.Split()`. Validate `.ps1` changes with the official container:
+  `.Split()`. Validate `.ps1` changes with the official container (`$e` must
+  be pre-declared — `[ref]$e` on an undeclared variable raises
+  `InvalidOperation` in this image regardless of the script being parsed):
   `docker run --rm -v $PWD/scripts:/s:ro mcr.microsoft.com/powershell pwsh -c
-  '[System.Management.Automation.Language.Parser]::ParseFile("/s/agent-install.ps1",[ref]$null,[ref]$e); $e'`
+  '$e=$null; [System.Management.Automation.Language.Parser]::ParseFile("/s/agent-install.ps1",[ref]$null,[ref]$e); if ($e) { $e } else { "NO PARSE ERRORS" }'`
+  This only catches *parse* errors, not runtime failures — it would not have
+  caught the schtasks quoting bug below, which only surfaced on the first
+  physical Windows run.
+- **`schtasks /Create`'s `/TR` value should never itself contain embedded
+  quotes.** Building `/TR` from a string like
+  `powershell.exe -File "<path>"` and handing it to `schtasks` as one
+  argument hit the same class of PowerShell native-argv quoting bug already
+  noted above for `.Split()` — `/Create` failed with `Access is denied`, and
+  because `| Out-Null` only silences a native command's *stdout* (schtasks
+  writes its own errors straight to stderr), the failure printed as loose
+  `ERROR:` lines while the script's own message claimed success anyway,
+  regardless of the real exit code. Point `/TR` at a plain `.cmd` wrapper
+  file instead — one quoted path, no nested quoting — and verify success by
+  querying for the task afterward rather than trusting `/Create`/`/Run`'s
+  exit codes.
 
 ## 8. Conventions
 
@@ -302,8 +319,11 @@ Done and validated: the four layers above. **484 tests pass (~3 min 50 s;
 ~2 min 45 s with `-m "not slow"`, which drops the two warp-metric
 cross-backend comparisons).** The full
 stack runs in Docker; the agent installer works end-to-end on Linux (verified
-live) and is CI-verified for Windows syntax/cmdlet flow (physical-Windows run
-pending — that closes backlog F-10). SAGE v0.1 runs its full governed loop
+live) and, as of 2026-07-26, on physical Windows hardware too (F-10 closed):
+the first run found the Scheduled Task daemonization step silently failing
+and misreporting success, and after the fix a second run on the same host
+confirmed correct enrollment plus a persistently daemonized agent sending
+steady heartbeats. SAGE v0.1 runs its full governed loop
 (the §21 vertical slice) in CI on the deterministic mock model — human-gated,
 matter-path only, level-1 claims only.
 
