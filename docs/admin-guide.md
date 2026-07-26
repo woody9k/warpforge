@@ -110,7 +110,10 @@ describe or act on another stack's volumes.
 | `scripts/forge-status.sh` | container states, the health body, and each volume's location on disk |
 
 `FORGE_PORT` moves the published port; `forge-up.sh` refuses to start if that
-port is held by something that is not this stack.
+port is held by something that is not this stack. `FORGE_BIND` selects the
+interface — it defaults to every interface, so the stack is reachable off-box
+with no authentication unless you set `FORGE_BIND=127.0.0.1` (§4.1).
+`forge-up.sh` prints which you got.
 
 Build the image through `forge-up.sh --build` rather than `docker compose
 build` where you can: the helper passes the current commit as the
@@ -147,6 +150,7 @@ Every environment variable read by application code, gathered from the source
 | `FORGE_TASK_SOFT_TIME_LIMIT` | `1500` (seconds) | `apps/queue_app.py` | Celery soft time limit |
 | `FORGE_WORKER_MAX_KB` | `4194304` (4 GiB) | `apps/queue_app.py` | Celery `worker_max_memory_per_child` |
 | `FORGE_PORT` | `8000` | `docker-compose.yml` only | host port the `api` service publishes. Not read by application code |
+| `FORGE_BIND` | `0.0.0.0` | `docker-compose.yml` only | host interface the `api` port binds to. **The default is every interface, and there is no HTTP authentication** — see §4.1. `127.0.0.1` restricts it to the host |
 
 ### 2.2 SAGE — provider and routing
 
@@ -287,7 +291,25 @@ None. No API keys, no sessions, no users, no TLS in-process (limitations #13).
 * activating SAGE programs and deciding both human gates;
 * writing and deleting stored provider credentials.
 
-**Bind to localhost.** For a small lab, put a reverse proxy in front that
+**The compose stack publishes on every interface by default** —
+`FORGE_BIND` defaults to `0.0.0.0`. That has always been Docker's behaviour
+here; earlier revisions of this guide said "bind to localhost" as advice
+without noting that the default does not do it. So on any shared network the
+list above is reachable by anyone who can route to the port, with no
+credential of any kind.
+
+| you want | set |
+|---|---|
+| localhost only, reach it over an SSH tunnel (`ssh -L 8000:localhost:8000 host`) | `FORGE_BIND=127.0.0.1` |
+| one specific interface | `FORGE_BIND=10.0.0.5` |
+| every interface (default) | leave unset |
+
+`scripts/forge-up.sh` prints which of these you got, and the LAN address when
+it is reachable off-box.
+
+An isolated lab network is a legitimate place to leave the default — that is a
+judgement about the network, not about the app, and the app offers no second
+line of defence. For anything else, put a reverse proxy in front that
 terminates TLS and does the authentication (`docs/fabric-runbook.md`
 § *Deployment profiles*; transport mutual TLS is a proxy concern in v0.3,
 limitations #25). The app-level Ed25519 signatures on the agent API remain in

@@ -146,6 +146,14 @@ workers. Export the reproducible bundle from the Results Explorer.
 
 `FORGE_PORT=8100 scripts/forge-up.sh` moves the stack off port 8000.
 
+The stack publishes on **every interface** by default, so it is reachable from
+other machines at `http://<this-host>:8000` — convenient on an isolated lab
+network, and worth knowing about anywhere else, because **there is no HTTP
+authentication**: anyone who can reach the port can approve workers, decide
+SAGE's human gates, and read or replace stored credentials. Set
+`FORGE_BIND=127.0.0.1` to restrict it to the host and reach it over an SSH
+tunnel instead. `forge-up.sh` prints which of the two you have.
+
 Three named volumes hold everything that must outlive a container: `pgdata`
 (the database), `experiments` (bundles), and `forgedata` (the fabric CA key,
 per-agent keys, the artifact-upload secret and the SAGE provider master key).

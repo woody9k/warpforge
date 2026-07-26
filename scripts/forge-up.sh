@@ -51,6 +51,25 @@ if wait_for_health 180; then
   echo "  UI + API   http://localhost:${FORGE_PORT}"
   echo "  API docs   http://localhost:${FORGE_PORT}/docs"
   echo "  Health     http://localhost:${FORGE_PORT}/api/v1/health"
+  # Say where this is actually reachable from. The API has no authentication,
+  # so publishing on every interface is a decision the operator should see
+  # rather than discover.
+  if [[ "${FORGE_BIND:-0.0.0.0}" == "0.0.0.0" ]]; then
+    lan="$(ip -4 addr show scope global 2>/dev/null \
+           | grep -oP 'inet \K[\d.]+' | grep -v '^172\.1[6-9]\.' | head -1 || true)"
+    echo
+    if [[ -n "$lan" ]]; then
+      echo "  Reachable on this host's network at http://${lan}:${FORGE_PORT}"
+    else
+      echo "  Published on all interfaces."
+    fi
+    c_dim "  There is no HTTP authentication — anyone who can reach the port"
+    c_dim "  can approve workers, decide SAGE gates and read or replace stored"
+    c_dim "  credentials. Set FORGE_BIND=127.0.0.1 to restrict it."
+  else
+    echo
+    echo "  Bound to ${FORGE_BIND} only."
+  fi
   echo
   c_dim "  logs:  docker compose logs -f api"
   c_dim "  stop:  scripts/forge-down.sh        (keeps your data)"
