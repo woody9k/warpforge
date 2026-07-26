@@ -378,9 +378,20 @@ function onelinerText(token) {
 }
 function onelinerTextWin(token) {
   const run = `powershell -ExecutionPolicy Bypass -c "irm ${location.origin}/install/agent.ps1 | iex"`;
-  return token
-    ? `powershell -ExecutionPolicy Bypass -c "$env:WARP_FORGE_ENROLL_TOKEN='${token}'; irm ${location.origin}/install/agent.ps1 | iex"`
-    : run;
+  if (!token) return run;
+  // This whole line is meant to be pasted at an already-open PowerShell
+  // prompt. A double-quoted -c argument is an interpolating string, so that
+  // OUTER shell expands $env:WARP_FORGE_ENROLL_TOKEN itself -- to an empty
+  // string, since it isn't set yet there -- before the child process ever
+  // sees it. What lands in the child's -c argument is `='<token>'; irm ...`,
+  // a stray leading `=` that errors out, silently dropping the token while
+  // the rest of the line (the `irm ... | iex`) still runs. Single quotes
+  // never interpolate, so the assignment survives to the child untouched;
+  // any embedded single quote in the token (hex tokens never have one, but
+  // this is the general escaping rule) is doubled per PowerShell's
+  // single-quoted-string syntax.
+  const escaped = token.replace(/'/g, "''");
+  return `powershell -ExecutionPolicy Bypass -c '$env:WARP_FORGE_ENROLL_TOKEN=''${escaped}''; irm ${location.origin}/install/agent.ps1 | iex'`;
 }
 function renderOneliner(token) {
   document.getElementById("wk-oneliner").textContent = onelinerText(token);
