@@ -120,6 +120,12 @@ it does not yet do.
     campaign engine (B-22) additionally requires F-4 + F-9 before
     fleet-wide `independent_verification` placement — added to the search
     gating list.
+28. **The default `docker compose up` stack has zero schedulable Worker
+    Fabric capacity.** The coordinator self-registers as a host but nothing
+    ever runs its self-tests, so it sits at `state: validating` indefinitely
+    (confirmed live, F-14) — `POST /api/v1/jobs` has nowhere to land until at
+    least one real agent enrolls. `/api/v1/experiments` is unaffected (always
+    dispatches to the Celery workers).
 
 ## Engineering
 
