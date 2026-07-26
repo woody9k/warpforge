@@ -129,6 +129,38 @@ def test_artifact_paths_are_posix_style():
     assert p.relative_to("bundle").as_posix() == "arrays/grid.npz"
 
 
+def test_ui_windows_oneliner_survives_outer_shell_interpolation(client):
+    """The Workers-page copy button builds a token-carrying one-liner meant to
+    be pasted at an *already open* interactive PowerShell prompt. If that
+    outer -c argument is double-quoted, PowerShell treats it as an
+    interpolating string and expands $env:WARP_FORGE_ENROLL_TOKEN itself --
+    to empty, since it isn't set in that shell yet -- before the child
+    process ever runs. What lands in the child's -c argument is a stray
+    leading `=`, which errors out while the rest of the line (`irm ... |
+    iex`) still executes, silently enrolling with no token. Reproduced live
+    against a real PowerShell parser on 2026-07-27; the fix wraps the outer
+    argument in single quotes, which never interpolate.
+
+    app.js has no test runner of its own (dependency-free vanilla JS), so
+    this is a static-content regression on the served file rather than a
+    functional one — it locks the *shape* of the fix in place.
+    """
+    body = client.get("/app.js").text
+    assert "function onelinerTextWin" in body
+    win_fn = body[body.index("function onelinerTextWin"):]
+    win_fn = win_fn[:win_fn.index("\nfunction renderOneliner")]
+
+    # The regression: a double-quoted -c argument containing a bare $env:
+    # assignment. `-c "` immediately followed by a template literal that
+    # embeds `$env:` unescaped is exactly the pattern that broke.
+    assert '-c "$env:WARP_FORGE_ENROLL_TOKEN=' not in win_fn
+
+    # The fix: single-quoted -c argument, with embedded quotes in the token
+    # doubled per PowerShell's single-quoted-string escaping rule.
+    assert "-c '$env:WARP_FORGE_ENROLL_TOKEN=" in win_fn
+    assert "token.replace(/'/g," in win_fn
+
+
 def test_preflight_reports_eligibility(client):
     from apps.agent.preflight import run_preflight
     eligible, checks = run_preflight("http://testserver-nonexistent:1")
