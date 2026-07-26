@@ -109,10 +109,13 @@ it does not yet do.
 26. **No signed agent updates** (F-11); **ARM agents designed but untested
     on hardware** (F-9); **scheduler offer delivery is poll-based** (fine to
     ~50 hosts; F-U2). **Windows agents are implemented** (PowerShell
-    installer, Scheduled Task daemonization, `windows-x86_64` scheduling);
-    the installer's syntax and cmdlet flow are CI-verified against real
-    PowerShell, but the full path has not yet run on physical Windows
-    hardware — F-10 closes with that first confirmed run.
+    installer, Scheduled Task daemonization, `windows-x86_64` scheduling).
+    The first physical-Windows run (2026-07-26) confirmed enrollment,
+    certificate issuance, and both self-tests end to end — but found a real
+    bug: Scheduled Task registration failed (`schtasks` quoting) while the
+    installer reported success anyway, so the agent never actually ran
+    persistently. Fixed; F-10 stays open until a second physical run confirms
+    the daemonized agent sends heartbeats after the fix.
 27. **Fabric scheduling does not yet drive Matter Forge campaigns.** The
     campaign engine (B-22) additionally requires F-4 + F-9 before
     fleet-wide `independent_verification` placement — added to the search
