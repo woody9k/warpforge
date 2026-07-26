@@ -319,10 +319,11 @@ Done and validated: the four layers above. **484 tests pass (~3 min 50 s;
 ~2 min 45 s with `-m "not slow"`, which drops the two warp-metric
 cross-backend comparisons).** The full
 stack runs in Docker; the agent installer works end-to-end on Linux (verified
-live). The first physical-Windows run (2026-07-26) confirmed enrollment,
-certificate issuance and self-tests, but found the Scheduled Task
-daemonization step silently failing and misreporting success — fixed; F-10
-stays open until a second physical run confirms the fix. SAGE v0.1 runs its full governed loop
+live) and, as of 2026-07-26, on physical Windows hardware too (F-10 closed):
+the first run found the Scheduled Task daemonization step silently failing
+and misreporting success, and after the fix a second run on the same host
+confirmed correct enrollment plus a persistently daemonized agent sending
+steady heartbeats. SAGE v0.1 runs its full governed loop
 (the §21 vertical slice) in CI on the deterministic mock model — human-gated,
 matter-path only, level-1 claims only.
 
