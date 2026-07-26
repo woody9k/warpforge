@@ -91,6 +91,30 @@ gate, F-4 resource-aware scheduler + leases. Remaining:
 * **F-11 Signed agent updates** with staged activation and automatic rollback.
 * **F-12 SLURM/BOINC/cloud gateways.**
 * **F-13 Fabric metrics dashboards** (extends B-12).
+* **F-14 The coordinator's own local worker never becomes schedulable
+  through `docker compose up` alone.** `register_local_host()` self-enrolls
+  the coordinator host (certificate issued, capabilities recorded as
+  `DETECTED`) but nothing ever runs its self-tests — `apply_selftest_evidence`
+  is only ever called from the remote-agent HTTP endpoint
+  (`POST /api/v1/agents/self-tests/{capability}`), and no process plays that
+  role for the coordinator's own host. Confirmed live and reproducibly: the
+  host sits at `state: validating` indefinitely (observed for hours across
+  multiple container restarts on 2026-07-26), so `docker-compose.yml`'s
+  default stack has **zero schedulable Worker Fabric capacity** until at
+  least one external agent enrolls — the two Celery workers still run
+  `/api/v1/experiments`, which is unaffected, but any job submitted through
+  `POST /api/v1/jobs` has nowhere to land. `docs/fabric-runbook.md`'s
+  single-host profile describes "local agent + local worker instances" as
+  part of the default `docker compose up` topology; no such agent process
+  exists in `docker-compose.yml`, and this line has been corrected to state
+  the gap rather than the aspiration. Likely fix: either run
+  `apps/agent/main.py` as a genuine additional service pointed at the
+  coordinator's own address (matching how every other worker enrolls, so its
+  readiness carries the same evidentiary weight — no in-process shortcut),
+  or make `register_local_host()` explicitly non-schedulable by design and
+  document that at least one real agent is required. This is an
+  infrastructure decision with consequences (a new persistent container,
+  new startup ordering) and was deliberately not made unilaterally.
 
 Unresolved: F-U1 mTLS termination (proxy vs in-process), F-U2 poll vs
 LISTEN/NOTIFY offer delivery, F-U3 native-adapter sandboxing depth, F-U4 GPU

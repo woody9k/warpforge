@@ -56,6 +56,38 @@ def minkowski_payload():
 
 # ------------------------------------------------------------ vertical slice
 
+def test_fresh_stack_has_zero_schedulable_fabric_capacity(env):
+    """Confirmed live on 2026-07-26 (F-14, limitations #28): a coordinator
+    started with nothing but the compose default — no external agent
+    enrolled — can never schedule a Worker Fabric job. register_local_host()
+    self-registers the coordinator as a host, but nothing ever runs its
+    self-tests: apply_selftest_evidence is only reachable from the
+    remote-agent HTTP endpoint, and no process plays that role for the
+    coordinator's own host. It sits at `validating` forever.
+
+    /api/v1/experiments is unaffected by this — it always dispatches through
+    the separate Celery queue regardless of Fabric fleet state — but
+    POST /api/v1/jobs (the Fabric-native submission path) has nowhere to
+    land. This locks the current, undesirable-but-real behavior in place so
+    a fix doesn't silently regress or silently never happen unnoticed.
+    """
+    client, _WorkerAgent, _tmp_path = env
+
+    local = client.get("/api/v1/workers").json()[0]
+    assert "coordinator_host" in local["tags"]
+    assert local["state"] == "validating"
+
+    job = client.post("/api/v1/jobs", json={"experiment": minkowski_payload()}).json()
+    dispatched = client.post("/api/v1/scheduler/dispatch").json()
+
+    assert dispatched == [{
+        "job": job["id"], "scheduled": False,
+        "reasons": {local["display_name"]: "host state validating",
+                   f"fallback:{local['display_name']}": "host state validating"},
+    }]
+    assert client.get(f"/api/v1/jobs/{job['id']}").json()["status"] == "pending"
+
+
 def test_vertical_slice_remote_execution(env):
     client, WorkerAgent, tmp_path = env
     local = client.get("/api/v1/workers").json()[0]
