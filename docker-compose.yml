@@ -94,7 +94,13 @@ services:
     <<: *app
     command: uvicorn apps.api.main:app --host 0.0.0.0 --port 8000
     ports:
-      - "${FORGE_PORT:-8000}:8000"
+      # FORGE_BIND selects the host interface. The default is every interface,
+      # which is what Docker has always done here — publishing this port has
+      # never been localhost-only, whatever the older docs implied. There is no
+      # HTTP authentication (docs/admin-guide.md §4.1), so on a shared network
+      # set FORGE_BIND=127.0.0.1 and reach it over an SSH tunnel or a
+      # TLS-terminating, authenticating reverse proxy.
+      - "${FORGE_BIND:-0.0.0.0}:${FORGE_PORT:-8000}:8000"
     depends_on:
       postgres:
         condition: service_healthy

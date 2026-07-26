@@ -142,7 +142,13 @@ it does not yet do.
       is not. The root cause is unfixed — see backlog B-25.
 12. **Cancel is cooperative.** Cancelling marks the DB row; a task already
     executing finishes its phase (Celery time limits still bound it).
-13. **No auth.** Bind to localhost only.
+13. **No auth.** No API keys, sessions, users, or in-process TLS: anyone
+    who can reach the port has every power the API has, including deciding
+    SAGE's human gates and reading or replacing stored provider
+    credentials. Note the compose stack **publishes on every interface by
+    default** (`FORGE_BIND=0.0.0.0`) — restrict it with
+    `FORGE_BIND=127.0.0.1` plus an SSH tunnel, or front it with an
+    authenticating TLS proxy. See `docs/admin-guide.md` §4.1.
 14. **UI is minimal by design** — one heatmap visualization; no 3-D fields,
     vector fields, or geodesic views yet.
 15. **Worker capability matching is advisory** — workers advertise
