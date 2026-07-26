@@ -161,6 +161,49 @@ def test_ui_windows_oneliner_survives_outer_shell_interpolation(client):
     assert "token.replace(/'/g," in win_fn
 
 
+def test_daemon_loop_survives_a_transient_coordinator_outage(monkeypatch):
+    """Observed live on 2026-07-26: rebuilding the coordinator's container
+    (a routine redeploy, ~90s of downtime) silently killed two already-
+    enrolled Windows agents. heartbeat() propagated an unhandled connection
+    error straight out of the persistent while-loop, so the whole daemon
+    process died -- and because it was Scheduled-Task-triggered on logon, not
+    on a crash, nothing brought it back. A daemon that dies the first time
+    its server takes a normal restart defeats the entire purpose of
+    daemonizing it.
+    """
+    from apps.agent.main import run_daemon
+
+    calls = []
+
+    class FlakyAgent:
+        def heartbeat(self):
+            calls.append("heartbeat")
+            if len(calls) == 1:
+                raise ConnectionError("coordinator unreachable (simulated outage)")
+
+        def poll_and_execute_once(self):
+            calls.append("poll")
+            return None
+
+    sleeps = []
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) >= 3:
+            raise SystemExit("test done")  # the only way out of an infinite loop
+
+    monkeypatch.setattr("apps.agent.main.time.sleep", fake_sleep)
+
+    with pytest.raises(SystemExit):
+        run_daemon(FlakyAgent(), poll_interval=5.0)
+
+    # The failed first heartbeat must not have stopped the loop: a second
+    # iteration ran (heartbeat again, then poll), proving the exception was
+    # caught and the daemon kept going rather than dying silently.
+    assert calls == ["heartbeat", "heartbeat", "poll", "heartbeat", "poll"]
+    assert sleeps == [5.0, 5.0, 5.0]
+
+
 def test_preflight_reports_eligibility(client):
     from apps.agent.preflight import run_preflight
     eligible, checks = run_preflight("http://testserver-nonexistent:1")

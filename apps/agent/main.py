@@ -323,12 +323,33 @@ def main() -> int:
         print(f"worker {agent.worker_id} has {len(ready)} ready capabilit"
               f"{'y' if len(ready) == 1 else 'ies'}: {', '.join(ready) or 'none'}")
         return 0 if ready else 5
+    run_daemon(agent, args.poll_interval)
+
+
+def run_daemon(agent: "WorkerAgent", poll_interval: float) -> None:
+    """Persistent heartbeat + poll loop. Never exits on its own.
+
+    A transient failure here -- the coordinator restarting for a routine
+    redeploy, a momentary network blip -- must not kill the whole daemon.
+    That defeated the entire point of registering it as a Scheduled Task:
+    observed live on 2026-07-26, a ~90s coordinator rebuild silently killed
+    two already-enrolled Windows agents (heartbeat() propagated an unhandled
+    connection error straight out of this loop), and neither came back
+    without a human re-running the start script. Log and keep trying at the
+    normal cadence instead; the coordinator's own missed-heartbeat logic
+    (apps/coordinator/fabric_runtime.py) is what marks a host that stays down
+    as suspect -- this loop's job is only to make sure a host that comes back
+    is heartbeating again, not to decide whether it's still alive.
+    """
     while True:
-        agent.heartbeat()
-        result = agent.poll_and_execute_once()
-        if result:
-            print("job result:", result)
-        time.sleep(args.poll_interval)
+        try:
+            agent.heartbeat()
+            result = agent.poll_and_execute_once()
+            if result:
+                print("job result:", result)
+        except Exception as exc:  # noqa: BLE001 -- see docstring
+            log.warning("agent loop iteration failed, will retry: %s", exc)
+        time.sleep(poll_interval)
 
 
 if __name__ == "__main__":
