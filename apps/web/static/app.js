@@ -1037,14 +1037,19 @@ async function sgAdminAct(id, action) {
   if (r.detail) sgFlash(r.detail);
   loadSage();
 }
+// Gate decisions must repaint the open program card too, not just the
+// tables loadSage() owns — otherwise the card keeps offering approve/reject
+// on a hypothesis that was already decided, with no visible feedback.
 async function sgDecide(id, decision) {
   const r = await sageAdmin(`/approvals/${id}/decide`, decision);
   if (r.detail) sgFlash(r.detail);
   loadSage();
+  if (sgSelected) sgDetail(sgSelected);
 }
 async function sgReview(id, decision) {
   await sageAdmin(`/hypotheses/${id}/review`, decision);
   loadSage();
+  if (sgSelected) sgDetail(sgSelected);
 }
 async function sgRun(id) {
   const r = await sagePost(`/programs/${id}/runs`);
