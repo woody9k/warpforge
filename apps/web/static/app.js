@@ -133,8 +133,14 @@ async function loadDashboard() {
     api("/health"), api("/workers"), api("/queue-workers"), api("/experiments?limit=15"),
   ]);
 
+  // checks may carry optional *_error string keys alongside the booleans;
+  // only treat actual booleans as ok/FAILING so a string never reads as "ok".
   const checks = Object.entries(health.checks || {})
+    .filter(([, v]) => typeof v === "boolean")
     .map(([k, v]) => `${esc(k)} ${v ? "ok" : '<span class="status-failed">FAILING</span>'}`)
+    .concat(Object.entries(health.checks || {})
+      .filter(([, v]) => typeof v === "string")
+      .map(([k, v]) => `<span class="status-failed">${esc(k)}: ${esc(v)}</span>`))
     .join(" · ");
   document.getElementById("health").innerHTML = `
     <p>status <span class="status-${health.status === "ok" ? "passed" : "failed"}"
@@ -177,7 +183,7 @@ async function loadDashboard() {
   } else {
     empty.classList.add("hidden");
     tbody.innerHTML = exps.map(e =>
-      `<tr class="rowlink" onclick="followExperiment('${e.id}')">
+      `<tr class="rowlink" onclick='followExperiment(${JSON.stringify(e.id)})'>
        <td>${esc(e.metric_name)}</td>` + statusCell(e.status) +
       `<td>${esc(homeTime(e.created_at))}</td>
        <td><code>${e.id.slice(0, 12)}</code></td></tr>`).join("");
