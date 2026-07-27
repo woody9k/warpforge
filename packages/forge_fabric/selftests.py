@@ -1,124 +1,74 @@
-"""Capability self-test suites and coordinator-side evidence verification.
+"""Capability self-test registry and coordinator-side evidence verification.
 
 A capability is schedulable only after (a) the agent runs its suite and
-(b) the coordinator independently checks the evidence. Worker-reported
+(b) the coordinator independently checks the evidence.  Worker-reported
 success is evidence to validate, not truth to trust.
 
-Suites v1 (fabric-protocol.md §8):
-  symbolic-cpu-v1     Minkowski exact zeros + parser-security smoke
-  numerical-cpu-v1    known-field evaluation with residual + finite policy
-  numerical-cuda-v1   defined; requires GPU hardware (F-5/F-9)
+Platform-split (Phase 2): the geometry known-answer suites that used to
+live here moved to ``forge_geometry.selftests`` and register through the
+plugin registry — fabric no longer imports any domain package.  What stays
+core is the registry itself, the structural verification every suite gets,
+and the **baseline suite**: a domain-free determinism probe that lets a
+deployment with no plugins installed still move a worker past
+``validating`` (capability ``baseline_execution``).
 """
 
 from __future__ import annotations
 
-import platform
+import math
 import time
-from importlib import metadata
 
-SUITE_VERSIONS = {
-    "symbolic-cpu-v1": "1.0.0",
-    "numerical-cpu-v1": "1.0.0",
-    "numerical-cuda-v1": "1.0.0",  # defined, not runnable without GPU
-}
+from forge_domain.entities import content_hash
+from forge_sdk.instruments import SelftestSuite, environment_fingerprint
 
-CAPABILITY_SUITES = {
-    "symbolic_sympy": "symbolic-cpu-v1",
-    "numerical_numpy": "numerical-cpu-v1",
-    "numerical_jax_cuda": "numerical-cuda-v1",
-}
+__all__ = [
+    "CAPABILITY_SUITES", "RUNNERS", "SUITE_VERSIONS",
+    "BASELINE_SUITE", "SuiteRegistrationError",
+    "register_capability_suite", "clear_plugin_suites",
+    "verify_selftest_evidence", "environment_fingerprint",
+]
 
 
-def environment_fingerprint() -> dict:
-    versions = {}
-    for pkg in ("sympy", "numpy", "scipy", "pydantic"):
-        try:
-            versions[pkg] = metadata.version(pkg)
-        except metadata.PackageNotFoundError:
-            versions[pkg] = "missing"
-    return {"python": platform.python_version(),
-            "architecture": platform.machine(), "packages": versions}
+# ------------------------------------------------------------ baseline suite
+
+#: Golden values computed once and pinned: identical on every conforming
+#: host because content_hash is canonical-JSON sha256 and math.fsum is
+#: exactly rounded IEEE-754.  A mismatch means a broken or lying worker.
+_HASH_PROBE = {"probe": "forge-baseline-v1", "values": [1, 2, 3],
+               "nested": {"pi_digits": "3.14159"}}
+_HASH_GOLDEN = "14a62d71abf91636fb350deb82d6fb0c0c28dfb220acb0d4804143568abdf21e"
+_FSUM_GOLDEN = 2053.5305280685425
 
 
-def run_symbolic_cpu_selftest() -> dict:
-    """Minkowski tensors must be exactly zero; hostile parses must fail."""
-    import sympy as sp
-    from forge_math import compute_geometry
-    from forge_metrics import builtin_metrics, load_metric_file
-    from forge_metrics.parser import RestrictedParseError, parse_expression
+def _lcg_floats(n: int = 4096) -> list[float]:
+    """Deterministic pseudo-random floats — plain integer LCG, no numpy/BLAS,
+    so the result is bit-identical across platforms and library builds."""
+    x, out = 1, []
+    for _ in range(n):
+        x = (1103515245 * x + 12345) % (2 ** 31)
+        out.append(x / (2 ** 31))
+    return out
 
+
+def run_baseline_selftest() -> dict:
+    """Domain-free worker probe: canonical hashing and float determinism."""
     t0 = time.monotonic()
-    checks = []
-
-    pm = load_metric_file(builtin_metrics()["minkowski"])
-    geo = compute_geometry(pm.matrix, pm.coords, simplify_level="full")
-    n = geo.dim
-    nonzero = sum(
-        1 for a in range(n) for b in range(n) for c in range(n) for d in range(n)
-        if sp.simplify(geo.riemann_up[a][b][c][d]) != 0)
-    checks.append({"name": "minkowski_riemann_zero", "passed": nonzero == 0,
-                   "detail": f"{nonzero} nonzero Riemann components"})
-    checks.append({"name": "minkowski_einstein_zero",
-                   "passed": all(sp.simplify(e) == 0 for e in geo.einstein),
-                   "detail": "einstein tensor identically zero"})
-
-    hostile_rejected = 0
-    payloads = ["__import__('os')", "().__class__", "open('/etc/passwd')", "x.real"]
-    for payload in payloads:
-        try:
-            parse_expression(payload, {"x": sp.Symbol("x")})
-        except RestrictedParseError:
-            hostile_rejected += 1
-    checks.append({"name": "parser_security_smoke",
-                   "passed": hostile_rejected == len(payloads),
-                   "detail": f"{hostile_rejected}/{len(payloads)} payloads rejected"})
-
-    return {
-        "suite": "symbolic-cpu-v1",
-        "suite_version": SUITE_VERSIONS["symbolic-cpu-v1"],
-        "checks": checks,
-        "passed": all(c["passed"] for c in checks),
-        "runtime_s": time.monotonic() - t0,
-        "environment": environment_fingerprint(),
-    }
-
-
-def run_numerical_cpu_selftest() -> dict:
-    """Evaluate Schwarzschild Kretschmann on a grid vs the closed form."""
-    import numpy as np
-    import sympy as sp
-    from forge_domain.entities import GridSpec
-    from forge_math.numeric import evaluate_on_grid
-    from forge_metrics import builtin_metrics, load_metric_file
-
-    t0 = time.monotonic()
-    pm = load_metric_file(builtin_metrics()["schwarzschild"])
-    r = next(c for c in pm.coords if c.name == "r")
-    spec = GridSpec(bounds={"r": (3.0, 10.0)}, resolution={"r": 64},
-                    slice_values={"t": 0.0, "theta": np.pi / 2, "phi": 0.0})
-    ev = evaluate_on_grid(pm.coords, spec, {"kretschmann": 48 / r**6})
-    vals = ev.fields["kretschmann"].values
-    expected = 48.0 / ev.axes["r"] ** 6
-    residual = float(np.abs(vals - expected).max() / expected.max())
-    finite_ok = bool(np.all(np.isfinite(vals)))
-
-    # deliberate finite-policy probe: 1/(r-3) grid crossing its pole must flag
-    probe = evaluate_on_grid(pm.coords, GridSpec(
-        bounds={"r": (2.0, 4.0)}, resolution={"r": 33},
-        slice_values={"t": 0.0, "theta": np.pi / 2, "phi": 0.0}),
-        {"pole": 1 / (r - 3)})
-    policy_ok = not probe.fields["pole"].finite
-
     checks = [
-        {"name": "known_field_residual", "passed": residual < 1e-12,
-         "detail": f"max relative residual {residual:.3e}", "residual": residual},
-        {"name": "all_finite", "passed": finite_ok, "detail": "grid values finite"},
-        {"name": "finite_value_policy", "passed": policy_ok,
-         "detail": "non-finite field correctly flagged, not masked"},
+        {"name": "content_hash_determinism",
+         "passed": content_hash(_HASH_PROBE) == _HASH_GOLDEN,
+         "detail": "canonical-JSON sha256 matches golden",
+         "value": content_hash(_HASH_PROBE)},
+        {"name": "float_determinism",
+         "passed": math.fsum(_lcg_floats()) == _FSUM_GOLDEN,
+         "detail": "exactly-rounded fsum matches golden",
+         "value": math.fsum(_lcg_floats())},
+        {"name": "monotonic_clock",
+         "passed": time.monotonic() >= t0,
+         "detail": "monotonic clock advances"},
     ]
     return {
-        "suite": "numerical-cpu-v1",
-        "suite_version": SUITE_VERSIONS["numerical-cpu-v1"],
+        "suite": "baseline-cpu-v1",
+        "suite_version": "1.0.0",
         "checks": checks,
         "passed": all(c["passed"] for c in checks),
         "runtime_s": time.monotonic() - t0,
@@ -126,23 +76,107 @@ def run_numerical_cpu_selftest() -> dict:
     }
 
 
-RUNNERS = {
-    "symbolic-cpu-v1": run_symbolic_cpu_selftest,
-    "numerical-cpu-v1": run_numerical_cpu_selftest,
-}
+def _verify_baseline(evidence: dict) -> list[str]:
+    """Recompute the goldens coordinator-side — the worker's word that its
+    values matched is not accepted, its reported values are re-checked."""
+    problems = []
+    by_name = {c.get("name"): c for c in evidence.get("checks", [])}
+    ch = by_name.get("content_hash_determinism", {})
+    if ch.get("value") != _HASH_GOLDEN:
+        problems.append(f"content hash {ch.get('value')!r} != golden")
+    fs = by_name.get("float_determinism", {})
+    if fs.get("value") != _FSUM_GOLDEN:
+        problems.append(f"float determinism value {fs.get('value')!r} != golden")
+    return problems
 
+
+BASELINE_SUITE = SelftestSuite(
+    capability="baseline_execution",
+    name="baseline-cpu-v1",
+    version="1.0.0",
+    runner=run_baseline_selftest,
+    verify=_verify_baseline,
+)
+
+_CORE_SUITES: dict[str, SelftestSuite] = {BASELINE_SUITE.name: BASELINE_SUITE}
+
+
+# ----------------------------------------------------------------- registry
+# Live views consumed by the coordinator and agents.  Mutated only in place
+# (register/clear) so `from ... import CAPABILITY_SUITES` stays current.
+
+#: capability name -> suite name
+CAPABILITY_SUITES: dict[str, str] = {}
+#: suite name -> version
+SUITE_VERSIONS: dict[str, str] = {}
+#: suite name -> runner (absent for defined-but-not-runnable suites)
+RUNNERS: dict[str, object] = {}
+
+_SUITES: dict[str, SelftestSuite] = {}
+
+
+class SuiteRegistrationError(ValueError):
+    """A plugin tried to register a suite fabric must refuse."""
+
+
+def _install(suite: SelftestSuite) -> None:
+    CAPABILITY_SUITES[suite.capability] = suite.name
+    SUITE_VERSIONS[suite.name] = suite.version
+    if suite.runner is not None:
+        RUNNERS[suite.name] = suite.runner
+    _SUITES[suite.name] = suite
+
+
+def register_capability_suite(suite: SelftestSuite) -> None:
+    """Add a plugin-contributed suite.  Refuses to shadow the core baseline
+    (by suite name or capability) and refuses a name/capability already
+    contributed differently; identical re-registration is a no-op."""
+    if not isinstance(suite, SelftestSuite):
+        raise SuiteRegistrationError(
+            f"selftest suite must be a SelftestSuite, got {type(suite).__name__}")
+    core_caps = {s.capability for s in _CORE_SUITES.values()}
+    if suite.name in _CORE_SUITES or suite.capability in core_caps:
+        raise SuiteRegistrationError(
+            f"suite {suite.name!r} may not shadow a core suite or capability")
+    existing = _SUITES.get(suite.name)
+    if existing is not None and existing != suite:
+        raise SuiteRegistrationError(
+            f"suite {suite.name!r} is already registered differently")
+    owner = CAPABILITY_SUITES.get(suite.capability)
+    if owner is not None and owner != suite.name:
+        raise SuiteRegistrationError(
+            f"capability {suite.capability!r} is already validated by {owner!r}")
+    _install(suite)
+
+
+def clear_plugin_suites() -> None:
+    """Reset the registry to core suites only (used before a re-sync)."""
+    CAPABILITY_SUITES.clear()
+    SUITE_VERSIONS.clear()
+    RUNNERS.clear()
+    _SUITES.clear()
+    for suite in _CORE_SUITES.values():
+        _install(suite)
+
+
+clear_plugin_suites()
+
+
+# ------------------------------------------------------------- verification
 
 def verify_selftest_evidence(capability: str, evidence: dict) -> tuple[bool, list[str]]:
-    """Coordinator-side check of agent-submitted evidence. Structural +
-    semantic: right suite, current version, all checks passed, residuals
-    within suite tolerance. A worker cannot flip its own capability."""
+    """Coordinator-side check of agent-submitted evidence.  Structural checks
+    for every suite (right suite, current version, checks present and passed,
+    environment fingerprint), then the suite's own semantic ``verify`` hook
+    (tolerances, golden values).  A worker cannot flip its own capability."""
     problems = []
-    suite = CAPABILITY_SUITES.get(capability)
-    if suite is None:
+    suite_name = CAPABILITY_SUITES.get(capability)
+    if suite_name is None:
         return False, [f"no suite registered for capability {capability!r}"]
-    if evidence.get("suite") != suite:
-        problems.append(f"evidence is for suite {evidence.get('suite')!r}, expected {suite!r}")
-    if evidence.get("suite_version") != SUITE_VERSIONS.get(suite):
+    if evidence.get("suite") != suite_name:
+        problems.append(
+            f"evidence is for suite {evidence.get('suite')!r}, expected {suite_name!r}")
+    if evidence.get("suite_version") != SUITE_VERSIONS.get(suite_name):
         problems.append("suite version mismatch (update_required)")
     checks = evidence.get("checks", [])
     if not checks:
@@ -150,9 +184,9 @@ def verify_selftest_evidence(capability: str, evidence: dict) -> tuple[bool, lis
     for c in checks:
         if not c.get("passed"):
             problems.append(f"check {c.get('name')} failed: {c.get('detail')}")
-        if c.get("name") == "known_field_residual" and \
-                not (isinstance(c.get("residual"), (int, float)) and c["residual"] < 1e-12):
-            problems.append(f"residual {c.get('residual')} outside tolerance 1e-12")
     if not evidence.get("environment", {}).get("packages"):
         problems.append("missing environment fingerprint")
+    suite = _SUITES.get(suite_name)
+    if suite is not None and suite.verify is not None:
+        problems.extend(suite.verify(evidence))
     return (not problems), problems
