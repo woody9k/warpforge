@@ -620,6 +620,35 @@ def list_worker_hosts() -> list[dict]:
                 .order_by(WorkerHostRow.created_at).all()]
 
 
+def attempts_for_host(host_id: str) -> list[dict]:
+    with session() as s:
+        return [r.payload for r in s.query(ExecutionAttemptRow)
+                .filter_by(worker_host_id=host_id)
+                .order_by(ExecutionAttemptRow.created_at).all()]
+
+
+def delete_worker_host(host_id: str) -> dict[str, int]:
+    """Delete a host and the rows it *owns*, returning what was removed.
+
+    Owned rows are capabilities, leases and events: they describe the host
+    itself and are meaningless without it. Execution **attempts are not
+    owned** — they are evidence backing an experiment's provenance, so a host
+    that has any must never reach this function. ``fabric.delete_worker``
+    enforces that; this is the mechanical half.
+    """
+    with session() as s:
+        counts = {
+            "capabilities": s.query(RuntimeCapabilityRow)
+                             .filter_by(host_id=host_id).delete(),
+            "leases": s.query(JobLeaseRow)
+                       .filter_by(worker_host_id=host_id).delete(),
+            "events": s.query(AgentEventRow)
+                       .filter_by(host_id=host_id).delete(),
+            "hosts": s.query(WorkerHostRow).filter_by(id=host_id).delete(),
+        }
+    return counts
+
+
 def save_capability(cap) -> None:
     with session() as s:
         s.merge(RuntimeCapabilityRow(

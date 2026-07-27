@@ -111,7 +111,9 @@ scheduling until re-validated.
 | stop sending new work, finish current | `POST /workers/{id}/drain` |
 | temporarily hold | `POST /workers/{id}/pause` → `/resume` |
 | suspected compromise / bad results | `POST /workers/{id}/quarantine` (blocks auth immediately) |
-| retire a host | `POST /workers/{id}/revoke` (terminal; certificate rejected henceforth) |
+| retire a host | `POST /workers/{id}/revoke` (terminal; certificate rejected henceforth). A running agent sees the 403, logs it and **stops on its own** — revocation is terminal in the state machine, so it does not retry |
+| clear a retired host from the fleet view | `DELETE /workers/{id}`. Refused (`409`) while the host is still serving, or if it has **any execution attempts** — those are evidence, and removing the host would orphan the provenance of the experiments they produced. Revoke first; delete only ever clears records that back no result |
+| clear out accumulated test/decommissioned hosts | `POST /workers/prune` (or *Prune revoked workers* in the Workers view). Defaults to `revoked` hosts only and reports every host it skipped, with the reason |
 | run a scheduling pass | `POST /scheduler/dispatch` — **manual only**: there is no beat schedule and no background task, so nothing calls it unless you (or the *dispatch* button in the Workers view) do. Drive it from cron/systemd for unattended fleets |
 | inspect a worker | `GET /workers/{id}` (inventory, capabilities, leases, events) |
 | trace a job | `GET /jobs/{id}` (full attempt tree) |

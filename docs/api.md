@@ -133,6 +133,8 @@ Full wire contract in `docs/fabric-protocol.md`; operations in
 | POST | `/api/v1/workers/{id}/reject` | enrollment decision |
 | POST | `/api/v1/workers/{id}/pause` \| `/resume` \| `/drain` \| `/quarantine` \| `/revoke` | lifecycle. `quarantine` and `revoke` block agent authentication immediately; `revoke` is terminal |
 | GET | `/api/v1/workers/{id}/events` | structured audit/telemetry (`?limit=`) |
+| DELETE | `/api/v1/workers/{id}` | **permanently remove** the host record and the rows it owns (capabilities, leases, events). `409` if the host is still serving (`ready`/`busy` — drain, pause or revoke first), if it holds open leases, or if it has **any execution attempts**: those are evidence backing experiment provenance, and deleting the host would orphan that chain. Decommissioning is `revoke`; this only clears records that back no result |
+| POST | `/api/v1/workers/prune` | bulk cleanup. Deletes every host passing the same checks; defaults to `revoked` hosts only, so an offline host expected back is never quietly removed. `{"states": [...]}` widens it, `{"states": []}` considers every state. Returns `{"deleted": [...], "skipped": [{"reason": …}]}` — every exclusion is explained |
 | POST | `/api/v1/jobs` | `201`; create a fabric job |
 | GET | `/api/v1/jobs` | list (`?status=`) |
 | GET | `/api/v1/jobs/{id}` | detail with the full attempt tree |

@@ -341,21 +341,50 @@ agents: ${fleet.agent_versions.join(", ") || "—"}</pre></div>`;
     const caps = Object.entries(w.capabilities)
       .map(([k, s]) => `<span class="status-${s === "ready" ? "passed" : "inconclusive"}">${k}:${s}</span>`)
       .join(" ") || "—";
-    const actions = ["approve", "drain", "pause", "resume", "quarantine"]
+    const actions = ["approve", "drain", "pause", "resume", "quarantine", "revoke"]
       .map(a => `<button onclick="wkAction('${w.id}','${a}')">${a}</button>`).join("");
+    // Deletion is a records operation, refused server-side for serving hosts
+    // and for anything carrying execution attempts (experiment provenance).
+    const del = `<button onclick="wkDelete('${w.id}','${esc(w.display_name)}')">delete</button>`;
     return `<tr><td><code>${w.id.slice(0,8)}</code> ${w.display_name}</td>` +
       `<td><code>${w.hostname}</code></td>` +
       statusCell(w.state) + `<td>${w.tags.join(", ")}</td><td>${w.architecture}</td>` +
       `<td>${w.cpu_threads ?? "—"}</td><td>${w.memory_gb ?? "—"}</td>` +
       `<td>${(w.gpus||[]).filter(Boolean).join(", ") || "—"}</td><td>${caps}</td>` +
       `<td>${w.agent_version || "—"}</td>` +
-      `<td><button onclick="wkDetail('${w.id}')">detail</button> ${actions}</td></tr>`;
+      `<td><button onclick="wkDetail('${w.id}')">detail</button> ${actions} ${del}</td></tr>`;
   }).join("");
 }
 
 async function wkAction(id, action) {
-  await fetch(`/api/v1/workers/${id}/${action}`, {
+  const r = await fetch(`/api/v1/workers/${id}/${action}`, {
     method: "POST", headers: {"content-type": "application/json"}, body: "{}"});
+  if (!r.ok) alert(`${action} failed: ${(await r.json()).detail || r.status}`);
+  loadWorkers();
+}
+
+async function wkDelete(id, name) {
+  if (!confirm(`Permanently delete worker "${name}"?\n\n` +
+               `Its capabilities, leases and event history go with it. This ` +
+               `cannot be undone.\n\nRefused by the server if the host is ` +
+               `still serving, or if it has execution attempts on record ` +
+               `(deleting those would orphan experiment provenance).`)) return;
+  const r = await fetch(`/api/v1/workers/${id}`, {method: "DELETE"});
+  if (!r.ok) alert(`delete refused: ${(await r.json()).detail || r.status}`);
+  loadWorkers();
+}
+
+async function wkPrune() {
+  if (!confirm("Delete every revoked worker that holds no execution " +
+               "attempts?\n\nHosts that are still serving, or that have " +
+               "attempts on record, are skipped and reported.")) return;
+  const r = await fetch("/api/v1/workers/prune", {
+    method: "POST", headers: {"content-type": "application/json"}, body: "{}"});
+  const out = await r.json();
+  const skipped = (out.skipped || []).filter(s => !/not selected/.test(s.reason));
+  alert(`Deleted ${(out.deleted || []).length} worker(s).` +
+        (skipped.length ? `\n\nSkipped:\n` +
+          skipped.map(s => `• ${s.display_name}: ${s.reason}`).join("\n") : ""));
   loadWorkers();
 }
 async function wkDetail(id) {
@@ -371,6 +400,7 @@ async function wkDetail(id) {
       .map(e => `${e.category}/${e.event_type}`).join(", ") || "none"}</p></div>`;
 }
 window.wkAction = wkAction; window.wkDetail = wkDetail;
+window.wkDelete = wkDelete; window.wkPrune = wkPrune;
 
 function onelinerText(token) {
   const base = `curl -fsSL ${location.origin}/install/agent.sh | bash`;
