@@ -46,6 +46,21 @@ class ForgePlugin(Protocol):
     def register(self, registry: "PluginRegistry") -> None: ...
 
 
+class SimplePlugin:
+    """Smallest useful ForgePlugin: a manifest plus an optional register
+    callable.  Suits plugins whose contributions are declared inline rather
+    than needing a class of their own."""
+
+    def __init__(self, manifest: PluginManifest,
+                 register: Any | None = None):
+        self.manifest = manifest
+        self._register = register
+
+    def register(self, registry: "PluginRegistry") -> None:
+        if self._register is not None:
+            self._register(registry)
+
+
 @dataclass
 class PluginRecord:
     """What the platform knows about one discovered plugin."""
