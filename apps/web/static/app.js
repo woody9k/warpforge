@@ -5,15 +5,31 @@ const api = (p) => fetch(`/api/v1${p}`).then(r => r.json());
 // Scoped to the header: views own sub-navigation of their own (SAGE has one),
 // and an unscoped `nav button` selector would wire those to the top-level
 // router and hide every view on click.
+// The location hash is the single source of truth for which view is showing,
+// so a browser refresh returns you to the page you were on instead of the
+// dashboard, and back/forward work. Clicking only *sets* the hash; the
+// hashchange handler does the actual switching, so both routes agree.
+function activateView(view) {
+  const btn = document.querySelector(`header nav button[data-view="${view}"]`);
+  if (!btn) return false;
+  document.querySelectorAll("header nav button").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
+  document.getElementById(`view-${view}`).classList.remove("hidden");
+  load(view);
+  return true;
+}
+
 document.querySelectorAll("header nav button").forEach(btn => {
   btn.addEventListener("click", () => {
-    document.querySelectorAll("header nav button").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
-    document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
-    document.getElementById(`view-${btn.dataset.view}`).classList.remove("hidden");
-    load(btn.dataset.view);
+    // Re-clicking the current view sets no new hash, so no hashchange fires —
+    // activate directly so it still refreshes rather than doing nothing.
+    if (location.hash.slice(1) === btn.dataset.view) activateView(btn.dataset.view);
+    else location.hash = btn.dataset.view;
   });
 });
+
+window.addEventListener("hashchange", () => activateView(location.hash.slice(1)));
 
 function statusCell(s) { return `<td class="status-${s}">${s}</td>`; }
 
@@ -343,8 +359,9 @@ agents: ${fleet.agent_versions.join(", ") || "—"}</pre></div>`;
       .join(" ") || "—";
     const actions = ["approve", "drain", "pause", "resume", "quarantine", "revoke"]
       .map(a => `<button onclick="wkAction('${w.id}','${a}')">${a}</button>`).join("");
-    // Deletion is a records operation, refused server-side for serving hosts
-    // and for anything carrying execution attempts (experiment provenance).
+    // Deletion is a records operation, refused server-side only while a host
+    // is still serving or holds open leases. Jobs it ran keep their own
+    // provenance snapshot and stay readable through the job/experiment.
     const del = `<button onclick="wkDelete('${w.id}','${esc(w.display_name)}')">delete</button>`;
     return `<tr><td><code>${w.id.slice(0,8)}</code> ${w.display_name}</td>` +
       `<td><code>${w.hostname}</code></td>` +
@@ -365,19 +382,20 @@ async function wkAction(id, action) {
 
 async function wkDelete(id, name) {
   if (!confirm(`Permanently delete worker "${name}"?\n\n` +
-               `Its capabilities, leases and event history go with it. This ` +
-               `cannot be undone.\n\nRefused by the server if the host is ` +
-               `still serving, or if it has execution attempts on record ` +
-               `(deleting those would orphan experiment provenance).`)) return;
+               `Its capabilities, leases and event history go with it — this ` +
+               `cannot be undone.\n\nAny jobs it ran are unaffected: each ` +
+               `attempt keeps its own provenance snapshot and stays readable ` +
+               `through its experiment.\n\nRefused while the host is still ` +
+               `serving or holds open leases.`)) return;
   const r = await fetch(`/api/v1/workers/${id}`, {method: "DELETE"});
   if (!r.ok) alert(`delete refused: ${(await r.json()).detail || r.status}`);
   loadWorkers();
 }
 
 async function wkPrune() {
-  if (!confirm("Delete every revoked worker that holds no execution " +
-               "attempts?\n\nHosts that are still serving, or that have " +
-               "attempts on record, are skipped and reported.")) return;
+  if (!confirm("Delete every revoked worker?\n\nHosts that are still " +
+               "serving or hold open leases are skipped and reported. Jobs " +
+               "these hosts ran keep their provenance and stay readable.")) return;
   const r = await fetch("/api/v1/workers/prune", {
     method: "POST", headers: {"content-type": "application/json"}, body: "{}"});
   const out = await r.json();
@@ -1320,13 +1338,9 @@ const loaders = { dashboard: loadDashboard, metrics: loadMetrics,
                   workers: loadWorkers, jobs: loadJobs, sage: loadSage };
 function load(view) { (loaders[view] || (() => {}))(); }
 
-// hash routing: #metrics, #builder, #results
-const initial = location.hash.slice(1);
-if (loaders[initial]) {
-  document.querySelector(`header nav button[data-view="${initial}"]`).click();
-} else {
-  load("dashboard");
-}
+// Restore the view named in the hash (#workers, #jobs, …); fall back to the
+// dashboard when the hash is absent or names something that no longer exists.
+if (!activateView(location.hash.slice(1))) activateView("dashboard");
 setInterval(() => {
   if (!document.getElementById("view-dashboard").classList.contains("hidden")) loadDashboard();
 }, 5000);
