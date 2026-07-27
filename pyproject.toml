@@ -20,6 +20,8 @@ dependencies = [
     # dependency, not a service extra: `pip install -e ".[dev]"` must be able
     # to import forge_fabric.
     "cryptography>=42.0",
+    # forge_fabric.resources (host inventory for the scheduler/agent).
+    "psutil>=5.9",
 ]
 
 [project.optional-dependencies]
