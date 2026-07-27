@@ -6,9 +6,9 @@ single-host or small-lab deployment profile (docs/worker-fabric-design.md
 
 ## Enrolling a worker (one-liner installer — recommended)
 
-1. In the Workers view (or via the API below), generate a one-time
+1. In the Admin → Workers view (or via the API below), generate a one-time
    enrollment token. It is shown **once** and stored only as a sha256 hash.
-2. On the new host, run the one-liner shown on the Workers page:
+2. On the new host, run the one-liner shown on the Admin → Workers page:
    ```bash
    curl -fsSL http://coordinator:8000/install/agent.sh | bash
    ```
@@ -27,7 +27,7 @@ single-host or small-lab deployment profile (docs/worker-fabric-design.md
      bash -s -- --token <token> --yes --daemon
    ```
    Other flags: `--name`, `--prefix`, `--no-daemon`, `--coordinator`.
-3. Approve the pending host in the Workers view (verify the certificate
+3. Approve the pending host in the Admin → Workers view (verify the certificate
    fingerprint out-of-band for hosts you don't physically control):
    ```bash
    curl -sX POST http://coordinator:8000/api/v1/workers/<id>/approve \
@@ -62,7 +62,7 @@ verification, isolated venv under `%USERPROFILE%\.warp-forge-agent`,
 interactive preflight, token prompt, enroll → approve → self-tests.
 Because `iex` cannot take arguments, options are environment variables:
 `WARP_FORGE_ENROLL_TOKEN`, `WARP_FORGE_AGENT_NAME`, `WARP_FORGE_AGENT_HOME`,
-`WARP_FORGE_YES=1`, `WARP_FORGE_DAEMON=1|0` (the Workers page emits the
+`WARP_FORGE_YES=1`, `WARP_FORGE_DAEMON=1|0` (the Admin → Workers page emits the
 token-prefixed form for you).
 
 **Daemonization** uses a Windows Scheduled Task named `WarpForgeAgent`
@@ -113,8 +113,8 @@ scheduling until re-validated.
 | suspected compromise / bad results | `POST /workers/{id}/quarantine` (blocks auth immediately) |
 | retire a host | `POST /workers/{id}/revoke` (terminal; certificate rejected henceforth). A running agent sees the 403, logs it and **stops on its own** — revocation is terminal in the state machine, so it does not retry |
 | clear a retired host from the fleet view | `DELETE /workers/{id}`. Refused (`409`) only while the host is still serving or holds open leases — revoke it first. Jobs it ran are unaffected: each attempt keeps a snapshot of its execution environment and its results were pushed to the coordinator and re-verified there, so deleting the host costs its inventory and event history, not evidence |
-| clear out accumulated test/decommissioned hosts | `POST /workers/prune` (or *Prune revoked workers* in the Workers view). Defaults to `revoked` hosts only and reports every host it skipped, with the reason |
-| run a scheduling pass | `POST /scheduler/dispatch` — **manual only**: there is no beat schedule and no background task, so nothing calls it unless you (or the *dispatch* button in the Workers view) do. Drive it from cron/systemd for unattended fleets |
+| clear out accumulated test/decommissioned hosts | `POST /workers/prune` (or *Prune revoked workers* in the Admin → Workers view). Defaults to `revoked` hosts only and reports every host it skipped, with the reason |
+| run a scheduling pass | `POST /scheduler/dispatch` — **manual only**: there is no beat schedule and no background task, so nothing calls it unless you (or the *dispatch* button in the Admin → Workers view) do. Drive it from cron/systemd for unattended fleets |
 | inspect a worker | `GET /workers/{id}` (inventory, capabilities, leases, events) |
 | trace a job | `GET /jobs/{id}` (full attempt tree) |
 

@@ -445,7 +445,7 @@ authenticating immediately, and a running agent sees the 403, logs it and
 Revoking leaves the record in place. To clear it out of the fleet view:
 
 * `DELETE /api/v1/workers/{id}`, or the per-row **delete** button in the
-  Workers view;
+  Admin → Workers view;
 * `POST /api/v1/workers/prune` (or **Prune revoked workers**) for the bulk
   case — it defaults to `revoked` hosts only, so an offline host you expect
   back is never quietly removed, and it reports every host it skipped with
@@ -521,7 +521,7 @@ elsewhere per policy).
 
 **This is not automatic.** There is no Celery beat schedule and no background
 task in the API process; the endpoint runs only when something calls it — the
-*dispatch* button in the Workers view, or you. If you rely on fabric jobs
+*dispatch* button in the Admin → Workers view, or you. If you rely on fabric jobs
 making progress unattended, drive this from cron or a systemd timer.
 
 ### 5.7 Where the audit trails live

@@ -12,7 +12,7 @@ This document describes v0.1. Forward-looking sections are marked as such.
 ```
 ┌─────────────────────────────────────────────────────────┐
 │                Web UI (static SPA, served by API)       │
-│   Dashboard | Metric Library | Builder | Results        │
+│   Home | Experiments (Geometry · Matter) | SAGE | Admin │
 └──────────────────────────┬──────────────────────────────┘
                            │ REST /api/v1 (JSON)
 ┌──────────────────────────▼──────────────────────────────┐

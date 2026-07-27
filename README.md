@@ -71,7 +71,7 @@ exists. Existing single-host use is unchanged. Design:
 [docs/fabric-runbook.md](docs/fabric-runbook.md).
 
 **Adding a worker host** is a one-liner served by the coordinator (shown on
-the Workers page with a freshly generated token). Linux / macOS:
+the Admin → Workers page with a freshly generated token). Linux / macOS:
 
 ```bash
 curl -fsSL http://<coordinator>:8000/install/agent.sh | bash
@@ -135,7 +135,7 @@ scripts/forge-up.sh
 
 Then open <http://localhost:8000>. Select a metric, configure parameters and
 a 2-D grid slice, submit, and watch it run through the symbolic and numerical
-workers. Export the reproducible bundle from the Results Explorer.
+workers. Export the reproducible bundle from Experiments → Spacetime Geometry → Runs & Results.
 
 | script | what it does |
 |---|---|

@@ -2,34 +2,107 @@
 const api = (p) => fetch(`/api/v1${p}`).then(r => r.json());
 
 // ------------------------------------------------------------- navigation
-// Scoped to the header: views own sub-navigation of their own (SAGE has one),
-// and an unscoped `nav button` selector would wire those to the top-level
+// The location hash is the single source of truth for what is showing, so a
+// browser refresh returns you to the page you were on and back/forward work.
+// Clicking only *sets* the hash; the hashchange handler does the actual
+// switching, so both routes agree. Routes are hierarchical:
+//   #home | #sage                       plain views
+//   #experiments[/<section>[/<tab>]]    one stacked section per experiment
+//                                       type, each with its own tab strip
+//   #admin[/<tab>]                      operator surface (workers, jobs)
+// Legacy one-segment hashes from the 8-tab layout (#builder, #workers, …)
+// are rewritten in place so old bookmarks keep working.
+// Selectors are scoped: `header nav` owns the top level and
+// `.tabstrip[data-group]` the section strips — SAGE's #sg-subnav keeps its
+// own handler, and an unscoped `nav button` selector would wire it to the
 // router and hide every view on click.
-// The location hash is the single source of truth for which view is showing,
-// so a browser refresh returns you to the page you were on instead of the
-// dashboard, and back/forward work. Clicking only *sets* the hash; the
-// hashchange handler does the actual switching, so both routes agree.
-function activateView(view) {
-  const btn = document.querySelector(`header nav button[data-view="${view}"]`);
-  if (!btn) return false;
-  document.querySelectorAll("header nav button").forEach(b => b.classList.remove("active"));
-  btn.classList.add("active");
-  document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
-  document.getElementById(`view-${view}`).classList.remove("hidden");
-  load(view);
-  return true;
+
+const LEGACY_ROUTES = {
+  dashboard: "home",
+  metrics: "experiments/spacetime-geometry/library",
+  builder: "experiments/spacetime-geometry/new-run",
+  results: "experiments/spacetime-geometry/results",
+  matter: "experiments/matter/configurations",
+  workers: "admin/workers",
+  jobs: "admin/jobs",
+};
+const SECTION_GROUP = { "spacetime-geometry": "geometry", "matter": "matter" };
+const GROUP_SECTION = { geometry: "spacetime-geometry", matter: "matter" };
+const PANE_DEFAULT = { geometry: "library", matter: "configurations", admin: "workers" };
+const activePane = { ...PANE_DEFAULT };
+let currentTop = null;   // view shown before this route change, for arrival checks
+
+function setPane(group, pane, { load = true } = {}) {
+  if (!document.getElementById(`pane-${group}-${pane}`)) pane = PANE_DEFAULT[group];
+  activePane[group] = pane;
+  document.querySelectorAll(`.tabstrip[data-group="${group}"] button`).forEach(b =>
+    b.classList.toggle("active", b.dataset.pane === pane));
+  document.querySelectorAll(`.pane[data-group="${group}"]`).forEach(p =>
+    p.classList.toggle("hidden", p.id !== `pane-${group}-${pane}`));
+  // Return the loader's promise so callers can wait for the pane to fill in.
+  return load ? Promise.resolve((PANE_LOADERS[`${group}:${pane}`] || (() => {}))())
+              : Promise.resolve();
+}
+
+function applyRoute() {
+  let raw = location.hash.slice(1);
+  if (LEGACY_ROUTES[raw]) {
+    history.replaceState(null, "", `#${LEGACY_ROUTES[raw]}`);
+    raw = LEGACY_ROUTES[raw];
+  }
+  const parts = raw.split("/").filter(Boolean);
+  let top = parts[0] || "home";
+  if (!document.getElementById(`view-${top}`)) top = "home";
+  document.querySelectorAll("header nav button").forEach(b =>
+    b.classList.toggle("active", b.dataset.view === top));
+  document.querySelectorAll(".view").forEach(v =>
+    v.classList.toggle("hidden", v.id !== `view-${top}`));
+  const arrived = currentTop !== top;
+  currentTop = top;
+
+  if (top === "experiments") {
+    const group = SECTION_GROUP[parts[1]];
+    if (group && parts[2]) activePane[group] = parts[2];
+    // Both sections are on the page; refresh only what this route names —
+    // a tab click in one section must not reload the other, but plain
+    // #experiments (or first arrival) refreshes everything visible.
+    const loads = Object.keys(GROUP_SECTION).map(g =>
+      setPane(g, activePane[g], { load: arrived || g === group || !parts[1] }));
+    // Deep links into the lower section land on it, not on the page top —
+    // but only after the loaders settle: the sections above fill in
+    // asynchronously, and scrolling before they inflate leaves the viewport
+    // pointing somewhere else entirely.
+    if (group && arrived)
+      Promise.allSettled(loads).then(() =>
+        document.getElementById(`xsec-${group}`).scrollIntoView({ block: "start" }));
+  } else if (top === "admin") {
+    if (parts[1]) activePane.admin = parts[1];
+    setPane("admin", activePane.admin);
+  } else {
+    (TOP_LOADERS[top] || (() => {}))();
+  }
 }
 
 document.querySelectorAll("header nav button").forEach(btn => {
   btn.addEventListener("click", () => {
     // Re-clicking the current view sets no new hash, so no hashchange fires —
-    // activate directly so it still refreshes rather than doing nothing.
-    if (location.hash.slice(1) === btn.dataset.view) activateView(btn.dataset.view);
+    // route directly so it still refreshes rather than doing nothing.
+    if (location.hash.slice(1).split("/")[0] === btn.dataset.view) applyRoute();
     else location.hash = btn.dataset.view;
   });
 });
 
-window.addEventListener("hashchange", () => activateView(location.hash.slice(1)));
+document.querySelectorAll(".tabstrip[data-group] button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const group = btn.closest(".tabstrip").dataset.group;
+    const hash = group === "admin" ? `admin/${btn.dataset.pane}`
+      : `experiments/${GROUP_SECTION[group]}/${btn.dataset.pane}`;
+    if (location.hash.slice(1) === hash) applyRoute();
+    else location.hash = hash;
+  });
+});
+
+window.addEventListener("hashchange", applyRoute);
 
 function statusCell(s) { return `<td class="status-${s}">${s}</td>`; }
 
@@ -1318,7 +1391,10 @@ window.sgNode = sgNode; window.sgModelOutput = sgModelOutput;
 document.getElementById("sg-form").addEventListener("submit", async ev => {
   ev.preventDefault();
   const config = document.getElementById("sg-config").value;
-  if (!config) { sgFlash("create a matter configuration first (Matter tab)"); return; }
+  if (!config) {
+    sgFlash("create a matter configuration first (Experiments → Matter Configurations)");
+    return;
+  }
   const r = await sagePost("/programs", {
     name: document.getElementById("sg-name").value,
     objective: document.getElementById("sg-objective").value,
@@ -1333,14 +1409,19 @@ document.getElementById("sg-form").addEventListener("submit", async ev => {
 });
 
 // ------------------------------------------------------------------- init
-const loaders = { dashboard: loadDashboard, metrics: loadMetrics,
-                  builder: loadBuilder, results: loadResults, matter: loadMatter,
-                  workers: loadWorkers, jobs: loadJobs, sage: loadSage };
-function load(view) { (loaders[view] || (() => {}))(); }
+const TOP_LOADERS = { home: loadDashboard, sage: loadSage };
+const PANE_LOADERS = {
+  "geometry:library": loadMetrics,
+  "geometry:new-run": loadBuilder,
+  "geometry:results": loadResults,
+  "matter:configurations": loadMatter,
+  // matter:casimir is a stateless calculator — nothing to load
+  "admin:workers": loadWorkers,
+  "admin:jobs": loadJobs,
+};
 
-// Restore the view named in the hash (#workers, #jobs, …); fall back to the
-// dashboard when the hash is absent or names something that no longer exists.
-if (!activateView(location.hash.slice(1))) activateView("dashboard");
+// Restore the route named in the hash; anything unknown falls back to #home.
+applyRoute();
 setInterval(() => {
-  if (!document.getElementById("view-dashboard").classList.contains("hidden")) loadDashboard();
+  if (!document.getElementById("view-home").classList.contains("hidden")) loadDashboard();
 }, 5000);
