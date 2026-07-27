@@ -87,6 +87,7 @@ class PluginRegistry:
         self.forge_version = forge_version or platform_version()
         self._records: dict[str, PluginRecord] = {}
         self._routers: list[tuple[str, Any]] = []
+        self._sage_tools: list[tuple[str, Any, Any]] = []
         self._registering: str | None = None
 
     # ------------------------------------------------------------ discovery
@@ -175,8 +176,47 @@ class PluginRegistry:
         self._bump(pid, "api_routers")
 
     def api_routers(self) -> list[Any]:
-        active = {pid for pid, r in self._records.items() if r.status == "active"}
+        active = self._active_ids()
         return [router for pid, router in self._routers if pid in active]
+
+    def add_sage_tool(self, spec: Any, handler: Any | None = None) -> None:
+        """Contribute a SAGE tool: an opaque spec (validated by the SAGE
+        policy layer at sync time — the SDK deliberately does not import
+        forge_sage) plus an optional handler.  A spec with no handler is a
+        declared-but-unavailable tool: authorization works, execution fails
+        loud.  Tool names must be unique across plugins."""
+        pid = self._require_registering("add_sage_tool")
+        name = getattr(spec, "name", None)
+        if not name:
+            raise ValueError("sage tool spec has no name")
+        for _pid, existing, _h in self._sage_tools:
+            if getattr(existing, "name", None) == name:
+                raise ValueError(
+                    f"sage tool {name!r} already contributed by plugin {_pid!r}")
+        self._sage_tools.append((pid, spec, handler))
+        self._bump(pid, "sage_tools")
+
+    def sage_tools(self) -> list[tuple[str, Any, Any]]:
+        """Active plugins' (plugin_id, spec, handler) contributions."""
+        active = self._active_ids()
+        return [(pid, spec, handler) for pid, spec, handler in self._sage_tools
+                if pid in active]
+
+    def sage_tool_handlers(self) -> dict[str, Any]:
+        return {getattr(spec, "name"): handler
+                for _pid, spec, handler in self.sage_tools()
+                if handler is not None}
+
+    def disable_plugin(self, plugin_id: str, error: str) -> None:
+        """Disable an already-registered plugin after the fact (e.g. a
+        sync-time contribution was refused) and withdraw its contributions."""
+        record = self._records.get(plugin_id)
+        if record is None:
+            raise KeyError(f"unknown plugin {plugin_id!r}")
+        log.warning("plugin %s disabled: %s", plugin_id, error)
+        record.status = "disabled"
+        record.error = error
+        self._drop_contributions(plugin_id)
 
     # -------------------------------------------------------------- reports
 
@@ -199,8 +239,12 @@ class PluginRegistry:
         rec = self._records[pid]
         rec.contributions[kind] = rec.contributions.get(kind, 0) + 1
 
+    def _active_ids(self) -> set[str]:
+        return {pid for pid, r in self._records.items() if r.status == "active"}
+
     def _drop_contributions(self, pid: str) -> None:
         self._routers = [(p, r) for p, r in self._routers if p != pid]
+        self._sage_tools = [(p, s, h) for p, s, h in self._sage_tools if p != pid]
 
     def _disable(self, pid: str, manifest: PluginManifest | None,
                  error: str) -> PluginRecord:

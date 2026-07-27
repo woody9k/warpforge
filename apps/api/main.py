@@ -81,14 +81,11 @@ def health() -> dict:
 # are discovered via forge.plugins entry points.  A failed or disabled
 # plugin is reported in /api/v1/health, never a startup failure.
 
-from apps.api import geometry as _geometry_plugin_mod  # noqa: E402
-from apps.api import matter as _matter_plugin_mod  # noqa: E402
-from forge_sdk import PluginRegistry  # noqa: E402
+from apps.plugins.registry import get_registry  # noqa: E402
 
-plugin_registry = PluginRegistry()
-plugin_registry.register_plugin(_geometry_plugin_mod.plugin)
-plugin_registry.register_plugin(_matter_plugin_mod.plugin)
-plugin_registry.discover()  # external forge.plugins entry points + finalize
+# Process-wide: the same registry SAGE tool dispatch and the MCP server see
+# (apps/plugins/registry.py builds it once and syncs tool specs into policy).
+plugin_registry = get_registry()
 for _router in plugin_registry.api_routers():
     app.include_router(_router)
 app.state.plugin_registry = plugin_registry

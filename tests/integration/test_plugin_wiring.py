@@ -46,7 +46,8 @@ def test_plugin_routes_served_and_reported(client):
     for p in plugins.values():
         assert p["status"] == "active"
         assert p["error"] is None
-        assert p["contributions"] == {"api_routers": 1}
+        assert p["contributions"]["api_routers"] == 1
+        assert p["contributions"]["sage_tools"] > 0
     assert plugins["geometry"]["display_name"] == "Spacetime Geometry (Metric Forge)"
 
 
