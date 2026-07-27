@@ -201,21 +201,25 @@ _SERVING_STATES = frozenset({WorkerHostState.READY, WorkerHostState.BUSY})
 def _deletion_blocker(host: WorkerHost) -> str | None:
     """Why this host may not be deleted, or None if it may be.
 
-    Deletion is a *records* operation, not a lifecycle one: it exists to clear
-    decommissioned and test hosts out of the fleet view. Two things make it
-    unsafe, and both are refused rather than worked around.
+    Deletion is a *records* operation, not a lifecycle one: it clears
+    decommissioned and test hosts out of the fleet view.
+
+    Note what is deliberately **not** a blocker: having executed jobs. An
+    earlier version refused that, on the theory that deleting the host would
+    orphan experiment provenance. That was wrong. Each attempt records a
+    *snapshot* of its execution environment — architecture, CPU model, agent
+    version, runtime profile hash, solver versions, precision and the
+    validation summary (see the provenance payload in ``apps/agent/main.py``)
+    — and results are pushed to the coordinator, which re-verifies them before
+    the attempt can complete. Nothing joins an attempt back to the host row to
+    interpret it: the scheduler uses the bare id for retry anti-affinity and
+    the UI prints it unresolved. So the provenance chain survives the host
+    record; what is lost is the host's own inventory and event history, which
+    is operational detail rather than evidence.
     """
     if host.state in _SERVING_STATES:
         return (f"host is {host.state.value} and still serving; drain, pause "
                 f"or revoke it first")
-    attempts = store.attempts_for_host(host.id)
-    if attempts:
-        # Attempts are evidence: an experiment bundle's provenance chain runs
-        # experiment -> attempt -> this host. Deleting the host would orphan
-        # that chain, which the platform's reproducibility guarantee forbids.
-        return (f"host has {len(attempts)} execution attempt(s) on record; "
-                f"deleting it would orphan the provenance of the experiments "
-                f"they produced")
     if store.open_leases(host.id):
         return "host holds open leases; wait for them to expire or be released"
     return None
@@ -225,17 +229,21 @@ def _deletion_blocker(host: WorkerHost) -> str | None:
 def delete_worker(worker_id: str) -> dict:
     """Permanently remove a host and the records it owns.
 
-    Refused for hosts that are still serving or that carry execution
-    attempts — see :func:`_deletion_blocker`. Capabilities, leases and events
-    go with the host; nothing referenced by an experiment ever does.
+    Refused only while the host is still serving or holds open leases — see
+    :func:`_deletion_blocker`. Capabilities, leases and events go with it;
+    execution attempts do not, and are reported as ``attempts_retained``.
     """
     host = _host(worker_id)
     blocker = _deletion_blocker(host)
     if blocker:
         raise HTTPException(409, blocker)
+    # Reported, not refused: these attempts keep their own provenance snapshot
+    # and stay readable through the job/experiment they belong to. Surfacing
+    # the count makes clear what the host record was still being referenced by.
+    retained = len(store.attempts_for_host(worker_id))
     removed = store.delete_worker_host(worker_id)
     return {"deleted": worker_id, "display_name": host.display_name,
-            "removed": removed}
+            "removed": removed, "attempts_retained": retained}
 
 
 @router.post("/workers/prune")
@@ -265,9 +273,10 @@ def prune_workers(body: dict | None = None) -> dict:
             skipped.append({"id": host.id, "display_name": host.display_name,
                             "reason": blocker})
             continue
+        retained = len(store.attempts_for_host(host.id))
         removed = store.delete_worker_host(host.id)
         deleted.append({"id": host.id, "display_name": host.display_name,
-                        "removed": removed})
+                        "removed": removed, "attempts_retained": retained})
     return {"deleted": deleted, "skipped": skipped}
 
 

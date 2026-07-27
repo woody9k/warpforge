@@ -327,6 +327,26 @@ app.router.lifespan_context = _lifespan
 
 # --------------------------------------------------------------------- UI
 
+class _RevalidatingStatics(StaticFiles):
+    """Serve the SPA with `Cache-Control: no-cache`.
+
+    Starlette sends ETag and Last-Modified but no Cache-Control, which leaves
+    browsers free to *heuristically* cache these files and serve a stale copy
+    on an ordinary reload — so a UI change could ship, be served correctly by
+    the API, and still be invisible until a hard refresh. Observed exactly
+    that with a newly added button.
+
+    `no-cache` means "revalidate before reuse", not "do not store": the
+    conditional request still answers 304 from the existing ETag, so this
+    costs a round trip rather than a re-download.
+    """
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        response.headers.setdefault("cache-control", "no-cache")
+        return response
+
+
 _static = os.path.join(os.path.dirname(__file__), "..", "web", "static")
 if os.path.isdir(_static):
-    app.mount("/", StaticFiles(directory=_static, html=True), name="web")
+    app.mount("/", _RevalidatingStatics(directory=_static, html=True), name="web")
