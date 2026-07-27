@@ -114,7 +114,7 @@ scheduling until re-validated.
 | retire a host | `POST /workers/{id}/revoke` (terminal; certificate rejected henceforth). A running agent sees the 403, logs it and **stops on its own** — revocation is terminal in the state machine, so it does not retry |
 | clear a retired host from the fleet view | `DELETE /workers/{id}`. Refused (`409`) only while the host is still serving or holds open leases — revoke it first. Jobs it ran are unaffected: each attempt keeps a snapshot of its execution environment and its results were pushed to the coordinator and re-verified there, so deleting the host costs its inventory and event history, not evidence |
 | clear out accumulated test/decommissioned hosts | `POST /workers/prune` (or *Prune revoked workers* in the Admin → Workers view). Defaults to `revoked` hosts only and reports every host it skipped, with the reason |
-| run a scheduling pass | `POST /scheduler/dispatch` — **manual only**: there is no beat schedule and no background task, so nothing calls it unless you (or the *dispatch* button in the Admin → Workers view) do. Drive it from cron/systemd for unattended fleets |
+| run a scheduling pass | `POST /scheduler/dispatch` — also runs automatically on every `POST /jobs` and on a background interval in the API process (`FORGE_FABRIC_SWEEP_S`, default 15 s). The Admin → Workers *dispatch* button remains for an on-demand sweep |
 | inspect a worker | `GET /workers/{id}` (inventory, capabilities, leases, events) |
 | trace a job | `GET /jobs/{id}` (full attempt tree) |
 

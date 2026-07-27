@@ -139,7 +139,7 @@ Full wire contract in `docs/fabric-protocol.md`; operations in
 | GET | `/api/v1/jobs` | list (`?status=`) |
 | GET | `/api/v1/jobs/{id}` | detail with the full attempt tree |
 | POST | `/api/v1/jobs/{id}/cancel` | cancel |
-| POST | `/api/v1/scheduler/dispatch` | run one scheduling pass **and** the heartbeat-timeout sweep. Nothing calls this on a timer — see `docs/admin-guide.md` §5.6 |
+| POST | `/api/v1/scheduler/dispatch` | run one scheduling pass **and** the heartbeat-timeout sweep. Also runs on job create and on a background interval — see `docs/admin-guide.md` §5.6 |
 | GET | `/api/v1/runtime-profiles` | pinned runtime profiles |
 
 Approval issues the per-host certificate; it exists **only** here. There is no

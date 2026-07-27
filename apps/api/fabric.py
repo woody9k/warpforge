@@ -290,14 +290,26 @@ def worker_events(worker_id: str, limit: int = 100) -> list[dict]:
 
 @router.post("/jobs", status_code=201)
 def create_job(body: dict) -> dict:
-    """Create a fabric job for an experiment payload."""
+    """Create a fabric job for an experiment payload.
+
+    Immediately runs one scheduling pass so a ready worker can pick the job
+    up on its next offer poll — without requiring a separate
+    ``POST /scheduler/dispatch``.  If no host is eligible the job stays
+    ``pending`` and the background sweep (or a later manual dispatch) retries.
+    """
     experiment = body.get("experiment")
     if not experiment:
         raise HTTPException(422, "experiment payload required")
     job = rt.create_experiment_job(
         experiment, placement=body.get("placement"),
         requirements=body.get("requirements"))
-    return {"id": job.id, "status": job.status.value,
+    # Schedule now; do *not* run the missed-heartbeat sweep here — a create
+    # must not side-effect unrelated hosts.  Reload so the response reflects
+    # scheduled-vs-pending after the pass.
+    rt.dispatch_pending_jobs()
+    payload = store.load_fabric_job(job.id) or {}
+    return {"id": job.id,
+            "status": payload.get("status", job.status.value),
             "runtime_profile_hash": job.runtime_profile_hash}
 
 
@@ -336,7 +348,13 @@ def cancel_job(job_id: str) -> dict:
 
 @router.post("/scheduler/dispatch")
 def dispatch() -> list[dict]:
-    """Run one scheduling sweep (also runs on a background interval)."""
+    """Run one scheduling sweep (heartbeat timeouts + pending-job offers).
+
+    Also runs on a background interval in the API process (see
+    ``apps/api/main.py`` lifespan) unless ``FORGE_EAGER=1`` or
+    ``FORGE_DISABLE_FABRIC_SWEEP=1``.  Job create triggers a scheduling pass
+    on its own; this endpoint remains for operators and the Admin UI button.
+    """
     rt.process_missed_heartbeats()
     return rt.dispatch_pending_jobs()
 

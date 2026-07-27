@@ -98,6 +98,8 @@ output), `FORGE_DATA_DIR` (fabric CA key + artifact secret + staging),
 `FORGE_PORT` (compose host port), `FORGE_BIND` (compose bind interface;
 defaults to `0.0.0.0` — the stack is reachable off-box with no auth unless
 set to `127.0.0.1`), `FORGE_DISABLE_LOCAL_WORKER=1`,
+`FORGE_FABRIC_SWEEP_S` (background fabric dispatch interval in seconds,
+default 15; set `FORGE_DISABLE_FABRIC_SWEEP=1` to turn it off),
 `FORGE_SAGE_PROVIDER` (SAGE model provider: `mock` (default, keyless — the CI
 spine), `anthropic`, or `local`), `FORGE_SAGE_MODEL` (hosted model id, default
 `claude-opus-5`; must be present in `MODEL_PRICES_USD_PER_MTOK`),
