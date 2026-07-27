@@ -80,11 +80,15 @@ def test_fresh_stack_has_zero_schedulable_fabric_capacity(env):
     job = client.post("/api/v1/jobs", json={"experiment": minkowski_payload()}).json()
     dispatched = client.post("/api/v1/scheduler/dispatch").json()
 
-    assert dispatched == [{
-        "job": job["id"], "scheduled": False,
-        "reasons": {local["display_name"]: "host state validating",
-                   f"fallback:{local['display_name']}": "host state validating"},
-    }]
+    # Assert the substance, not the exact response shape: that this job was
+    # refused, and that *every* reason given is the local host being stuck at
+    # `validating`. Pinning the whole dict would also pin the default
+    # placement policy's `fallback:` entry and any future diagnostic field,
+    # breaking this test for reasons that have nothing to do with F-14.
+    [result] = [r for r in dispatched if r["job"] == job["id"]]
+    assert result["scheduled"] is False
+    assert set(result["reasons"].values()) == {"host state validating"}
+    assert local["display_name"] in result["reasons"]
     assert client.get(f"/api/v1/jobs/{job['id']}").json()["status"] == "pending"
 
 

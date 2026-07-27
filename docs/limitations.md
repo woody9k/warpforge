@@ -115,7 +115,14 @@ it does not yet do.
     quoting) while the installer reported success anyway, so the agent never
     actually ran persistently. Fixed, and confirmed on the same host: a
     second run daemonized correctly, with steady 15 s heartbeats and zero
-    missed beats observed across three consecutive checks.
+    missed beats observed across three consecutive checks. The agent's
+    persistent loop distinguishes **terminal** failures from transient ones:
+    it retries indefinitely through coordinator restarts, network blips and
+    *quarantine* (recoverable — QUARANTINED can transition back to
+    VALIDATING), but stops on **revocation**, which is terminal by the state
+    machine (REVOKED has no outgoing transitions). It exits 0 there
+    deliberately, because the systemd unit is `Restart=on-failure` and a
+    non-zero exit would relaunch the agent every `RestartSec` forever.
 27. **Fabric scheduling does not yet drive Matter Forge campaigns.** The
     campaign engine (B-22) additionally requires F-4 + F-9 before
     fleet-wide `independent_verification` placement — added to the search

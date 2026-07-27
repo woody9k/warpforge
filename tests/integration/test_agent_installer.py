@@ -161,6 +161,83 @@ def test_ui_windows_oneliner_survives_outer_shell_interpolation(client):
     assert "token.replace(/'/g," in win_fn
 
 
+def test_daemon_stops_on_revocation_but_retries_on_quarantine(monkeypatch):
+    """Revocation is terminal; quarantine is not. The loop must tell them apart.
+
+    Making the loop survive transient outages (the test below) introduced a
+    regression that only showed up live: a *revoked* worker retried forever.
+    Before that change a 403 killed the process, which stopped it by accident;
+    afterwards the agent hammered the coordinator every poll interval
+    indefinitely, ignoring a definitive server verdict. `WorkerHostState.REVOKED`
+    has no outgoing transitions, so retrying can never succeed.
+
+    Quarantine returns the *same* 403 from the same endpoint but can
+    transition back to VALIDATING, so it must keep retrying. Both observed
+    live on 2026-07-26 against the running coordinator.
+    """
+    from apps.agent.main import AgentError, AgentRevoked, run_daemon
+    from forge_fabric.entities import WorkerHostState
+
+    # --- revoked: stop, cleanly, without exhausting the loop -------------
+    class RevokedAgent:
+        def heartbeat(self):
+            raise AgentRevoked(
+                'POST /api/v1/agents/heartbeat → 403: '
+                '{"detail": "worker is revoked"}')
+
+        def poll_and_execute_once(self):  # pragma: no cover - never reached
+            raise AssertionError("must not poll after revocation")
+
+    # The stub must *escape* the loop rather than sleep silently: if the
+    # terminal-revocation handling regresses, AgentRevoked falls through to
+    # the generic retry branch and this loops forever. Without a bail-out the
+    # test would hang instead of failing — verified by reverting the handler,
+    # which timed out rather than reporting. Fail fast and say why.
+    slept = []
+
+    def bail_out(seconds):
+        slept.append(seconds)
+        raise AssertionError(
+            "a revoked agent must stop immediately, but the loop slept and "
+            "retried — terminal revocation is being treated as transient")
+
+    monkeypatch.setattr("apps.agent.main.time.sleep", bail_out)
+    run_daemon(RevokedAgent(), poll_interval=5.0)  # returns; does not raise
+    assert slept == []
+
+    # --- quarantined: keep retrying --------------------------------------
+    calls = []
+
+    class QuarantinedAgent:
+        def heartbeat(self):
+            calls.append("heartbeat")
+            raise AgentError(
+                'POST /api/v1/agents/heartbeat → 403: '
+                '{"detail": "worker is quarantined"}')
+
+        def poll_and_execute_once(self):  # pragma: no cover - never reached
+            raise AssertionError("unreachable while heartbeat fails")
+
+    q_slept = []
+
+    def fake_sleep(seconds):
+        q_slept.append(seconds)
+        if len(q_slept) >= 3:
+            raise SystemExit("test done")
+
+    monkeypatch.setattr("apps.agent.main.time.sleep", fake_sleep)
+    with pytest.raises(SystemExit):
+        run_daemon(QuarantinedAgent(), poll_interval=5.0)
+    assert len(calls) == 3, "a quarantined agent must keep retrying"
+
+    # --- lock the server-wording coupling --------------------------------
+    # _call classifies on the state *value*, so if the API's 403 message ever
+    # stops containing it, this fails here rather than silently turning a
+    # terminal condition back into an infinite retry.
+    assert WorkerHostState.REVOKED.value == "revoked"
+    assert WorkerHostState.QUARANTINED.value == "quarantined"
+
+
 def test_daemon_loop_survives_a_transient_coordinator_outage(monkeypatch):
     """Observed live on 2026-07-26: rebuilding the coordinator's container
     (a routine redeploy, ~90s of downtime) silently killed two already-
