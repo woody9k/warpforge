@@ -87,6 +87,7 @@ def audit(host_id: str, category: str, event_type: str, payload: dict | None = N
 def register_local_host() -> WorkerHost:
     """Idempotently register the coordinator host as a WorkerHost with
     control-plane reservations and self-issued identity."""
+    _ensure_plugin_suites()  # capability rows record their suite names
     for payload in store.list_worker_hosts():
         host = WorkerHost.model_validate(payload)
         if "coordinator_host" in host.tags:
@@ -293,8 +294,17 @@ def verify_completed_attempt(attempt: ExecutionAttempt, staging_dir: Path) -> tu
 
 # ------------------------------------------------------------- self-tests
 
+def _ensure_plugin_suites() -> None:
+    """Plugin selftest suites sync into fabric's registry when the
+    process-wide plugin registry is built; verification must never run
+    against a stale suite table regardless of which entry path got here."""
+    from apps.plugins.registry import get_registry
+    get_registry()
+
+
 def apply_selftest_evidence(host: WorkerHost, capability_name: str,
                             evidence: dict) -> RuntimeCapability:
+    _ensure_plugin_suites()
     caps = [RuntimeCapability.model_validate(c)
             for c in store.capabilities_for_host(host.id)]
     match = [c for c in caps if c.name == capability_name]

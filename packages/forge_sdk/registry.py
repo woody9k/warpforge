@@ -88,6 +88,7 @@ class PluginRegistry:
         self._records: dict[str, PluginRecord] = {}
         self._routers: list[tuple[str, Any]] = []
         self._sage_tools: list[tuple[str, Any, Any]] = []
+        self._selftest_suites: list[tuple[str, Any]] = []
         self._registering: str | None = None
 
     # ------------------------------------------------------------ discovery
@@ -207,6 +208,29 @@ class PluginRegistry:
                 for _pid, spec, handler in self.sage_tools()
                 if handler is not None}
 
+    def add_selftest_suite(self, suite: Any) -> None:
+        """Contribute a worker selftest suite (forge_sdk.instruments
+        .SelftestSuite).  Suite names and capabilities must be unique across
+        plugins; fabric enforces core protection at sync time."""
+        pid = self._require_registering("add_selftest_suite")
+        name = getattr(suite, "name", None)
+        capability = getattr(suite, "capability", None)
+        if not name or not capability:
+            raise ValueError("selftest suite needs a name and a capability")
+        for _pid, existing in self._selftest_suites:
+            if getattr(existing, "name", None) == name or \
+                    getattr(existing, "capability", None) == capability:
+                raise ValueError(
+                    f"selftest suite {name!r} (capability {capability!r}) "
+                    f"conflicts with a suite from plugin {_pid!r}")
+        self._selftest_suites.append((pid, suite))
+        self._bump(pid, "selftest_suites")
+
+    def selftest_suites(self) -> list[tuple[str, Any]]:
+        active = self._active_ids()
+        return [(pid, suite) for pid, suite in self._selftest_suites
+                if pid in active]
+
     def disable_plugin(self, plugin_id: str, error: str) -> None:
         """Disable an already-registered plugin after the fact (e.g. a
         sync-time contribution was refused) and withdraw its contributions."""
@@ -245,6 +269,8 @@ class PluginRegistry:
     def _drop_contributions(self, pid: str) -> None:
         self._routers = [(p, r) for p, r in self._routers if p != pid]
         self._sage_tools = [(p, s, h) for p, s, h in self._sage_tools if p != pid]
+        self._selftest_suites = [(p, s) for p, s in self._selftest_suites
+                                 if p != pid]
 
     def _disable(self, pid: str, manifest: PluginManifest | None,
                  error: str) -> PluginRecord:

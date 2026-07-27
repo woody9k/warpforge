@@ -27,7 +27,7 @@ from pathlib import Path
 from forge_fabric.entities import WorkerHostState
 from forge_fabric.identity import generate_keypair, sign_request
 from forge_fabric.resources import collect_inventory
-from forge_fabric.selftests import CAPABILITY_SUITES, RUNNERS
+from apps.agent.suites import AGENT_SUITES
 
 log = logging.getLogger("forge.agent")
 AGENT_VERSION = "0.3.0"
@@ -163,14 +163,14 @@ class WorkerAgent:
 
     def run_selftests(self) -> dict[str, str]:
         results = {}
-        for capability, suite in CAPABILITY_SUITES.items():
-            runner_fn = RUNNERS.get(suite)
-            if runner_fn is None:
+        for suite in AGENT_SUITES:
+            if suite.runner is None:
                 continue  # e.g. CUDA suite without GPU hardware
-            evidence = runner_fn()
-            out = self._call("POST", f"/api/v1/agents/self-tests/{capability}",
+            evidence = suite.runner()
+            out = self._call("POST",
+                             f"/api/v1/agents/self-tests/{suite.capability}",
                              evidence)
-            results[capability] = out["state"]
+            results[suite.capability] = out["state"]
         return results
 
     def heartbeat(self, lease_renewals: list[str] | None = None) -> dict:

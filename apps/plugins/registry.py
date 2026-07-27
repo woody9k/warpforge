@@ -51,7 +51,34 @@ def _build() -> PluginRegistry:
     registry.register_plugin(matter_plugin)
     registry.discover()  # external forge.plugins entry points + finalize
     _sync_sage_tools(registry)
+    _sync_selftest_suites(registry)
     return registry
+
+
+def _sync_selftest_suites(registry: PluginRegistry) -> None:
+    """Install active plugins' selftest suites into fabric's registry.
+
+    Same discipline as the SAGE tool sync: restart from core-only (the
+    baseline suite), disable a plugin whose suite is refused, and re-sync
+    without it."""
+
+    from forge_fabric.selftests import (
+        SuiteRegistrationError, clear_plugin_suites, register_capability_suite,
+    )
+
+    while True:
+        clear_plugin_suites()
+        offender: str | None = None
+        error: str | None = None
+        for pid, suite in registry.selftest_suites():
+            try:
+                register_capability_suite(suite)
+            except SuiteRegistrationError as exc:
+                offender, error = pid, str(exc)
+                break
+        if offender is None:
+            return
+        registry.disable_plugin(offender, f"selftest suite refused: {error}")
 
 
 def _sync_sage_tools(registry: PluginRegistry) -> None:
