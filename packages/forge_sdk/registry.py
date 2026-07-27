@@ -90,6 +90,7 @@ class PluginRegistry:
         self._sage_tools: list[tuple[str, Any, Any]] = []
         self._selftest_suites: list[tuple[str, Any]] = []
         self._task_types: list[tuple[str, Any]] = []
+        self._persistence_metadata: list[tuple[str, Any]] = []
         self._registering: str | None = None
 
     # ------------------------------------------------------------ discovery
@@ -227,6 +228,27 @@ class PluginRegistry:
         active = self._active_ids()
         return [(pid, tt) for pid, tt in self._task_types if pid in active]
 
+    def add_persistence_metadata(self, metadata: Any) -> None:
+        """Contribute a SQLAlchemy MetaData whose tables the plugin owns.
+        Table names must not collide with another plugin's contribution."""
+        pid = self._require_registering("add_persistence_metadata")
+        tables = set(getattr(metadata, "tables", {}) or {})
+        if not tables:
+            raise ValueError("persistence metadata has no tables")
+        for _pid, existing in self._persistence_metadata:
+            overlap = tables & set(getattr(existing, "tables", {}) or {})
+            if overlap:
+                raise ValueError(
+                    f"tables {sorted(overlap)} already contributed by "
+                    f"plugin {_pid!r}")
+        self._persistence_metadata.append((pid, metadata))
+        self._bump(pid, "persistence_metadata")
+
+    def persistence_metadata(self) -> list[tuple[str, Any]]:
+        active = self._active_ids()
+        return [(pid, m) for pid, m in self._persistence_metadata
+                if pid in active]
+
     def add_selftest_suite(self, suite: Any) -> None:
         """Contribute a worker selftest suite (forge_sdk.instruments
         .SelftestSuite).  Suite names and capabilities must be unique across
@@ -291,6 +313,8 @@ class PluginRegistry:
         self._selftest_suites = [(p, s) for p, s in self._selftest_suites
                                  if p != pid]
         self._task_types = [(p, t) for p, t in self._task_types if p != pid]
+        self._persistence_metadata = [(p, m) for p, m in self._persistence_metadata
+                                      if p != pid]
 
     def _disable(self, pid: str, manifest: PluginManifest | None,
                  error: str) -> PluginRecord:

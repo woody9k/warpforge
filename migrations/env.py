@@ -3,13 +3,16 @@ import os
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from apps.coordinator.store import Base
+from apps.coordinator.store import all_metadata
 
 config = context.config
 if url := os.environ.get("DATABASE_URL"):
     config.set_main_option("sqlalchemy.url", url)
 
-target_metadata = Base.metadata
+# Core metadata plus active plugins' contributions (platform-split Phase 2):
+# the Alembic history stays unified, but the model classes live with their
+# owners, so autogenerate must see the combined picture.
+target_metadata = all_metadata()
 
 
 def run_migrations_offline() -> None:
