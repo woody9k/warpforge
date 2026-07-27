@@ -97,13 +97,18 @@ def main() -> int:
 
     banner("2. Local-first scheduling with remote fallback")
     print("Local host is VALIDATING → ineligible; prefer_local falls back to")
-    print("an eligible remote worker.")
+    print("an eligible remote worker. Job create runs a scheduling pass itself,")
+    print("so the job is already scheduled when the POST returns.")
     job = client.post("/api/v1/jobs", json={
         "experiment": minkowski_payload(1),
         "placement": {"strategy": "prefer_local", "fallback": "any_eligible_worker"},
     }).json()
-    disp = client.post("/api/v1/scheduler/dispatch").json()
-    print(f"  scheduled on: {disp[0].get('worker')} (fallback from prefer_local)")
+    worker_names = {w["id"]: w["display_name"]
+                    for w in client.get("/api/v1/workers").json()}
+    attempts = client.get(f"/api/v1/jobs/{job['id']}").json()["attempts"]
+    print(f"  job status after create: {job['status']}")
+    print(f"  scheduled on: {worker_names[attempts[-1]['worker_host_id']]} "
+          f"(fallback from prefer_local)")
     for agent in (cpu20, screen, hybrid, m1):
         agent.heartbeat()
         if agent.poll_and_execute_once():
@@ -111,15 +116,18 @@ def main() -> int:
 
     banner("3. GPU requirement matching")
     print("A job requiring numerical_jax_cuda can only land on forge-3050-a.")
+    # an absurd VRAM floor keeps the job pending through create's scheduling
+    # pass, so the CUDA requirement below is attached before placement
     gpu_job = client.post("/api/v1/jobs", json={
         "experiment": minkowski_payload(2),
         "placement": {"strategy": "any_eligible_worker", "fallback": None},
-        "requirements": {"minimum_vram_gb": 0},
+        "requirements": {"minimum_vram_gb": 10**6},
     }).json()
     # override its requirement to demand the GPU capability
     from forge_fabric.entities import Job
     jrow = Job.model_validate(store.load_fabric_job(gpu_job["id"]))
     jrow.requirements.capabilities = ["numerical_jax_cuda"]
+    jrow.requirements.minimum_vram_gb = 0
     jrow.runtime_profile_hash = "sha-cuda-demo"
     store.save_fabric_job(jrow)
     disp = client.post("/api/v1/scheduler/dispatch").json()
