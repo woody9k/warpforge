@@ -64,6 +64,25 @@ code { background: var(--card); padding: 0 0.3em; border-radius: 3px; }
   overflow-x: auto; user-select: all;
 }
 
+/* transient API/network error strip */
+#err-strip {
+  position: sticky; top: 0; z-index: 10; background: var(--card);
+  color: var(--bad); border-bottom: 1px solid var(--bad);
+  padding: 0.4rem 1.5rem; font-size: 13px;
+}
+
+/* plain-language verdict banner (results) */
+.banner {
+  border: 1px solid var(--line); border-left: 4px solid var(--muted);
+  border-radius: 4px; padding: 0.6rem 0.9rem; margin: 0.6rem 0;
+}
+.banner.ok { border-left-color: var(--ok); }
+.banner.warn { border-left-color: var(--warn); }
+.banner.bad { border-left-color: var(--bad); }
+
+/* jargon carriers: native title tooltips, marked discoverable */
+label[title], h3[title], td[title] { cursor: help; }
+
 /* clickable feed rows (Home) */
 tr.rowlink { cursor: pointer; }
 tr.rowlink:hover td { background: var(--card); }
