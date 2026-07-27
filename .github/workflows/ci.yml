@@ -8,6 +8,26 @@ on:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    # The suite runs on SQLite, which cannot see PostgreSQL-only faults —
+    # JSON NaN rejection, migration ordering, schema ownership (B-25). This
+    # service exists so the tests marked `postgres` actually run instead of
+    # silently skipping; everything else still uses SQLite.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: forge
+          POSTGRES_PASSWORD: forge
+          POSTGRES_DB: forge
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U forge"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      FORGE_TEST_POSTGRES_URL: postgresql+psycopg2://forge:forge@localhost:5432/forge
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

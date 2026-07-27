@@ -139,23 +139,21 @@ it does not yet do.
 10. **SQLite for local dev vs PostgreSQL in Docker** — schema is identical
     (same SQLAlchemy metadata) but JSON-query behavior differs; production
     analytics should use the compose stack.
-11. **`create_all` runs alongside Alembic.** Dev convenience; the migration
-    chain is authoritative for Postgres. Two distinct risks, the second worse
-    than it used to read here:
+11. **`create_all` runs on SQLite only; Alembic owns every server database.**
+    `store.engine()` bootstraps the schema on the SQLite dev path, where a
+    migration step buys nothing. On PostgreSQL it creates nothing: if
+    `alembic_version` is absent it raises `UnmanagedSchemaError` naming the
+    fix. This closed B-25 — `create_all` writes no version row, so a table it
+    created was one Alembic could never manage. What remains:
     * schema drift, if someone edits models without generating a migration
-      (CI check is backlog);
-    * **an unstamped schema Alembic then refuses to migrate.**
-      `store.engine()` calls `Base.metadata.create_all()` on first connection,
-      writing no `alembic_version` row. Any process that opens the database
-      before `alembic upgrade head` therefore creates the full schema with no
-      history, and the next upgrade starts from base and dies with
-      `(psycopg2.errors.DuplicateTable) relation "sage_approvals" already
-      exists`, stranding `alembic_version` mid-chain. Observed once on
-      2026-07-25 and **not reproduced since**; `docker-compose.yml` orders
-      `migrate` ahead of the API and workers via
-      `service_completed_successfully`, and `migrations/env.py` imports only
-      `Base`, so the compose path is safe. A hand-rolled Postgres deployment
-      is not. The root cause is unfixed — see backlog B-25.
+      (CI check is still backlog). On SQLite this works locally and diverges
+      from PostgreSQL; on PostgreSQL the missing table is now simply missing,
+      and surfaces as a query error rather than a silent bootstrap.
+    * a database stamped at an *older* revision is accepted and left alone —
+      correct, since the pending migration is what should add the missing
+      tables, but the app runs against an incomplete schema until it does.
+      The version is not checked against head at startup; `alembic current`
+      versus `alembic heads` is still the operator's check (admin guide §5.1).
 12. **Cancel is cooperative.** Cancelling marks the DB row; a task already
     executing finishes its phase (Celery time limits still bound it).
 13. **No auth.** No API keys, sessions, users, or in-process TLS: anyone

@@ -71,4 +71,5 @@ markers = [
     "validation: scientific validation tests against known results",
     "convergence: resolution-sensitivity tests",
     "slow: long-running symbolic computations",
+    "postgres: needs a real PostgreSQL server (FORGE_TEST_POSTGRES_URL); skipped otherwise",
 ]

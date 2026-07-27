@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     JSON, Column, DateTime, Float, Integer, String, Text, UniqueConstraint,
-    create_engine, event,
+    create_engine, event, inspect,
 )
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -392,17 +392,90 @@ _engine = None
 _SessionLocal = None
 
 
+class UnmanagedSchemaError(RuntimeError):
+    """A server database whose schema Alembic does not own.
+
+    Raised instead of silently creating that schema — see :func:`_ensure_schema`.
+    """
+
+
+def _ensure_schema(eng) -> None:
+    """Create the schema on the SQLite dev path; elsewhere Alembic owns it.
+
+    ``create_all`` writes no ``alembic_version`` row, so a table it creates is
+    one Alembic cannot then manage: the next ``alembic upgrade head`` starts
+    from whatever revision the database claims and dies on the first table that
+    already exists, stranding ``alembic_version`` mid-chain.  Two ways in, both
+    reproduced against a real PostgreSQL:
+
+    * **Unmigrated database opened by an app process first.**  The whole schema
+      is created unstamped, ``upgrade head`` runs from base and collides on the
+      very first migration (``DuplicateTable`` on ``candidate_scores``).
+    * **Database stamped at an older revision.**  ``create_all`` only fills in
+      what is missing, so newer models quietly materialise the tables their
+      migration was going to add, and *that* migration collides.  This is the
+      ``relation "sage_approvals" already exists`` failure at ``afd4a495a7c7``
+      observed on 2026-07-25: the database sat at ``c2608b583cd3`` (the
+      pre-SAGE head) and stayed there, because Alembic aborts before stamping.
+
+    Compose is not exposed — ``migrate`` gates ``api`` and the workers with
+    ``service_completed_successfully``, and ``migrations/env.py`` imports only
+    ``Base`` — but any hand-rolled PostgreSQL deployment is.
+
+    So on a server database we create nothing and fail loudly.  A schema
+    silently created here is worse than an error: the operator only finds out
+    at the *next* deploy, by which point the database holds data and the
+    migration that would have adopted it can no longer run.
+    """
+    if eng.dialect.name == "sqlite":
+        # Local dev and the whole test suite: a file-backed throwaway database
+        # where bootstrapping beats a migration step.  Harmless on top of an
+        # Alembic-managed SQLite file too — create_all skips existing tables.
+        Base.metadata.create_all(eng)
+        return
+
+    inspector = inspect(eng)
+    if inspector.has_table("alembic_version"):
+        return  # Alembic owns this schema; migrations are its only writer.
+
+    where = eng.url.render_as_string(hide_password=True)
+    if inspector.get_table_names():
+        raise UnmanagedSchemaError(
+            f"{eng.dialect.name} database {where} has tables but no "
+            "alembic_version: its schema was created outside Alembic (most "
+            "likely by an older build of this application) and Alembic cannot "
+            "migrate it. Recreate the database and run 'alembic upgrade head', "
+            "or, if you have verified the schema matches a known revision, "
+            "adopt it with 'alembic stamp <revision>'."
+        )
+    raise UnmanagedSchemaError(
+        f"{eng.dialect.name} database {where} has no schema. Run "
+        "'alembic upgrade head' before starting the application (docker "
+        "compose does this in the 'migrate' service). This process will not "
+        "create the schema itself: an unstamped schema is one Alembic can "
+        "never migrate."
+    )
+
+
 def engine():
     global _engine, _SessionLocal
     if _engine is None:
-        _engine = create_engine(database_url(), future=True)
+        eng = create_engine(database_url(), future=True)
+        # Only publish the engine once the schema check has passed, so a
+        # failure leaves the module uninitialised and the next call re-raises
+        # rather than handing out a connection to a database we rejected.
+        try:
+            _ensure_schema(eng)
+        except Exception:
+            eng.dispose()
+            raise
+        _engine = eng
         _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
         # Bulk UPDATE/DELETE bypasses mapper events, so the append-only guard
         # for version history is installed on the sessionmaker itself (scoped
         # here rather than on the global Session class so a module reload does
         # not stack stale listeners).
         event.listen(_SessionLocal, "do_orm_execute", _block_bulk_version_writes)
-        Base.metadata.create_all(_engine)
     return _engine
 
 
