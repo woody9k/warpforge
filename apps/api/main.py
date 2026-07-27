@@ -56,6 +56,7 @@ def get_metrics() -> list[dict]:
                 "coordinate_system": d.coordinate_system,
                 "signature": d.signature, "units_mode": d.units_mode.value,
                 "parameters": {k: v.model_dump() for k, v in d.parameters.items()},
+                "default_grid": d.default_grid.model_dump() if d.default_grid else None,
                 "source_citation": d.source_citation,
                 "validation_suite_available": name in ("minkowski", "schwarzschild",
                                                        "alcubierre", "natario"),

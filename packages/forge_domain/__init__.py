@@ -1,6 +1,7 @@
 from forge_domain.entities import (
     CandidateScore,
     ComputationResult,
+    DefaultGridSpec,
     EnergyConditionConfig,
     Experiment,
     ExperimentStatus,
@@ -16,6 +17,7 @@ from forge_domain.entities import (
 __all__ = [
     "CandidateScore",
     "ComputationResult",
+    "DefaultGridSpec",
     "EnergyConditionConfig",
     "Experiment",
     "ExperimentStatus",

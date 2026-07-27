@@ -274,15 +274,22 @@ function renderBuilderFields() {
     (Object.entries(m.parameters).map(([k, p]) =>
       `<label>${k} (${p.symbol}) <input type="number" step="any" data-param="${k}"
         value="${p.default}"></label>`).join("") || "<em>none</em>");
-  const defaults = { t: "0", z: "0", phi: "0", theta: "1.5708" };
+  // Per-metric sampling window from the definition YAML (e.g. the
+  // Schwarzschild exterior). Fallback for metrics without one: vary the
+  // 2nd and 3rd coordinates over a symmetric window.
+  const dg = m.default_grid;
+  const fallbackFix = { t: "0", z: "0", phi: "0", theta: "1.5708" };
   document.getElementById("b-grid").innerHTML = m.coordinates.map((c, i) => {
-    const varying = i === 1 || i === 2;   // default: vary 2nd and 3rd coordinates
+    const varying = dg ? c in dg.vary : (i === 1 || i === 2);
+    const value = dg
+      ? (varying ? `${dg.vary[c][0]}:${dg.vary[c][1]}` : `${dg.fix[c] ?? 0}`)
+      : (varying ? "-2:2" : (fallbackFix[c] ?? "0"));
     return `<label>${c}
       <select data-coord="${c}" class="grid-mode">
         <option value="vary" ${varying ? "selected" : ""}>vary</option>
         <option value="fix" ${varying ? "" : "selected"}>fix</option>
       </select>
-      <input type="text" data-range="${c}" value="${varying ? "-2:2" : (defaults[c] ?? "0")}" size="8">
+      <input type="text" data-range="${c}" value="${value}" size="8">
     </label>`;
   }).join("");
 }
