@@ -375,6 +375,11 @@ async function renderResult() {
   if (!exp || typeof exp !== "object" || !exp.id || !exp.status) {
     document.getElementById("r-meta").textContent =
       `experiment ${id.slice(0, 12)} not available yet — retrying…`;
+    // Clear the prior experiment's interpretability chrome so a stale
+    // verdict/heatmap does not linger while we poll for this id.
+    document.getElementById("r-verdict").classList.add("hidden");
+    document.getElementById("r-verdict").textContent = "";
+    drawHeatmap(null);
     scheduleResultPoll(id, "pending");  // keep polling
     return;
   }
@@ -398,7 +403,7 @@ async function renderResult() {
   try { viz = await api(`/experiments/${id}/visualizations`, { quiet: true }); }
   catch (e) { /* no bundle */ }
   document.getElementById("r-warnings").innerHTML =
-    (viz.warnings || []).map(w => `<p>⚠ ${w}</p>`).join("");
+    (viz.warnings || []).map(w => `<p>⚠ ${esc(w)}</p>`).join("");
 
   const ec = viz.energy_conditions;
   document.querySelector("#r-ec tbody").innerHTML = ec
@@ -506,8 +511,13 @@ function drawHeatmap(field) {
   // values[i][j]: i runs over the first varying coordinate, j over the
   // second. Drawn in the conventional reading — first axis across (min→max,
   // left→right), second axis up (min at the bottom).
-  const vals = field.values, n0 = vals.length, n1 = vals[0].length;
-  const names = Object.keys(field.axes);
+  const vals = field.values, names = Object.keys(field.axes || {});
+  if (!vals || !vals.length || !vals[0] || !vals[0].length
+      || names.length < 2 || !field.axes[names[0]] || !field.axes[names[1]]) {
+    meta.textContent = "energy-density field is present but incomplete (no 2-D grid)";
+    return;
+  }
+  const n0 = vals.length, n1 = vals[0].length;
   const ax0 = field.axes[names[0]], ax1 = field.axes[names[1]];
   let lo = Infinity, hi = -Infinity;
   for (const row of vals) for (const v of row) if (v !== null) {
