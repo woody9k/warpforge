@@ -394,12 +394,14 @@ def test_health_degrades_when_experiments_dir_is_unusable(env, monkeypatch):
     balancer for the same reason it is trying to describe.
     """
     client, _ = env
-    from apps.coordinator import runner
+    from apps.api import main as api_main
 
     def _boom():
         raise PermissionError("[Errno 13] Permission denied: '/data/experiments'")
 
-    monkeypatch.setattr(runner, "experiments_dir", _boom)
+    # health binds bundles.experiments_dir into the main module namespace
+    # (platform-split: the bundle root is core, not the geometry runner)
+    monkeypatch.setattr(api_main, "experiments_dir", _boom)
     response = client.get("/api/v1/health")
 
     assert response.status_code == 200

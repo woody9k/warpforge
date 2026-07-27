@@ -21,12 +21,23 @@ from celery import Celery
 
 broker = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 
+
+def _plugin_route(name, args, kwargs, options, task=None, **kw):
+    """Route tasks by their plugin-declared queue (platform-split D6).
+    Producers and workers share this: the queue lives on the QueueTaskType,
+    not in a hardcoded table here.  Unknown names fall through to Celery's
+    default queue rather than being silently guessed."""
+    from apps.plugins.registry import get_registry
+
+    for _pid, task_type in get_registry().task_types():
+        if task_type.name == name:
+            return {"queue": task_type.queue}
+    return None
+
+
 celery_app = Celery("metric_forge", broker=broker, backend=broker)
 celery_app.conf.update(
-    task_routes={
-        "forge.run_experiment_symbolic": {"queue": "symbolic"},
-        "forge.run_experiment_numerical": {"queue": "numerical"},
-    },
+    task_routes=(_plugin_route,),
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     task_time_limit=int(os.environ.get("FORGE_TASK_TIME_LIMIT", "1800")),
