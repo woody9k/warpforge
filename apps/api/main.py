@@ -15,7 +15,8 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 
-from apps.coordinator import runner, store
+from apps.coordinator import store
+from apps.coordinator.bundles import experiments_dir
 
 log = logging.getLogger("forge.api")
 app = FastAPI(title="Metric Forge", version="0.4.0",
@@ -54,7 +55,7 @@ def health() -> dict:
         # unwritable or misconfigured EXPERIMENTS_DIR. Outside this guard that
         # turned the health endpoint into a 500 — exactly the failure mode a
         # health check exists to report rather than reproduce.
-        checks["experiments_dir"] = runner.experiments_dir().is_dir()
+        checks["experiments_dir"] = experiments_dir().is_dir()
     except Exception as exc:
         checks["experiments_dir_error"] = str(exc)
     ok = checks["database"] and checks["experiments_dir"]

@@ -5,7 +5,9 @@ not imported here — it needs SymPy, which plugins that don't parse
 expressions shouldn't pay for.
 """
 
+from forge_sdk.instruments import SelftestSuite, environment_fingerprint
 from forge_sdk.manifest import CapabilityDecl, PluginManifest
+from forge_sdk.pipelines import QueueTaskType
 from forge_sdk.registry import (
     PLUGIN_ENTRY_POINT_GROUP,
     ForgePlugin,
@@ -22,6 +24,9 @@ __all__ = [
     "PluginManifest",
     "PluginRecord",
     "PluginRegistry",
+    "QueueTaskType",
+    "SelftestSuite",
+    "environment_fingerprint",
     "SimplePlugin",
     "platform_version",
 ]

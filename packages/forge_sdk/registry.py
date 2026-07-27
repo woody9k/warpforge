@@ -89,6 +89,7 @@ class PluginRegistry:
         self._routers: list[tuple[str, Any]] = []
         self._sage_tools: list[tuple[str, Any, Any]] = []
         self._selftest_suites: list[tuple[str, Any]] = []
+        self._task_types: list[tuple[str, Any]] = []
         self._registering: str | None = None
 
     # ------------------------------------------------------------ discovery
@@ -208,6 +209,24 @@ class PluginRegistry:
                 for _pid, spec, handler in self.sage_tools()
                 if handler is not None}
 
+    def add_task_type(self, task_type: Any) -> None:
+        """Contribute a queue task type (forge_sdk.pipelines.QueueTaskType).
+        Wire names must be unique across plugins."""
+        pid = self._require_registering("add_task_type")
+        name = getattr(task_type, "name", None)
+        if not name or getattr(task_type, "handler", None) is None:
+            raise ValueError("task type needs a name and a handler")
+        for _pid, existing in self._task_types:
+            if getattr(existing, "name", None) == name:
+                raise ValueError(
+                    f"task type {name!r} already contributed by plugin {_pid!r}")
+        self._task_types.append((pid, task_type))
+        self._bump(pid, "task_types")
+
+    def task_types(self) -> list[tuple[str, Any]]:
+        active = self._active_ids()
+        return [(pid, tt) for pid, tt in self._task_types if pid in active]
+
     def add_selftest_suite(self, suite: Any) -> None:
         """Contribute a worker selftest suite (forge_sdk.instruments
         .SelftestSuite).  Suite names and capabilities must be unique across
@@ -271,6 +290,7 @@ class PluginRegistry:
         self._sage_tools = [(p, s, h) for p, s, h in self._sage_tools if p != pid]
         self._selftest_suites = [(p, s) for p, s in self._selftest_suites
                                  if p != pid]
+        self._task_types = [(p, t) for p, t in self._task_types if p != pid]
 
     def _disable(self, pid: str, manifest: PluginManifest | None,
                  error: str) -> PluginRecord:
