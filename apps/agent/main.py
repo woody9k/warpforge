@@ -24,6 +24,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from forge_fabric.entities import WorkerHostState
 from forge_fabric.identity import generate_keypair, sign_request
 from forge_fabric.resources import collect_inventory
 from forge_fabric.selftests import CAPABILITY_SUITES, RUNNERS
@@ -34,6 +35,17 @@ AGENT_VERSION = "0.3.0"
 
 class AgentError(RuntimeError):
     pass
+
+
+class AgentRevoked(AgentError):
+    """The coordinator has revoked this worker's identity.
+
+    Terminal, and provably so: ``WorkerHostState.REVOKED`` has no outgoing
+    transitions in ``forge_fabric.statemachine``, so no amount of retrying can
+    ever succeed. Distinguished from the *recoverable* 403 the same endpoint
+    returns for a QUARANTINED host, which can transition back to VALIDATING
+    and therefore should keep retrying.
+    """
 
 
 class WorkerAgent:
@@ -87,7 +99,17 @@ class WorkerAgent:
         headers["content-type"] = "application/json"
         resp = self.t.request(method, path, content=body, headers=headers)
         if resp.status_code >= 400:
-            raise AgentError(f"{method} {path} → {resp.status_code}: {resp.text}")
+            detail = f"{method} {path} → {resp.status_code}: {resp.text}"
+            # The agent API answers 403 for both REVOKED and QUARANTINED with
+            # "worker is {state.value}". Only the former is terminal, so match
+            # on the state value itself rather than a hand-copied string —
+            # test_agent_stops_on_revocation locks this coupling so a change to
+            # the server's wording fails a test instead of silently turning a
+            # terminal condition back into an infinite retry.
+            if (resp.status_code == 403
+                    and WorkerHostState.REVOKED.value in resp.text):
+                raise AgentRevoked(detail)
+            raise AgentError(detail)
         return resp.json()
 
     # ----------------------------------------------------------- enrollment
@@ -347,6 +369,15 @@ def run_daemon(agent: "WorkerAgent", poll_interval: float) -> None:
             result = agent.poll_and_execute_once()
             if result:
                 print("job result:", result)
+        except AgentRevoked as exc:
+            # Terminal, unlike everything below: retrying can never succeed,
+            # and a decommissioned host must stop calling home rather than
+            # hammer the coordinator forever. Returning (rather than raising)
+            # exits 0, which matters -- the systemd unit is Restart=on-failure,
+            # so a non-zero exit would relaunch this every RestartSec and
+            # recreate the loop we are escaping.
+            log.error("coordinator has revoked this worker; stopping: %s", exc)
+            return
         except Exception as exc:  # noqa: BLE001 -- see docstring
             log.warning("agent loop iteration failed, will retry: %s", exc)
         time.sleep(poll_interval)
