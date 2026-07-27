@@ -149,7 +149,7 @@ async function loadMetrics() {
         <p><b>Parameters</b> ${Object.entries(m.parameters).map(([k, p]) =>
             `${k} (${p.symbol}=${p.default})`).join(", ") || "none"}</p>
         <p class="cite">${m.source_citation}</p>
-        <p><button onclick="runMetric('${esc(m.name)}')">Run this metric</button></p>
+        <p><button onclick='runMetric(${JSON.stringify(m.name)})'>Run this metric</button></p>
        </div>`).join("");
 }
 
@@ -179,7 +179,11 @@ async function loadBuilder() {
   const sel = document.getElementById("b-metric");
   sel.innerHTML = metricCache.filter(m => !m.error)
     .map(m => `<option value="${m.name}">${m.name}</option>`).join("");
-  if (builderPreselect) { sel.value = builderPreselect; builderPreselect = null; }
+  if (builderPreselect) {
+    const wanted = builderPreselect;
+    builderPreselect = null;
+    if ([...sel.options].some(o => o.value === wanted)) sel.value = wanted;
+  }
   sel.onchange = renderBuilderFields;
   renderBuilderFields();
 }
@@ -289,6 +293,12 @@ async function renderResult() {
   const [exp, validations] = await Promise.all([
     api(`/experiments/${id}`), api(`/experiments/${id}/validations`),
   ]);
+  if (!exp || typeof exp !== "object" || !exp.id || !exp.status) {
+    document.getElementById("r-meta").textContent =
+      `experiment ${id.slice(0, 12)} not available yet — retrying…`;
+    scheduleResultPoll(id, "pending");  // keep polling
+    return;
+  }
   // Keep the picker's label in step with the status the poll just fetched.
   const opt = [...document.getElementById("r-select").options].find(o => o.value === id);
   if (opt) opt.textContent = `${exp.metric_name} · ${id.slice(0, 12)} · ${exp.status}`;
