@@ -11,6 +11,7 @@ from forge_sdk.registry import (
     ForgePlugin,
     PluginRecord,
     PluginRegistry,
+    SimplePlugin,
     platform_version,
 )
 
@@ -21,5 +22,6 @@ __all__ = [
     "PluginManifest",
     "PluginRecord",
     "PluginRegistry",
+    "SimplePlugin",
     "platform_version",
 ]

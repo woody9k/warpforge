@@ -70,18 +70,28 @@ def health() -> dict:
     except Exception as exc:  # health must degrade loudly, never 500
         sage["error"] = str(exc)
     return {"status": "ok" if ok else "degraded", "checks": checks,
-            "eager_mode": EAGER, "sage": sage, "version": "0.4.0"}
+            "eager_mode": EAGER, "sage": sage,
+            "plugins": plugin_registry.report(), "version": "0.4.0"}
 
 
-# ------------------------------------------------- experiment domain routers
-# Mounted like every other subsystem; these two are destined to become
-# plugin-contributed routers when the domains move to forge-experiments.
+# ------------------------------------------------ experiment domain plugins
+# The geometry and matter domains contribute their routers through the
+# plugin registry rather than being imported by the shell as peers.  They
+# are registered explicitly while they live in this dist; external plugins
+# are discovered via forge.plugins entry points.  A failed or disabled
+# plugin is reported in /api/v1/health, never a startup failure.
 
-from apps.api.geometry import router as geometry_router  # noqa: E402
-from apps.api.matter import router as matter_router  # noqa: E402
+from apps.api import geometry as _geometry_plugin_mod  # noqa: E402
+from apps.api import matter as _matter_plugin_mod  # noqa: E402
+from forge_sdk import PluginRegistry  # noqa: E402
 
-app.include_router(geometry_router)
-app.include_router(matter_router)
+plugin_registry = PluginRegistry()
+plugin_registry.register_plugin(_geometry_plugin_mod.plugin)
+plugin_registry.register_plugin(_matter_plugin_mod.plugin)
+plugin_registry.discover()  # external forge.plugins entry points + finalize
+for _router in plugin_registry.api_routers():
+    app.include_router(_router)
+app.state.plugin_registry = plugin_registry
 
 
 # ------------------------------------------------------------ worker fabric
