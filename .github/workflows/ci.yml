@@ -7,11 +7,15 @@ on:
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    # Self-hosted: no GitHub-hosted Actions minutes (see scripts/gh-runner-install.sh).
+    # Labels must match the runner registration — self-hosted, Linux, warpforge.
+    runs-on: [self-hosted, Linux, warpforge]
     # The suite runs on SQLite, which cannot see PostgreSQL-only faults —
     # JSON NaN rejection, migration ordering, schema ownership (B-25). This
     # service exists so the tests marked `postgres` actually run instead of
     # silently skipping; everything else still uses SQLite.
+    # Bind 55432 on the host (not 5432) so CI does not collide with a dev
+    # compose postgres on the same machine.
     services:
       postgres:
         image: postgres:16-alpine
@@ -20,14 +24,14 @@ jobs:
           POSTGRES_PASSWORD: forge
           POSTGRES_DB: forge
         ports:
-          - 5432:5432
+          - 55432:5432
         options: >-
           --health-cmd "pg_isready -U forge"
           --health-interval 3s
           --health-timeout 3s
           --health-retries 20
     env:
-      FORGE_TEST_POSTGRES_URL: postgresql+psycopg2://forge:forge@localhost:5432/forge
+      FORGE_TEST_POSTGRES_URL: postgresql+psycopg2://forge:forge@localhost:55432/forge
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -62,6 +62,12 @@ docker run -d --name pg -e POSTGRES_USER=forge -e POSTGRES_PASSWORD=forge \
 FORGE_TEST_POSTGRES_URL=postgresql+psycopg2://forge:forge@localhost:55432/forge \
   .venv/bin/python -m pytest -m postgres -q
 
+# CI uses a self-hosted runner (no GitHub-hosted Actions minutes). One-time
+# setup on a Linux box with Docker + Python 3.12:
+#   gh auth login   # or pass --token to the script
+#   ./scripts/gh-runner-install.sh --daemon
+# Re-run failed workflows from the Actions tab once the runner is online.
+
 # run experiments / demos without the service stack
 .venv/bin/python scripts/run_experiment.py schwarzschild -p mass=1.0
 .venv/bin/python scripts/run_matter_demo.py     # §34 Casimir vertical path
