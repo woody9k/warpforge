@@ -51,9 +51,16 @@ The venv lives at `.venv/` in the repo root; all commands below assume
 # tests (all layers). ~3 min 50 s. Warp-metric symbolic work dominates:
 # the two slow-marked cross-backend comparisons alone are ~65 s.
 .venv/bin/python -m pytest -q
-.venv/bin/python -m pytest -q -m "not slow"    # 490 tests, ~2 min 50 s
+.venv/bin/python -m pytest -q -m "not slow"    # 496 selected, ~2 min 50 s
 .venv/bin/python -m pytest tests/unit tests/validation -q      # faster subset
 .venv/bin/python -m pytest tests/integration/test_fabric_api.py -q
+
+# the `postgres`-marked tests need a real server and skip without one (CI
+# supplies a service container; there they fail rather than skip).
+docker run -d --name pg -e POSTGRES_USER=forge -e POSTGRES_PASSWORD=forge \
+  -e POSTGRES_DB=forge -p 55432:5432 postgres:16-alpine
+FORGE_TEST_POSTGRES_URL=postgresql+psycopg2://forge:forge@localhost:55432/forge \
+  .venv/bin/python -m pytest -m postgres -q
 
 # run experiments / demos without the service stack
 .venv/bin/python scripts/run_experiment.py schwarzschild -p mass=1.0
@@ -267,7 +274,20 @@ point at the gating list. That framing is explicitly out of scope.
   and provider master key.
 - Verify Docker changes against Postgres, not just the SQLite test path. The
   suite runs on SQLite, so Postgres-only faults (JSON NaN rejection, migration
-  ordering) are invisible to it.
+  ordering, schema ownership) are invisible to it. The tests marked `postgres`
+  exist for this and need a server:
+  `FORGE_TEST_POSTGRES_URL=postgresql+psycopg2://… pytest -m postgres`. They
+  skip locally without it and **fail** rather than skip when `CI` is set.
+- **Alembic owns the schema of every server database; `create_all` is the
+  SQLite dev path only.** `store.engine()` raises `UnmanagedSchemaError` on a
+  Postgres database with no `alembic_version`. Do not "helpfully" restore the
+  unconditional `create_all`: it writes no version row, so any table it makes
+  is one Alembic can never manage. Two ways that used to bite (both now
+  covered in `tests/integration/test_schema_ownership.py`) — an unmigrated
+  database opened by an app process first, and, subtler, a database stamped at
+  an *older* revision where `create_all` materialises exactly the tables the
+  next migration was going to add. The second is what actually produced
+  `relation "sage_approvals" already exists` at `afd4a495a7c7`.
 
 **Fabric / agent**
 - Enrollment tokens are **hex**, not `token_urlsafe` — a leading `-` was parsed
@@ -352,9 +372,10 @@ point at the gating list. That framing is explicitly out of scope.
 
 ## 9. Current state (as of v0.4, 2026-07)
 
-Done and validated: the four layers above. **492 tests pass (~4 min;
-~2 min 50 s with `-m "not slow"`, which drops the two warp-metric
-cross-backend comparisons).** The full
+Done and validated: the four layers above. **498 tests pass (~4 min 5 s) with
+`FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL; without one, 493 pass and
+the five `postgres`-marked schema-ownership tests skip. `-m "not slow"` drops
+the two warp-metric cross-backend comparisons (~2 min 50 s).** The full
 stack runs in Docker; the agent installer works end-to-end on Linux (verified
 live) and, as of 2026-07-26, on physical Windows hardware too (F-10 closed):
 the first run found the Scheduled Task daemonization step silently failing

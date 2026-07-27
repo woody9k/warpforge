@@ -395,10 +395,27 @@ alembic current            # what this database is at
 alembic heads              # what the code expects
 ```
 
-`create_all` also runs for dev convenience, which means a model edited without
-a matching migration works locally and drifts on PostgreSQL (limitations #11).
-If `alembic current` and `alembic heads` disagree, fix that before debugging
-anything else.
+`create_all` also runs for dev convenience, but **on SQLite only** — a model
+edited without a matching migration works locally and drifts on PostgreSQL
+(limitations #11). If `alembic current` and `alembic heads` disagree, fix that
+before debugging anything else.
+
+Against PostgreSQL the application creates no schema at all. Start it on a
+database Alembic has never touched and it refuses, loudly:
+
+```
+apps.coordinator.store.UnmanagedSchemaError: postgresql database
+postgresql+psycopg2://forge:***@postgres:5432/forge has no schema.
+Run 'alembic upgrade head' before starting the application ...
+```
+
+`/api/v1/health` reports `"status": "degraded"` with `"database": false` and
+the same message in `database_error`. The fix is to run the migration — do not
+work around it by letting a process create the tables. A schema created that
+way carries no `alembic_version` row, and Alembic can then never migrate it:
+the next `alembic upgrade head` dies on the first table that already exists
+and leaves the version stranded mid-chain. Compose does this for you in the
+`migrate` service; a hand-rolled deployment must do it itself.
 
 ### 5.2 Enrolling a worker
 
