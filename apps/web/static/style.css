@@ -64,6 +64,11 @@ code { background: var(--card); padding: 0 0.3em; border-radius: 3px; }
   overflow-x: auto; user-select: all;
 }
 
+/* ------------------------------------- Experiments: one section per type */
+.xsection { margin: 0 0 2.5rem; }
+.xsection + .xsection { border-top: 3px double var(--line); padding-top: 1.2rem; }
+.xsection > h2 { margin-bottom: 0.2rem; }
+
 /* ------------------------------------------------------ SAGE sub-views */
 .subnav { display: flex; gap: 0.3rem; flex-wrap: wrap; margin: 0.4rem 0 0.6rem; }
 .subnav button {
