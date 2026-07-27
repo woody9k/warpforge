@@ -375,7 +375,7 @@ review, or reconcile.
 |---|---|---|
 | `warp_forge.metrics.list` \| `.get` | `list_metrics` \| `get_metric` | available |
 | `warp_forge.experiments.get` \| `.results` \| `.validations` \| `.compare` | matching read tools | available |
-| `warp_forge.experiments.create` | `submit_geometry_experiment` | available (reserve-first; metric allowlist by content hash, fails closed). Accepts `metric_hash` or `metric_name`, `parameters`/`parameter_values`, optional `grid`, `energy_conditions`, `seed`, `experiment_id`. The tool's own MCP *description* still says "not wired" — stale text, tracked in limitations S1c |
+| `warp_forge.experiments.create` | `submit_geometry_experiment` | available (reserve-first; metric allowlist by content hash, fails closed). Accepts `metric_hash` (required) and optional `parameters`, `grid`, `energy_conditions`, `seed`. The experiment id is reserved by the adapter, not named by the caller; the underlying tool also accepts `metric_name`, which this surface deliberately does not expose |
 | `warp_forge.matter.configurations.mutate` \| `.simulate` | `mutate_matter_configuration` \| `submit_matter_analysis` | available (reserve-first) |
 | `warp_forge.matter.configurations.create` | `create_matter_configuration` | **fails loud** (not wired) |
 | `warp_forge.workers.capabilities` | `list_worker_capabilities` | available |

@@ -441,7 +441,8 @@ def test_geometry_submission_is_wired_and_fails_closed(env):
     with pytest.raises(McpToolError) as exc:
         server.dispatch_tool("warp_forge.experiments.create",
                              {"program_id": program["id"],
-                              "metric_hash": minkowski["hash"]})
+                              "metric_hash": minkowski["hash"],
+                              "idempotency_key": "mcp-geometry-1"})
     assert "not allowlisted" in str(exc.value)
     row = {r["tool"]: r for r in _tool_calls(client, program["id"])}
     assert row["submit_geometry_experiment"]["detail"]["outcome"] == "error"

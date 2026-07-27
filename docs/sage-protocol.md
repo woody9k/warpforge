@@ -46,10 +46,10 @@ Rules a client must expect:
   registry tools this phase has not wired; they error with "not available in
   this phase" and leave an audit row with outcome `unavailable`. Nothing is
   stubbed. `experiments.create` **is** wired now (S-4 remainder): it takes the
-  `metric_hash` and `parameters` this surface declares, enforces the program's
-  metric allowlist fail-closed, and runs the real pipeline. Its MCP tool
-  *description* still carries the old "NOT AVAILABLE in this phase" text —
-  stale prose over working code, tracked in limitations S1c.
+  `metric_hash`, `parameters`, `grid`, `energy_conditions`, and `seed` this
+  surface declares, enforces the program's metric allowlist fail-closed, and
+  runs the real pipeline. It is a write, so it reserves the experiment id
+  first and requires an `idempotency_key` like the matter writes.
 - **Errors carry the same detail as REST.** A policy denial surfaces as a tool
   error whose payload is the full auditable decision (the 403 body).
 - **Resources** (`warpforge://metrics/{name}`, `…/experiments/{id}`,
