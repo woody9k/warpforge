@@ -387,10 +387,10 @@ point at the gating list. That framing is explicitly out of scope.
 
 ## 9. Current state (as of v0.4, 2026-07)
 
-Done and validated: the four layers above. **498 tests pass (~4 min 5 s) with
-`FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL; without one, 493 pass and
-the five `postgres`-marked schema-ownership tests skip. `-m "not slow"` drops
-the two warp-metric cross-backend comparisons (~2 min 50 s).** The full
+Done and validated: the four layers above. **509 tests pass (~4 min 5 s) with
+`FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL; without one, 504 pass and
+the five `postgres`-marked schema-ownership tests skip. `-m "not slow"` selects
+507, ~2 min 50 s, and drops the two warp-metric cross-backend comparisons.** The full
 stack runs in Docker; the agent installer works end-to-end on Linux (verified
 live) and, as of 2026-07-26, on physical Windows hardware too (F-10 closed):
 the first run found the Scheduled Task daemonization step silently failing
@@ -411,6 +411,10 @@ hover readout). `docs/screenshots/` was regenerated to match. All UI changes
 were verified as real click-throughs over CDP against the running eager
 stack, including driving the full SAGE §21 loop through the browser.
 
+Same session closed two SAGE/experiment footguns on main: the mock designer now
+adopts the program allowlist (#44), and bundled metrics ship per-metric default
+grids from YAML (#43).
+
 **Known open threads, as of 2026-07-27** — read these before assuming
 something is broken:
 
@@ -429,16 +433,6 @@ something is broken:
   network service — no compose entry, and `mcp` is deliberately absent from
   the image. Someone wanting it runs `python -m apps.mcp.server` locally and
   points their own MCP client at it.
-- **A SAGE run on an unscripted default stack stops at the design step**
-  (`ToolExecutionError: plan step 'baseline' has no configuration_id`): the
-  canned mock designer emits a placeholder the plan validator rejects; the
-  demo/tests only pass because they script the designer via
-  `FORGE_SAGE_MOCK_SCRIPT`. Fix in progress in a separate session
-  (2026-07-27) — check whether it landed before working around it.
-- **The experiment builder's default grid is metric-agnostic** (every varying
-  coordinate defaults to `-2:2`), which hands schwarzschild a negative radius
-  range and makes its energy-condition sampling report *inconclusive*. Fix
-  (per-metric default grids) in progress in a separate session (2026-07-27).
 
 What's next lives in **`docs/backlog.md`**: the B-series (platform: numerical
 Gate 3, EM path, independent solver B-2 for the *matter* path (the geometry
