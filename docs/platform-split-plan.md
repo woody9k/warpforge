@@ -503,38 +503,32 @@ removal (shims + deprecation warnings in between).
 
 ---
 
-## 9. Open decisions (documented ambiguity — needs your call)
+## 9. Decisions (confirmed 2026-07-27)
 
-- **D1 — Distribution naming.** Proposal: platform dist `forge-platform`,
-  SDK `forge-sdk`, experiments `forge-experiments`; the `metric-forge` dist
-  name and "Metric Forge" UI header historically mean the geometry product —
-  CLAUDE.md says don't "fix" naming, but two repos can't share one dist name.
-  Recommendation: platform repo takes new names; geometry plugin inherits the
-  Metric Forge display name in the UI.
-- **D2 — Repo mechanics.** Keep this repo as the platform repo (preserving
-  history, CI runner, issues); extract experiments via `git filter-repo` so
-  moved files keep blame. Alternative (fresh platform repo) rejected: loses
-  history where most of it lives.
-- **D3 — Restricted parser location.** Recommendation: `forge_sdk.expressions`
-  (already shared by two domains; it is a security boundary and belongs under
-  platform review). Alternative: experiments `shared/` per the
-  leave-it-until-proven rule — but the proof (two consumers) already exists.
-- **D4 — `forge_scoring` split.** Recommendation: principle (full score
-  vectors, Pareto, scoring never gates validation) stays core as
-  storage/contract; the warp scoring function and weights move to geometry.
-  Alternative: move the whole package and let core grow a scoring contract
-  when a second domain needs one.
-- **D5 — SAGE program/hypothesis ownership.** Target architecture says
-  investigations are Forge state that SAGE operates on. Today they live in
-  SAGE-named tables. Proposal: keep tables and names (no rename churn); move
-  their *service* ownership under Forge-core services with SAGE as a client,
-  and record the mapping in `canonical-model.md`. Full renames deferred
-  indefinitely unless a concrete need arises (S-9 versioned-entity history
-  may be that moment).
-- **D6 — Celery worker apps.** `worker_symbolic`/`worker_numerical` are core
-  infra whose *task implementations* are geometry. Proposal: workers become
-  generic task executors; geometry registers task types. Alternative: leave
-  the legacy queue path frozen and route new work through fabric only.
+All six resolved with the owner; these are now plan commitments.
+
+- **D1 — Distribution naming: RESOLVED.** Platform dists `forge-platform` +
+  `forge-sdk`; experiments dist `forge-experiments`. The "Metric Forge"
+  display name is inherited by the geometry plugin's UI contribution.
+- **D2 — Repo mechanics: RESOLVED.** This repo stays the platform repo
+  (history, CI runner, issues); experiments extracted via `git filter-repo`
+  so moved files keep blame.
+- **D3 — Restricted parser: RESOLVED.** Moves to `forge_sdk.expressions`
+  under platform review; both domains consume it from the SDK.
+- **D4 — Scoring: RESOLVED, generalized.** Each experiment plugin defines its
+  own weights and measures of success or failure; the platform does not own
+  any scoring semantics. Core keeps only the storage contract and invariants
+  (full score vectors, Pareto not scalar fitness, scoring never gates
+  validation) and may *apply* rules a plugin brings — declared via the
+  manifest — without interpreting them. The warp scoring function and weights
+  move to the geometry plugin as the first instance of that pattern.
+- **D5 — Program/hypothesis ownership: RESOLVED.** No renames; tables and
+  entity names stay. Service ownership moves under Forge core with SAGE as a
+  client; mapping recorded in `canonical-model.md`. Renaming revisited only
+  if S-9 forces a schema change anyway.
+- **D6 — Celery workers: RESOLVED.** `worker_symbolic`/`worker_numerical`
+  become generic task executors; plugins register task types.
+  `/api/v1/experiments` behavior unchanged.
 - **N/A noted:** the brief's radar/RF/antenna/Vision items have no
   corresponding code in this repository; nothing was classified for them.
 
