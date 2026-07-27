@@ -155,6 +155,13 @@ async def heartbeat(request: Request, body: dict) -> dict:
     host.agent_version = body.get("agent_version", host.agent_version)
     if body.get("resources"):
         host.inventory["live"] = body["resources"]
+    # A host that is calling home is not offline.  The miss-heartbeat path
+    # can mark READY → SUSPECT → OFFLINE while the single-threaded agent is
+    # busy executing a job (no heartbeats mid-run); when it resumes we must
+    # put it back on the schedulable path.  OFFLINE → READY is not a legal
+    # direct transition — step through SUSPECT.
+    if host.state == WorkerHostState.OFFLINE:
+        host.state = transition(host.state, WorkerHostState.SUSPECT)
     if host.state == WorkerHostState.SUSPECT:
         host.state = transition(host.state, WorkerHostState.READY)
     store.save_worker_host(host)

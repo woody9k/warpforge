@@ -176,20 +176,46 @@ def test_base_url_trailing_slash_does_not_double(gateway, monkeypatch):
 
 def test_missing_base_url_fails_loud(gateway, monkeypatch):
     monkeypatch.delenv("FORGE_SAGE_LOCAL_BASE_URL")
-    with pytest.raises(gateway.GatewayError,
-                       match="FORGE_SAGE_LOCAL_BASE_URL"):
+    with pytest.raises(gateway.GatewayError, match="base URL"):
         gateway.LocalOpenAIProvider()
 
 
 def test_missing_model_fails_loud(gateway, monkeypatch):
     monkeypatch.delenv("FORGE_SAGE_LOCAL_MODEL")
-    with pytest.raises(gateway.GatewayError, match="FORGE_SAGE_LOCAL_MODEL"):
+    with pytest.raises(gateway.GatewayError, match="model id"):
         gateway.LocalOpenAIProvider()
 
 
 def test_model_may_come_from_the_provider_spec(gateway, monkeypatch):
     monkeypatch.delenv("FORGE_SAGE_LOCAL_MODEL")
     assert gateway.get_provider("local:mistral-small").model == "mistral-small"
+
+
+def test_base_url_and_model_may_come_from_the_admin_store(gateway, monkeypatch):
+    """The Admin → Providers panel is useless for local if only env works."""
+    monkeypatch.delenv("FORGE_SAGE_LOCAL_BASE_URL", raising=False)
+    monkeypatch.delenv("FORGE_SAGE_LOCAL_MODEL", raising=False)
+    monkeypatch.delenv("FORGE_SAGE_LOCAL_API_KEY", raising=False)
+    monkeypatch.setattr(gateway, "stored_provider_settings",
+                        lambda name: {"base_url": BASE_URL,
+                                      "model": "store-model"} if name == "local"
+                        else {})
+    monkeypatch.setattr(gateway, "stored_provider_credential",
+                        lambda name: None)
+    provider = gateway.LocalOpenAIProvider()
+    assert provider.base_url == BASE_URL
+    assert provider.model == "store-model"
+
+
+def test_env_base_url_wins_over_the_admin_store(gateway, monkeypatch):
+    monkeypatch.setenv("FORGE_SAGE_LOCAL_BASE_URL", BASE_URL)
+    monkeypatch.setenv("FORGE_SAGE_LOCAL_MODEL", "env-model")
+    monkeypatch.setattr(gateway, "stored_provider_settings",
+                        lambda name: {"base_url": "http://store.example/v1",
+                                      "model": "store-model"})
+    provider = gateway.LocalOpenAIProvider()
+    assert provider.base_url == BASE_URL
+    assert provider.model == "env-model"
 
 
 def test_non_http_base_url_fails_loud(gateway, monkeypatch):

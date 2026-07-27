@@ -308,19 +308,64 @@ app.include_router(sage_admin_router)
 
 
 from contextlib import asynccontextmanager  # noqa: E402
+import asyncio  # noqa: E402
+
+
+#: How often the API process offers pending fabric jobs and sweeps silent
+#: hosts.  Matches the agent heartbeat cadence so a recovered host is
+#: offered work within one interval.  Disabled under FORGE_EAGER (tests /
+#: no-broker) and when FORGE_DISABLE_FABRIC_SWEEP=1.
+FABRIC_SWEEP_INTERVAL_S = float(os.environ.get("FORGE_FABRIC_SWEEP_S", "15"))
+
+
+async def _fabric_sweep_loop() -> None:
+    """Background: missed-heartbeat sweep + pending-job dispatch.
+
+    Exists so fabric jobs make progress without a human hitting the Admin
+    "Run scheduler sweep" button after every POST /jobs.  Job create also
+    dispatches immediately; this loop covers the recovery path (host came
+    back online after a job was already pending).
+    """
+    from apps.coordinator import fabric_runtime as rt
+    while True:
+        try:
+            await asyncio.to_thread(rt.process_missed_heartbeats)
+            await asyncio.to_thread(rt.dispatch_pending_jobs)
+        except Exception:  # pragma: no cover — never take the API down
+            log.exception("fabric sweep failed")
+        await asyncio.sleep(FABRIC_SWEEP_INTERVAL_S)
 
 
 @asynccontextmanager
 async def _lifespan(app):
-    """The coordinator host is a WorkerHost like any other (design §8).
-    Registration is idempotent; failure is loud but must not block the API."""
+    """Register the coordinator host and start the fabric scheduling sweep.
+
+    Local-host registration is idempotent; failure is loud but must not
+    block the API.  The sweep task is skipped in eager/test mode so unit
+    tests stay deterministic (they call dispatch explicitly).
+    """
     if os.environ.get("FORGE_DISABLE_LOCAL_WORKER") != "1":
         try:
             from apps.coordinator.fabric_runtime import register_local_host
             register_local_host()
         except Exception:  # pragma: no cover
             log.exception("local worker registration failed")
-    yield
+
+    sweep_task = None
+    eager = os.environ.get("FORGE_EAGER") == "1"
+    disabled = os.environ.get("FORGE_DISABLE_FABRIC_SWEEP") == "1"
+    if not eager and not disabled:
+        sweep_task = asyncio.create_task(_fabric_sweep_loop(),
+                                         name="fabric-sweep")
+    try:
+        yield
+    finally:
+        if sweep_task is not None:
+            sweep_task.cancel()
+            try:
+                await sweep_task
+            except asyncio.CancelledError:
+                pass
 
 
 app.router.lifespan_context = _lifespan

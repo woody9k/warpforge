@@ -234,6 +234,50 @@ def test_short_credentials_are_left_alone(env):
     """Substituting a sub-8-character value corrupts unrelated error text far
     more often than it protects anything (e.g. the `ollama` placeholder)."""
     client, _ = env
-    _put(client, provider="local", secret="ollama", enabled=True)
+    _put(client, provider="local", secret="ollama",
+         base_url="http://localhost:11434/v1", model="llama3.1:8b",
+         enabled=True)
     from apps.coordinator import sage_gateway
     assert sage_gateway.redact_secrets("model ollama failed") == "model ollama failed"
+
+
+def test_local_provider_constructs_from_admin_store_without_env(env, monkeypatch):
+    """Regression: Admin → Providers saved base_url/model but LocalOpenAIProvider
+    only read FORGE_SAGE_LOCAL_* env vars, so Test always failed in Docker."""
+    client, _ = env
+    monkeypatch.delenv("FORGE_SAGE_LOCAL_BASE_URL", raising=False)
+    monkeypatch.delenv("FORGE_SAGE_LOCAL_MODEL", raising=False)
+    monkeypatch.delenv("FORGE_SAGE_LOCAL_API_KEY", raising=False)
+    r = _put(client, provider="local",
+             base_url="http://192.168.99.173:1234/v1",
+             model="meta-llama-3.1-8b-instruct", enabled=True,
+             updated_by="ada")
+    assert r.status_code == 200, r.text
+
+    from apps.coordinator import sage_gateway
+    sage_gateway.reset_provider_cache()
+    p = sage_gateway.get_provider("local", fresh=True)
+    assert p.base_url == "http://192.168.99.173:1234/v1"
+    assert p.model == "meta-llama-3.1-8b-instruct"
+
+
+def test_local_provider_refuses_enable_without_model_and_base_url(env):
+    client, _ = env
+    r = _put(client, provider="local", enabled=True, updated_by="ada")
+    assert r.status_code == 422
+    assert "model" in r.json()["detail"] and "base_url" in r.json()["detail"]
+
+
+def test_disabled_local_provider_test_explains_itself(env, monkeypatch):
+    client, _ = env
+    monkeypatch.delenv("FORGE_SAGE_LOCAL_BASE_URL", raising=False)
+    monkeypatch.delenv("FORGE_SAGE_LOCAL_MODEL", raising=False)
+    # Save disabled (allowed without model/base when not enabling).
+    r = _put(client, provider="local",
+             base_url="http://192.168.99.173:1234/v1",
+             model="meta-llama-3.1-8b-instruct", enabled=False,
+             updated_by="ada")
+    assert r.status_code == 200
+    out = client.post("/api/v1/sage-admin/providers/local/test").json()
+    assert out["ok"] is False
+    assert "disabled" in out["error"]

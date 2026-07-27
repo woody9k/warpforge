@@ -517,12 +517,16 @@ curl -X POST localhost:8000/api/v1/scheduler/dispatch
 
 One scheduling pass plus the heartbeat-timeout sweep (silent hosts → `suspect`,
 expired leases released, attempts recorded `lease_expired`, jobs retried
-elsewhere per policy).
+elsewhere per policy). Hosts with an active lease are skipped by the
+timeout sweep — the agent is single-threaded and cannot heartbeat while
+executing.
 
-**This is not automatic.** There is no Celery beat schedule and no background
-task in the API process; the endpoint runs only when something calls it — the
-*dispatch* button in the Admin → Workers view, or you. If you rely on fabric jobs
-making progress unattended, drive this from cron or a systemd timer.
+**Automatic paths.** `POST /api/v1/jobs` runs a scheduling pass immediately
+on create. The API process also runs a background sweep every
+`FORGE_FABRIC_SWEEP_S` seconds (default 15; disabled under `FORGE_EAGER=1`
+or `FORGE_DISABLE_FABRIC_SWEEP=1`). A host that resumes heartbeating after
+being marked `offline` is returned to `ready` automatically. The Admin →
+Workers *dispatch* button remains for an on-demand sweep.
 
 ### 5.7 Where the audit trails live
 
@@ -555,7 +559,7 @@ externally witnessed (limitations S2).
 | agents authenticate fine, then fail after a redeploy | `FORGE_DATA_DIR` was not persisted, so the CA changed | §3.3 — restore the CA key, or re-enroll every host |
 | `timestamp outside window` / auth failures on the agent API | clock skew beyond the ±120 s signature window | run NTP everywhere; persistent `clock_skew_estimate_s` warnings in heartbeats are the early sign |
 | a host goes `suspect` and its work is retried elsewhere | 3 missed heartbeats (15 s each) | expected behaviour; the returning host must re-heartbeat and re-validate expired capabilities |
-| fabric jobs sit `pending` forever | no dispatch pass is running (§5.6), or no host has a **ready**, unexpired capability matching the job | call `POST /api/v1/scheduler/dispatch`; check `GET /api/v1/workers/fleet` → `capabilities_ready` |
+| fabric jobs sit `pending` forever | no ready host matching the job (F-14: default compose has the coordinator stuck at `validating`), or the background sweep / create-time dispatch found nobody eligible | check `GET /api/v1/workers/fleet` → `capabilities_ready`; enroll an agent; call `POST /api/v1/scheduler/dispatch` to force a pass; confirm host state is `ready` not `offline` |
 | an attempt ends `quarantined_artifacts` | coordinator-side checksum or known-answer re-verification failed — a worker's result is evidence, never verdict | treat as an integrity incident; inspect the staged artifacts and the host's events |
 | `database is locked` | SQLite under multi-process write pressure | move to PostgreSQL (limitations #10/S1d) |
 | non-finite floats rejected by PostgreSQL JSON columns | NaN/Inf reached a persisted model | the store has a transport guard, but the real fix is upstream: keep non-finite values out of the model and label the result C0/failed |

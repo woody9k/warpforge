@@ -187,7 +187,14 @@ def dispatch_pending_jobs() -> list[dict]:
 # --------------------------------------------------------------- heartbeats
 
 def process_missed_heartbeats() -> list[str]:
-    """Mark silent hosts suspect/offline and expire their leases."""
+    """Mark silent hosts suspect/offline and expire their leases.
+
+    Hosts with an accepted/active/renewing lease are skipped: the agent loop
+    is single-threaded and does not heartbeat while executing a job, so
+    silence during an active lease is expected work, not a dead worker.
+    Marking those hosts offline was a live footgun — a scheduling sweep
+    mid-job would expire the lease and re-queue the work.
+    """
     now = utcnow()
     actions = []
     for payload in store.list_worker_hosts():
@@ -196,6 +203,10 @@ def process_missed_heartbeats() -> list[str]:
                               WorkerHostState.SUSPECT):
             continue
         if host.last_heartbeat is None:
+            continue
+        # Active work ⇒ silence is expected; do not demote.
+        if any(lp["status"] in ("accepted", "active", "renewing")
+               for lp in store.open_leases(host.id)):
             continue
         silent_s = (now - host.last_heartbeat).total_seconds()
         if silent_s > MISSED_HEARTBEATS_SUSPECT * HEARTBEAT_INTERVAL_S \
@@ -309,7 +320,13 @@ def apply_selftest_evidence(host: WorkerHost, capability_name: str,
           {"capability": capability_name, "problems": problems},
           severity="info" if ok else "warning")
 
-    # host becomes ready when any capability is ready
+    # Host becomes ready when any capability is ready.  Agent restart always
+    # re-runs self-tests; recover OFFLINE → VALIDATING first so a host that
+    # was marked dead during a long job (or a coordinator rebuild) comes
+    # back online without a human re-approving it.
+    if ok and host.state == WorkerHostState.OFFLINE:
+        host.state = transition(host.state, WorkerHostState.VALIDATING)
+        store.save_worker_host(host)
     if ok and host.state == WorkerHostState.VALIDATING:
         host.state = transition(host.state, WorkerHostState.READY)
         store.save_worker_host(host)

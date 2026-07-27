@@ -252,19 +252,22 @@
       <form id="sg-provider-form">
         <label>Provider <select id="pv-provider"></select></label>
         <label>Model <input id="pv-model" type="text" size="22"
-          placeholder="provider-specific id"></label>
+          placeholder="e.g. meta-llama-3.1-8b-instruct"></label>
         <label>Base URL <input id="pv-base" type="text" size="26"
-          placeholder="local providers only, e.g. http://localhost:11434/v1"></label>
+          placeholder="http://host:1234/v1  (must include /v1)"></label>
         <label>API key <input id="pv-secret" type="password" size="26"
-          autocomplete="off" placeholder="leave blank to keep the stored key"></label>
+          autocomplete="off" placeholder="optional for local; leave blank if none"></label>
         <label><input id="pv-enabled" type="checkbox" checked> enabled</label>
         <button type="submit">Save</button>
         <span id="pv-status" class="viz-meta"></span>
       </form>
-      <p class="viz-meta">The key is write-only: it is encrypted before it is
-        stored and no endpoint ever returns it — the table shows only the last
-        four characters and a fingerprint. Leaving the field blank keeps the
-        stored key; clearing it requires the <em>clear key</em> action.</p>
+      <p class="viz-meta">For <code>local</code>, both model and base URL are
+        required (include the <code>/v1</code> prefix — LM Studio listens at
+        <code>http://&lt;host&gt;:1234/v1</code>). The key is write-only: it is
+        encrypted before it is stored and no endpoint ever returns it — the
+        table shows only the last four characters and a fingerprint. Leaving
+        the field blank keeps the stored key; clearing it requires the
+        <em>clear key</em> action.</p>
     </div>
   </section>
 </main>

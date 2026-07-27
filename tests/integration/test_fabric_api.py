@@ -104,8 +104,10 @@ def test_vertical_slice_remote_execution(env):
         "experiment": minkowski_payload(),
         "placement": {"strategy": "prefer_local"},
     }).json()
-    dispatched = client.post("/api/v1/scheduler/dispatch").json()
-    assert dispatched[0]["scheduled"] and dispatched[0]["worker"] == "forge-cpu-20"
+    # Create runs a scheduling pass immediately — no separate dispatch needed.
+    assert job["status"] == "scheduled"
+    detail = client.get(f"/api/v1/jobs/{job['id']}").json()
+    assert detail["attempts"] and detail["attempts"][0]["worker_host_id"] == wid
 
     agent.heartbeat()
     result = agent.poll_and_execute_once()
@@ -120,6 +122,102 @@ def test_vertical_slice_remote_execution(env):
     assert prov["validation_summary"]["failed"] == 0
     # bundle promoted into the experiment store, checksums verified upstream
     assert (tmp_path / "experiments" / prov["experiment_id"] / "manifest.json").exists()
+
+
+def test_create_job_stays_pending_without_ready_worker(env):
+    """Auto-dispatch on create must not invent capacity — F-14 still holds."""
+    client, _WorkerAgent, _tmp_path = env
+    job = client.post("/api/v1/jobs", json={
+        "experiment": minkowski_payload(),
+        "placement": {"strategy": "prefer_local"},
+    }).json()
+    assert job["status"] == "pending"
+
+
+def test_heartbeat_recovers_offline_host(env):
+    """A host calling home after being marked offline must become ready.
+
+    Observed live 2026-07-27: process_missed_heartbeats pushed a working
+    agent to offline (silence during job execution); subsequent heartbeats
+    only healed SUSPECT→READY, so OFFLINE hosts with live heartbeats stayed
+    unschedulable forever — and self-tests on restart only promoted
+    VALIDATING→READY, never OFFLINE.
+    """
+    client, WorkerAgent, tmp_path = env
+    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
+    from apps.coordinator import store
+    from forge_fabric.entities import WorkerHost, WorkerHostState
+    from forge_fabric.statemachine import transition
+
+    host = WorkerHost.model_validate(store.load_worker_host(wid))
+    host.state = transition(host.state, WorkerHostState.SUSPECT)
+    host.state = transition(host.state, WorkerHostState.OFFLINE)
+    store.save_worker_host(host)
+    assert client.get(f"/api/v1/workers/{wid}").json()["state"] == "offline"
+
+    agent.heartbeat()
+    assert client.get(f"/api/v1/workers/{wid}").json()["state"] == "ready"
+
+    # And a pending job created now must land on it without a manual sweep.
+    job = client.post("/api/v1/jobs", json={
+        "experiment": minkowski_payload(),
+        "placement": {"strategy": "specific_host", "host_id": wid,
+                      "fallback": None},
+    }).json()
+    assert job["status"] == "scheduled"
+
+
+def test_selftest_recovers_offline_host(env):
+    """Agent restart re-runs self-tests; that path must also leave OFFLINE."""
+    client, WorkerAgent, tmp_path = env
+    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
+    from apps.coordinator import store
+    from forge_fabric.entities import WorkerHost, WorkerHostState
+    from forge_fabric.statemachine import transition
+
+    host = WorkerHost.model_validate(store.load_worker_host(wid))
+    host.state = transition(host.state, WorkerHostState.SUSPECT)
+    host.state = transition(host.state, WorkerHostState.OFFLINE)
+    store.save_worker_host(host)
+
+    states = agent.run_selftests()
+    assert set(states.values()) == {"ready"}
+    assert client.get(f"/api/v1/workers/{wid}").json()["state"] == "ready"
+
+
+def test_missed_heartbeat_skips_hosts_with_active_leases(env):
+    """Silence during an active lease is work in progress, not a dead host."""
+    client, WorkerAgent, tmp_path = env
+    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
+    job = client.post("/api/v1/jobs", json={
+        "experiment": minkowski_payload(),
+        "placement": {"strategy": "specific_host", "host_id": wid,
+                      "fallback": None},
+    }).json()
+    assert job["status"] == "scheduled"
+    agent.heartbeat()
+    # Accept without completing — lease stays active.
+    offers = agent._call("GET", "/api/v1/agents/offers")
+    assert offers
+    lease_id = offers[0]["lease"]["id"]
+    agent._call("POST", f"/api/v1/agents/leases/{lease_id}/accept", {})
+
+    from apps.coordinator import fabric_runtime as rt, store
+    from datetime import timedelta
+    from forge_domain.entities import utcnow
+    from forge_fabric.entities import WorkerHost
+
+    # Pretend the last heartbeat was long ago (would demote without the skip).
+    host = WorkerHost.model_validate(store.load_worker_host(wid))
+    host.last_heartbeat = utcnow() - timedelta(seconds=600)
+    store.save_worker_host(host)
+
+    actions = rt.process_missed_heartbeats()
+    # Host must still be ready — not suspect/offline — and lease still active.
+    assert client.get(f"/api/v1/workers/{wid}").json()["state"] == "ready"
+    assert not any("suspect" in a or "offline" in a for a in actions)
+    leases = store.open_leases(wid)
+    assert any(l["status"] == "active" for l in leases)
 
 
 def test_worker_lifecycle_actions(env):
