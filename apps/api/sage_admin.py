@@ -265,6 +265,9 @@ def put_provider_config(provider: str, body: ProviderConfigRequest) -> dict:
     """Create or update one provider's configuration.
 
     Returns the redacted view — never the secret that was just supplied.
+    Local providers need a base URL and a model id to construct; refuse to
+    enable one without both so Test fails for a clear reason rather than a
+    missing-env message that ignores what the UI just saved.
     """
     from apps.coordinator import sage_gateway, sage_secrets
 
@@ -276,6 +279,24 @@ def put_provider_config(provider: str, body: ProviderConfigRequest) -> dict:
         raise HTTPException(
             422, "the mock provider takes no credential; storing one would "
                  "imply the deterministic CI path depends on a secret")
+    if provider == "local" and body.enabled is not False:
+        existing = next((c for c in store.list_provider_configs()
+                         if c["provider"] == "local"), None)
+        model = body.model if body.model is not None else (
+            existing or {}).get("model")
+        base = body.base_url if body.base_url is not None else (
+            existing or {}).get("base_url")
+        model = (model or "").strip() or None
+        base = (base or "").strip() or None
+        missing = [n for n, v in (("model", model), ("base_url", base))
+                   if not v]
+        if missing:
+            raise HTTPException(
+                422,
+                f"provider 'local' needs {', '.join(missing)} before it can "
+                "be enabled (OpenAI-compatible base URL including /v1, and a "
+                "server-specific model id such as "
+                "'meta-llama-3.1-8b-instruct')")
     try:
         return store.save_provider_config(
             provider=provider, model=body.model, base_url=body.base_url,
@@ -297,13 +318,23 @@ def delete_provider_config_endpoint(provider: str) -> dict:
 def test_provider(provider: str) -> dict:
     """Construct the provider with its stored config and report the outcome.
 
-    Construction is where a missing SDK, an unreadable key, or an unreachable
-    base URL surfaces — so this answers "will SAGE actually run?" without
-    spending a model call or writing a ModelRun. Failures are returned as a
-    structured result rather than raised, and are scrubbed of credential
-    values before they leave the process.
+    Construction is where a missing SDK, an unreadable key, or an incomplete
+    config surfaces.  For the ``local`` provider we also probe
+    ``GET {base_url}/models`` so an unreachable LM Studio / Ollama fails here
+    rather than looking "OK" (construction alone never opens a socket).
+    Failures are returned as a structured result rather than raised, and are
+    scrubbed of credential values before they leave the process.
     """
     from apps.coordinator import sage_gateway
+
+    # Surfacing a disabled-but-stored row beats a confusing "missing env"
+    # error when the UI has the values but the enabled flag is off.
+    stored = next((c for c in store.list_provider_configs()
+                   if c["provider"] == provider), None)
+    if stored is not None and not stored.get("enabled"):
+        return {"provider": provider, "ok": False,
+                "error": (f"provider {provider!r} is stored but disabled — "
+                          "enable it under Admin → Providers and save again")}
 
     try:
         p = sage_gateway.get_provider(provider, fresh=True)
@@ -311,6 +342,54 @@ def test_provider(provider: str) -> dict:
         return {"provider": provider, "ok": False,
                 "error": sage_gateway.redact_secrets(
                     f"{type(exc).__name__}: {exc}")}
+
+    if provider == "local":
+        try:
+            models = _probe_local_models(p)
+        except Exception as exc:
+            return {"provider": provider, "ok": False,
+                    "model": getattr(p, "model", None),
+                    "error": sage_gateway.redact_secrets(
+                        f"{type(exc).__name__}: {exc}")}
+        if p.model and models and p.model not in models:
+            return {"provider": provider, "ok": False,
+                    "model": p.model,
+                    "error": (f"configured model {p.model!r} is not among the "
+                              f"{len(models)} model(s) the server reported; "
+                              f"available: {sorted(models)[:12]}")}
+        return {"provider": provider, "ok": True,
+                "model": getattr(p, "model", None),
+                "model_version": getattr(p, "model_version", None),
+                "models_seen": len(models)}
+
     return {"provider": provider, "ok": True,
             "model": getattr(p, "model", None),
             "model_version": getattr(p, "model_version", None)}
+
+
+def _probe_local_models(provider) -> list[str]:
+    """GET {base_url}/models — cheap reachability check for OpenAI-compat."""
+    import httpx
+    url = f"{provider.base_url.rstrip('/')}/models"
+    headers = getattr(provider, "_headers", {}) or {}
+    try:
+        resp = httpx.get(url, headers=headers, timeout=10.0)
+    except httpx.HTTPError as exc:
+        raise RuntimeError(
+            f"cannot reach local model server at {provider.base_url} "
+            f"(is LM Studio / Ollama running and reachable from this host?): "
+            f"{type(exc).__name__}: {exc}") from exc
+    if resp.status_code >= 400:
+        raise RuntimeError(
+            f"local model server HTTP {resp.status_code} at {url}: "
+            f"{(resp.text or '')[:200]}")
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise RuntimeError(
+            f"local model server at {url} returned non-JSON") from exc
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, list):
+        return []
+    return [str(m.get("id")) for m in data
+            if isinstance(m, dict) and m.get("id")]

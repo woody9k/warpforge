@@ -774,40 +774,51 @@ class LocalOpenAIProvider:
                 "extra with: pip install 'metric-forge[service]'") from exc
         self._httpx = httpx
 
-        base_url = (os.environ.get(LOCAL_BASE_URL_ENV) or "").strip()
+        # Precedence: environment wins over the admin-UI store, same as the
+        # hosted provider.  The store exists so an operator can configure
+        # LM Studio / Ollama without restarting the process with new env vars.
+        stored = stored_provider_settings(self.name)
+        base_url = (os.environ.get(LOCAL_BASE_URL_ENV)
+                    or stored.get("base_url") or "").strip()
         if not base_url:
             raise GatewayError(
-                f"model provider 'local' requires {LOCAL_BASE_URL_ENV} to name "
-                "the OpenAI-compatible endpoint including its API prefix, e.g. "
-                "'http://localhost:11434/v1' (Ollama) or "
-                "'http://localhost:1234/v1' (LM Studio); there is deliberately "
-                "no default, because a guessed port would surface as a "
-                "confusing connection error instead of a configuration error")
+                f"model provider 'local' requires a base URL: set "
+                f"{LOCAL_BASE_URL_ENV}, or save one under Admin → Providers "
+                "(include the API prefix, e.g. "
+                "'http://192.168.99.173:1234/v1' for LM Studio or "
+                "'http://localhost:11434/v1' for Ollama); there is "
+                "deliberately no default, because a guessed port would "
+                "surface as a confusing connection error instead of a "
+                "configuration error")
         if not base_url.startswith(("http://", "https://")):
             raise GatewayError(
-                f"{LOCAL_BASE_URL_ENV}={base_url!r} is not an http(s) URL")
+                f"local provider base URL {base_url!r} is not an http(s) URL")
         self.base_url = base_url.rstrip("/")
         self.endpoint = f"{self.base_url}/chat/completions"
 
-        # Precedence mirrors the hosted provider: the spec's explicit model
-        # ("local:<model>", how a tier or quorum seat names it), then the env.
-        self.model = (model or os.environ.get(LOCAL_MODEL_ENV) or "").strip()
+        # Precedence: the spec's explicit model ("local:<model>"), then the
+        # env, then the admin-UI store.  No default — ids are server-specific.
+        self.model = (model or os.environ.get(LOCAL_MODEL_ENV)
+                      or stored.get("model") or "").strip()
         if not self.model:
             raise GatewayError(
                 f"model provider 'local' requires a model id: set "
-                f"{LOCAL_MODEL_ENV} or name it in the provider spec "
-                "('local:<model>'). There is no default because model ids are "
-                "server-specific (e.g. 'llama3.1:8b' on Ollama, a model repo "
-                "path on vLLM)")
+                f"{LOCAL_MODEL_ENV}, name it in the provider spec "
+                "('local:<model>'), or save one under Admin → Providers. "
+                "There is no default because model ids are server-specific "
+                "(e.g. 'meta-llama-3.1-8b-instruct' on LM Studio, "
+                "'llama3.1:8b' on Ollama)")
         self.model_version = self.model
 
-        # The credential is read once, held only as a header, and never logged,
-        # persisted, or placed in model context.  A short placeholder ("ollama")
-        # is not scrubbed by redact_secrets — by design: replacing 6-character
-        # strings would corrupt unrelated error text, and a value that short is
-        # a convention, not a secret.
+        # Credential: env wins; otherwise an optional stored key.  Most local
+        # servers ignore auth; a reverse proxy may require a real secret.
+        # A short placeholder ("ollama") is not scrubbed by redact_secrets —
+        # by design: replacing 6-character strings would corrupt unrelated
+        # error text, and a value that short is a convention, not a secret.
         self._headers = {"Content-Type": "application/json"}
         api_key = (os.environ.get(LOCAL_API_KEY_ENV) or "").strip()
+        if not api_key:
+            api_key = (stored_provider_credential(self.name) or "").strip()
         if api_key:
             self._headers["Authorization"] = f"Bearer {api_key}"
 
