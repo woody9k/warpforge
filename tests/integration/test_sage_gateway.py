@@ -58,6 +58,36 @@ def test_successful_run_persists_provenance_and_charges_budget(env):
     assert runs[0]["id"] == run.id and runs[0]["status"] == "succeeded"
 
 
+def test_canned_designer_adopts_allowlisted_configuration(env):
+    """The built-in canned designer cannot know a real configuration id, so
+    it must adopt the allowlists invoke_role places in the context — that is
+    what makes the default (unscripted) mock drive a materializable plan."""
+    store, gateway, _, _, _ = env
+    from forge_sage import Role
+    prog = _program()
+    store.save_program(prog)
+    context = {"hypothesis": "h", "observables": ["o"],
+               "allowed_matter_versions": ["cfg-abc123"],
+               "allowed_mutation_operators": ["alter_thickness"]}
+    run, _ = gateway.invoke_role(prog, Role.DESIGNER, context)
+    assert run.status.value == "succeeded"
+    steps = run.structured_output["steps"]
+    assert [s["configuration_id"] for s in steps] == ["cfg-abc123", "cfg-abc123"]
+    assert steps[1]["mutation_operator"] == "alter_thickness"
+
+
+def test_canned_designer_without_allowlist_stays_fail_closed(env):
+    store, gateway, _, _, _ = env
+    from forge_sage import Role
+    prog = _program()
+    store.save_program(prog)
+    run, _ = gateway.invoke_role(prog, Role.DESIGNER, {"hypothesis": "h"})
+    assert run.status.value == "succeeded"
+    # No allowlist in context: no id is invented; _materialize_plan will
+    # reject this plan at design time, which is the intended fail-closed path.
+    assert all(not s.get("configuration_id") for s in run.structured_output["steps"])
+
+
 def test_malformed_output_creates_failed_run(env, tmp_path, monkeypatch):
     store, gateway, _, _, _ = env
     from forge_sage import Role

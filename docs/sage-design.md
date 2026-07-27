@@ -92,7 +92,12 @@ and output", not "this is what the model was thinking".
 Three providers ship, selected by `FORGE_SAGE_PROVIDER`:
 
 - **`mock` (default)** — deterministic canned/scriptable outputs. It is the CI
-  spine: the entire vertical slice runs without keys or network.
+  spine: the entire vertical slice runs without keys or network. The canned
+  designer adapts to the calling program: it adopts the first entry of the
+  `allowed_matter_versions` / `allowed_mutation_operators` allowlists from
+  the prompt context, so a default (unscripted) stack drives a
+  materializable plan out of the box; with no allowlist it names no
+  configuration and plan materialization rejects it (fail closed).
 - **`anthropic`** — hosted, behind the same `ModelProvider` interface. The SDK
   is an optional dependency (`pip install 'metric-forge[llm]'`) imported
   inside the constructor, so the module imports fine without it. The role

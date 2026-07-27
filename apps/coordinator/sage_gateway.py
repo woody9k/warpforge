@@ -281,6 +281,10 @@ _CANNED: dict[str, dict] = {
     "designer": {
         "rationale": "Baseline plus one allowlisted mutation, identical "
                      "grids and validations for a controlled comparison.",
+        # "trusted-current" is a placeholder, replaced per request by
+        # :func:`_canned_for` with the program's first allowlisted
+        # configuration/operator; it survives only when no allowlist is in
+        # context, where plan materialization rejects it (fail closed).
         "steps": [
             {"kind": "baseline", "matter_version": "trusted-current",
              "parameters": {}},
@@ -311,6 +315,51 @@ _CANNED: dict[str, dict] = {
                   "negative_results": [], "open_questions": []},
     "manager": {"action": "continue", "reason": "within budget"},
 }
+
+
+def _prompt_context(prompt: str) -> dict:
+    """Best-effort parse of the fenced JSON context :func:`build_prompt` appends.
+
+    Anything unparseable yields ``{}`` and the canned output is served
+    untouched — the mock must never fail on a prompt shape it did not make.
+    """
+
+    _, _, tail = prompt.partition(CONTEXT_HEADER)
+    body = tail.strip()
+    if body.startswith("```json") and body.endswith("```"):
+        try:
+            return json.loads(body[len("```json"):-len("```")])
+        except ValueError:
+            pass
+    return {}
+
+
+def _canned_for(role: Role, prompt: str) -> dict:
+    """The built-in canned output for *role*, adapted to the caller's policy.
+
+    The canned designer plan cannot bake in a real configuration id, so it
+    adopts the ``allowed_matter_versions`` / ``allowed_mutation_operators``
+    allowlists the runtime places in the context: first entry of each, which
+    is deterministic for a given program (CI stability).  Without an allowlist
+    nothing is invented — the placeholder-free steps are then rejected by plan
+    materialization, the intended fail-closed path.
+    """
+
+    payload = _CANNED[role.value]
+    if role != Role.DESIGNER:
+        return payload
+    context = _prompt_context(prompt)
+    versions = context.get("allowed_matter_versions") or []
+    operators = context.get("allowed_mutation_operators") or []
+    if not versions:
+        return payload
+    payload = json.loads(json.dumps(payload))
+    for step in payload["steps"]:
+        step.pop("matter_version", None)
+        step["configuration_id"] = versions[0]
+        if step["kind"] == "mutation" and operators:
+            step["mutation_operator"] = operators[0]
+    return payload
 
 
 #: Model name a mock provider reports when the spec names none.
@@ -370,7 +419,8 @@ class MockProvider:
         if entry is not None and "raw" in entry:
             raw = entry["raw"]
         else:
-            payload = entry["output"] if entry is not None else _CANNED[role.value]
+            payload = (entry["output"] if entry is not None
+                       else _canned_for(role, prompt))
             raw = json.dumps(payload)
         return ProviderResponse(
             raw_text=raw, provider=self.name, model=self.model,
