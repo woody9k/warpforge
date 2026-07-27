@@ -31,8 +31,10 @@ agreement within declared tolerances.
   spec hash, source commit, image digest, dependency versions, seeds,
   artifact checksums) in a self-contained, exportable bundle.
 * Runs parameter studies through symbolic and numerical workers on a queue.
-* Serves a restrained browser UI: dashboard, metric library, experiment
-  builder, results explorer with an energy-density heatmap.
+* Serves a restrained browser UI (reorganized in v0.4 into
+  Home | Experiments | SAGE | Admin): metric library, experiment builder,
+  and a results view with a plain-language verdict and an instrumented
+  energy-density heatmap.
 
 ## Matter Forge (v0.2)
 
