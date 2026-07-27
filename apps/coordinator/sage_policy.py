@@ -120,6 +120,12 @@ def authorize(program: ResearchProgram, role: Role, tool_name: str) -> PolicyDec
 
     checks: dict[str, str] = {}
 
+    # 0. Plugin-contributed ToolSpecs sync into the registry when the
+    # process-wide plugin registry is built; every policy decision must see
+    # a current registry no matter which entry path got here first.
+    from apps.plugins.registry import get_registry
+    get_registry()
+
     # 1. Closed registry + role allowlist (server-side; prompt text is inert).
     try:
         spec: ToolSpec = get_tool(tool_name)
