@@ -217,10 +217,7 @@ S1c. **The autonomous *plan* still executes the matter path only.**
     analyses, so the autonomous loop never emits a geometry step on its own —
     the tool is reachable from the API/MCP tool surface, not from a plan.
     Multi-step campaigns, branching, and concurrent plans per program remain
-    S-series follow-ons behind the campaign gates. One stale artifact: the MCP
-    binding's `warp_forge.experiments.create` *description* still says "NOT
-    AVAILABLE in this phase" (`apps/mcp/tools_geometry.py`); the call works,
-    only the prose is wrong.
+    S-series follow-ons behind the campaign gates.
 S1d. **Concurrent duplicate keys no longer double-spend the model.** The
     ledger row now carries a claim — `state` (`reserved`/`completed`) plus a
     `holder`/`claimed_at` lease. A second request with the same key sees the

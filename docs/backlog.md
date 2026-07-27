@@ -179,9 +179,7 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
   ownership, every artifact checksum) before it can back a claim.
   **Remaining:** the runtime's `ExperimentPlan` shape is still
   baseline+mutation matter analyses, so the autonomous loop cannot yet *emit*
-  a geometry step (a geometry plan kind is the follow-on); the MCP binding's
-  description text for `warp_forge.experiments.create` still says "not wired"
-  and needs a one-line correction in `apps/mcp/tools_geometry.py`;
+  a geometry step (a geometry plan kind is the follow-on);
   independent-verification request flow (needs B-2/F-9).
 * **S-4b Level-2 claim promotion (repeat within tolerance)** — *shipped*:
   `apps/coordinator/sage_repeat.py` + `POST /api/v1/sage/claims/{id}/repeat`.
@@ -212,9 +210,8 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
   and a test drives the whole surface with every admin entry point
   booby-trapped. **Remaining:** never exercised against a real MCP client
   (see limitations S5); spec tools bound to unimplemented registry entries
-  (`experiments.create`, `matter.configurations.create`, `plans.create`,
-  `claims.create`, `critiques.create`, `run.pause`) fail loud until their
-  service impls land.
+  (`matter.configurations.create`, `plans.create`, `claims.create`,
+  `critiques.create`, `run.pause`) fail loud until their service impls land.
 * **S-6 Multi-model routing + quorum** — *shipped*: `packages/forge_sage/
   routing.py` (pure) + the routing/quorum path in `apps/coordinator/
   sage_gateway.py`. `ModelPolicy.local_roles`/`frontier_roles`/`quorum_roles`
