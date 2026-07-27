@@ -189,17 +189,17 @@ FORGE_EAGER=1 uvicorn apps.api.main:app --reload
 
 ## What it looks like
 
-Results Explorer with the reproduced Alcubierre negative-energy ring
-(validations with residuals and tolerances, energy-condition report,
-heatmap with full metadata):
+The Runs & Results view with the reproduced Alcubierre negative-energy ring
+(plain-language verdict, validations with residuals and tolerances,
+energy-condition report, instrumented heatmap with axes and colorbar):
 
-![Results Explorer](docs/screenshots/results.png)
+![Runs & Results](docs/screenshots/results.png)
 
-More: [dashboard](docs/screenshots/dashboard.png) ·
-[metric library](docs/screenshots/metrics.png) ·
+More: [home](docs/screenshots/home.png) ·
+[metric library](docs/screenshots/library.png) ·
 [experiment builder](docs/screenshots/builder.png) ·
-[Matter Forge](docs/screenshots/matter.png) ·
-[Worker Fabric](docs/screenshots/workers.png) ·
+[matter configurations](docs/screenshots/matter.png) ·
+[Admin → Workers](docs/screenshots/admin-workers.png) ·
 [SAGE research graph](docs/screenshots/sage-graph.png) ·
 [SAGE timeline](docs/screenshots/sage-timeline.png)
 
