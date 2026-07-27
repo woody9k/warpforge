@@ -44,13 +44,13 @@ def _http(fn: Callable[[], dict]) -> dict:
 
 
 def _read_metric(params: dict) -> dict:
-    from apps.api.main import get_metric  # noqa: PLC0415
+    from apps.api.geometry import get_metric  # noqa: PLC0415
 
     return _http(lambda: get_metric(params["name"]))
 
 
 def _read_experiment(params: dict) -> dict:
-    from apps.api.main import get_experiment  # noqa: PLC0415
+    from apps.api.geometry import get_experiment  # noqa: PLC0415
 
     return _http(lambda: get_experiment(params["id"]))
 
