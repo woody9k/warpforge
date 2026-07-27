@@ -64,6 +64,10 @@ code { background: var(--card); padding: 0 0.3em; border-radius: 3px; }
   overflow-x: auto; user-select: all;
 }
 
+/* clickable feed rows (Home) */
+tr.rowlink { cursor: pointer; }
+tr.rowlink:hover td { background: var(--card); }
+
 /* ------------------------------------- Experiments: one section per type */
 .xsection { margin: 0 0 2.5rem; }
 .xsection + .xsection { border-top: 3px double var(--line); padding-top: 1.2rem; }

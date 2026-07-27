@@ -107,19 +107,67 @@ window.addEventListener("hashchange", applyRoute);
 function statusCell(s) { return `<td class="status-${s}">${s}</td>`; }
 
 // -------------------------------------------------------------- dashboard
+/** Local wall-clock rendering of a persisted UTC timestamp (which arrives
+ *  with or without the Z suffix — sgTime normalises that). */
+const homeTime = (s) => {
+  const ms = sgTime(s);
+  return ms ? new Date(ms).toLocaleString() : "—";
+};
+
 async function loadDashboard() {
   const [health, workers, queueWorkers, exps] = await Promise.all([
     api("/health"), api("/workers"), api("/queue-workers"), api("/experiments?limit=15"),
   ]);
-  document.getElementById("health").textContent = JSON.stringify(health, null, 1);
-  const fleetLines = workers.map(w =>
-    `${w.display_name}  [${w.state}]  ${w.tags.join(",")}`);
-  const queueLines = queueWorkers.map(w => `celery:${w.kind}  ${w.id}`);
-  document.getElementById("workers").textContent =
-    [...fleetLines, ...queueLines].join("\n") || "no workers registered";
-  document.querySelector("#dash-experiments tbody").innerHTML = exps.map(e =>
-    `<tr><td><code>${e.id.slice(0, 12)}</code></td><td>${e.metric_name}</td>` +
-    statusCell(e.status) + `<td>${e.created_at}</td></tr>`).join("");
+
+  const checks = Object.entries(health.checks || {})
+    .map(([k, v]) => `${esc(k)} ${v ? "ok" : '<span class="status-failed">FAILING</span>'}`)
+    .join(" · ");
+  document.getElementById("health").innerHTML = `
+    <p>status <span class="status-${health.status === "ok" ? "passed" : "failed"}"
+       >${esc(health.status)}</span> · v${esc(health.version)}</p>
+    <p class="viz-meta">${checks}</p>
+    <p class="viz-meta">${health.eager_mode
+      ? "eager mode — experiments run synchronously in-process"
+      : "queue mode — experiments run on the worker fleet"}</p>`;
+
+  const sage = health.sage || {};
+  document.getElementById("home-sage").innerHTML = `
+    <p>provider <code>${esc(sage.provider || "—")}</code> ·
+       ${esc(sage.programs ?? 0)} program(s)</p>
+    <p>${sage.pending_approvals
+      ? `<a href="#sage"><b>${esc(sage.pending_approvals)} approval(s) waiting
+         for your decision</b></a>`
+      : `<span class="viz-meta">no approvals waiting</span>`}</p>`;
+
+  const fleetLines = workers.map(w => `<p>${esc(w.display_name)}
+      <span class="status-${w.state === "ready" ? "passed" : "inconclusive"}"
+      >[${esc(w.state)}]</span>
+      <span class="viz-meta">${esc(w.tags.join(", "))}</span></p>`).join("");
+  const queueLines = queueWorkers.map(w =>
+    `<p class="viz-meta">celery:${esc(w.kind)} ${esc(w.id)}</p>`).join("");
+  document.getElementById("workers").innerHTML =
+    ((fleetLines + queueLines) || "<p class='viz-meta'>no workers registered</p>")
+    + `<p class="viz-meta"><a href="#admin/workers">manage →</a></p>`;
+
+  // The feed is the cross-type activity surface: every row deep-links into
+  // its result view (via the same follow used by a fresh submission).
+  const empty = document.getElementById("home-empty");
+  const tbody = document.querySelector("#dash-experiments tbody");
+  if (!exps.length) {
+    empty.classList.remove("hidden");
+    empty.innerHTML = `No experiments yet. Browse the
+      <a href="#experiments/spacetime-geometry/library">metric library</a>, or
+      <button onclick="runMetric('schwarzschild')">run your first —
+      Schwarzschild</button> (a known answer: every validation should pass).`;
+    tbody.innerHTML = "";
+  } else {
+    empty.classList.add("hidden");
+    tbody.innerHTML = exps.map(e =>
+      `<tr class="rowlink" onclick="followExperiment('${e.id}')">
+       <td>${esc(e.metric_name)}</td>` + statusCell(e.status) +
+      `<td>${esc(homeTime(e.created_at))}</td>
+       <td><code>${e.id.slice(0, 12)}</code></td></tr>`).join("");
+  }
 }
 
 // ---------------------------------------------------------------- metrics
