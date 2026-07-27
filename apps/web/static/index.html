@@ -27,11 +27,13 @@
       <div class="card"><h3>Fleet</h3><div id="workers">…</div></div>
       <div class="card"><h3>SAGE</h3><div id="home-sage">…</div></div>
     </div>
-    <h3>Recent experiments</h3>
-    <p id="home-empty" class="viz-meta hidden"></p>
-    <table id="dash-experiments"><thead>
-      <tr><th>metric</th><th>status</th><th>created</th><th>id</th></tr>
-    </thead><tbody></tbody></table>
+    <div id="home-experiments">
+      <h3>Recent experiments</h3>
+      <p id="home-empty" class="viz-meta hidden"></p>
+      <table id="dash-experiments"><thead>
+        <tr><th>metric</th><th>status</th><th>created</th><th>id</th></tr>
+      </thead><tbody></tbody></table>
+    </div>
   </section>
 
   <section id="view-experiments" class="view hidden">
@@ -275,6 +277,11 @@
   Geometrized units (G = c = 1) unless stated otherwise. Every number on this
   page traces to an experiment bundle with checksums and provenance.
 </footer>
-<script src="app.js"></script>
+<script src="js/shell.js"></script>
+<script src="js/views-core.js"></script>
+<!-- experiment-domain sections; destined to be served by their plugins -->
+<script src="js/plugins/geometry.js"></script>
+<script src="js/plugins/matter.js"></script>
+<script src="js/boot.js"></script>
 </body>
 </html>
