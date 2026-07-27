@@ -735,7 +735,6 @@ document.getElementById("sg-provider-form").addEventListener("submit", async ev 
 });
 
 async function loadSage() {
-  loadProviders().catch(() => {});
   const [programs, approvals, configs] = await Promise.all([
     api("/sage/programs"), api("/sage-admin/approvals"),
     api("/matter/configurations?limit=30"),
@@ -1469,6 +1468,7 @@ const PANE_LOADERS = {
   // matter:casimir is a stateless calculator — nothing to load
   "admin:workers": loadWorkers,
   "admin:jobs": loadJobs,
+  "admin:providers": loadProviders,
 };
 
 // Restore the route named in the hash; anything unknown falls back to #home.

@@ -119,7 +119,7 @@ Nothing in this repo has run a multi-model quorum against a live API.
 
 ## Configuring a provider from the UI
 
-SAGE tab → **Model providers & credentials**. Pick a provider, set its model
+Admin tab → **Providers**. Pick a provider, set its model
 (and base URL for local servers), optionally paste an API key, save. **Test**
 constructs the provider and reports what would go wrong — a missing SDK, an
 unreadable key, an unreachable endpoint — without spending a model call.
