@@ -1,0 +1,201 @@
+"""Plugin discovery and registration.
+
+Straightforward by design (docs/platform-split-plan.md §5.1): plugins are
+ordinary installed distributions exposing a ``forge.plugins`` entry point
+that resolves to an object with a ``manifest`` attribute and an optional
+``register(registry)`` hook.  No dynamic loading cleverness.
+
+Failure isolation is the contract's hard requirement: a faulty or
+incompatible plugin must never prevent Forge from starting.  Every per-plugin
+step (entry-point load, manifest validation, compatibility check, register
+hook) runs inside isolation; a failure disables that plugin, records the
+error for /health and the Admin UI, and the platform carries on.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import traceback
+from dataclasses import dataclass, field
+from importlib import metadata
+from typing import Any, Protocol, runtime_checkable
+
+from forge_sdk.manifest import PluginManifest
+
+log = logging.getLogger("forge.sdk.registry")
+
+PLUGIN_ENTRY_POINT_GROUP = "forge.plugins"
+
+#: Comma-separated plugin ids the operator wants force-disabled.
+DISABLE_ENV = "FORGE_PLUGINS_DISABLE"
+
+
+def platform_version() -> str:
+    """Version plugins are compatibility-checked against."""
+    try:
+        return metadata.version("metric-forge")
+    except metadata.PackageNotFoundError:  # source checkout without install
+        return "0.4.0"
+
+
+@runtime_checkable
+class ForgePlugin(Protocol):
+    manifest: PluginManifest
+
+    def register(self, registry: "PluginRegistry") -> None: ...
+
+
+@dataclass
+class PluginRecord:
+    """What the platform knows about one discovered plugin."""
+
+    plugin_id: str
+    manifest: PluginManifest | None
+    status: str  # "active" | "disabled"
+    error: str | None = None
+    contributions: dict[str, int] = field(default_factory=dict)
+
+    def as_dict(self) -> dict:
+        return {
+            "id": self.plugin_id,
+            "status": self.status,
+            "version": self.manifest.version if self.manifest else None,
+            "display_name": self.manifest.display_name if self.manifest else None,
+            "error": self.error,
+            "contributions": dict(self.contributions),
+        }
+
+
+class PluginRegistry:
+    def __init__(self, forge_version: str | None = None):
+        self.forge_version = forge_version or platform_version()
+        self._records: dict[str, PluginRecord] = {}
+        self._routers: list[tuple[str, Any]] = []
+        self._registering: str | None = None
+
+    # ------------------------------------------------------------ discovery
+
+    def discover(self, entry_points: list[Any] | None = None) -> None:
+        """Load and register every ``forge.plugins`` entry point, isolating
+        failures per plugin, then resolve inter-plugin requirements."""
+        if entry_points is None:
+            entry_points = list(metadata.entry_points(group=PLUGIN_ENTRY_POINT_GROUP))
+        for ep in entry_points:
+            try:
+                plugin = ep.load()
+            except Exception as exc:
+                self._disable(ep.name, None, f"entry point failed to load: {exc}")
+                continue
+            self.register_plugin(plugin, fallback_id=ep.name)
+        self.finalize()
+
+    # --------------------------------------------------------- registration
+
+    def register_plugin(self, plugin: Any, fallback_id: str = "unknown-plugin") -> PluginRecord:
+        try:
+            manifest = plugin.manifest
+            if not isinstance(manifest, PluginManifest):
+                manifest = PluginManifest.model_validate(manifest)
+        except Exception as exc:
+            return self._disable(fallback_id, None, f"invalid manifest: {exc}")
+
+        pid = manifest.id
+        if pid in self._records:
+            return self._disable(pid, manifest,
+                                 f"duplicate plugin id {pid!r} — already registered")
+
+        if pid in _disabled_by_operator():
+            return self._disable(pid, manifest, f"disabled via {DISABLE_ENV}")
+
+        if not manifest.is_compatible_with(self.forge_version):
+            return self._disable(
+                pid, manifest,
+                f"requires Forge {manifest.compatible_forge}, "
+                f"platform is {self.forge_version}")
+
+        record = PluginRecord(plugin_id=pid, manifest=manifest, status="active")
+        self._records[pid] = record
+        hook = getattr(plugin, "register", None)
+        if hook is not None:
+            self._registering = pid
+            try:
+                hook(self)
+            except Exception as exc:
+                log.exception("plugin %s register() failed", pid)
+                record.status = "disabled"
+                record.error = (f"register() raised {type(exc).__name__}: {exc}\n"
+                                + traceback.format_exc(limit=3))
+                self._drop_contributions(pid)
+            finally:
+                self._registering = None
+        return record
+
+    def finalize(self) -> None:
+        """Disable plugins whose required plugins are missing or disabled.
+        Iterates to a fixpoint so requirement chains cascade."""
+        changed = True
+        while changed:
+            changed = False
+            for record in self._records.values():
+                if record.status != "active" or record.manifest is None:
+                    continue
+                for req in record.manifest.requires:
+                    dep = self._records.get(req)
+                    if dep is None or dep.status != "active":
+                        record.status = "disabled"
+                        record.error = f"required plugin {req!r} is not active"
+                        self._drop_contributions(record.plugin_id)
+                        changed = True
+                        break
+
+    # -------------------------------------------------- contribution points
+    # Called from a plugin's register() hook.  New extension categories
+    # (SAGE tools, selftest suites, pipeline stages, UI views) add their
+    # add_* method here as the consuming subsystem gains registry support.
+
+    def add_api_router(self, router: Any) -> None:
+        pid = self._require_registering("add_api_router")
+        self._routers.append((pid, router))
+        self._bump(pid, "api_routers")
+
+    def api_routers(self) -> list[Any]:
+        active = {pid for pid, r in self._records.items() if r.status == "active"}
+        return [router for pid, router in self._routers if pid in active]
+
+    # -------------------------------------------------------------- reports
+
+    def records(self) -> list[PluginRecord]:
+        return list(self._records.values())
+
+    def report(self) -> list[dict]:
+        """Health/Admin summary: every discovered plugin with status+error."""
+        return [r.as_dict() for r in self._records.values()]
+
+    # -------------------------------------------------------------- helpers
+
+    def _require_registering(self, method: str) -> str:
+        if self._registering is None:
+            raise RuntimeError(
+                f"{method} may only be called from a plugin's register() hook")
+        return self._registering
+
+    def _bump(self, pid: str, kind: str) -> None:
+        rec = self._records[pid]
+        rec.contributions[kind] = rec.contributions.get(kind, 0) + 1
+
+    def _drop_contributions(self, pid: str) -> None:
+        self._routers = [(p, r) for p, r in self._routers if p != pid]
+
+    def _disable(self, pid: str, manifest: PluginManifest | None,
+                 error: str) -> PluginRecord:
+        log.warning("plugin %s disabled: %s", pid, error)
+        record = PluginRecord(plugin_id=pid, manifest=manifest,
+                              status="disabled", error=error)
+        self._records[pid] = record
+        return record
+
+
+def _disabled_by_operator() -> set[str]:
+    raw = os.environ.get(DISABLE_ENV, "")
+    return {p.strip() for p in raw.split(",") if p.strip()}
