@@ -349,9 +349,23 @@ point at the gating list. That framing is explicitly out of scope.
   is subclassed to add `no-cache` (revalidate, *not* "do not store": the
   conditional request still 304s off the ETag).
 - **`location.hash` is the router's source of truth.** Clicking a nav button
-  sets the hash; a `hashchange` handler does the switching. It used to only
-  be *read* at load and never written, so every refresh fell back to the
-  dashboard.
+  or tab only *sets* the hash; a `hashchange` handler does the switching. It
+  used to only be *read* at load and never written, so every refresh fell
+  back to the dashboard. Since the v0.4 four-tab reorganization routes are
+  hierarchical (`#experiments/spacetime-geometry/new-run`, `#admin/jobs`)
+  and the old one-segment hashes (`#builder`, `#workers`, …) are rewritten
+  in place by `LEGACY_ROUTES` — keep that map when adding or renaming views.
+- **`loadSage()` refreshes the tables it owns, not the open program card.**
+  Any action that changes what the card shows (gate decisions, claim
+  promotions) must also call `sgDetail(sgSelected)` or the card keeps
+  offering buttons for a state that no longer exists — approving a
+  hypothesis looked like a no-op until both handlers repainted the card.
+- **Old-headless `chromium --screenshot` paints blank after a scripted
+  scroll.** The DOM is correct (`--dump-dom` proves it) but the composited
+  capture is empty. Screenshots of scrolled/interacted pages must go through
+  CDP `Page.captureScreenshot` (plain `WebSocket` + `Target.createTarget` in
+  a small Node script — no dependencies needed; see the CDP scripts pattern
+  from the 2026-07 UI overhaul session).
 
 ## 8. Conventions
 
@@ -368,7 +382,8 @@ point at the gating list. That framing is explicitly out of scope.
   `docs/backlog.md`, `docs/validation-report.md` if it adds validated
   behavior, and this file if a gotcha or command changes.
 - **Screenshots** live in `docs/screenshots/` (headless chromium against the
-  running UI). Sample bundles in `experiments/sample-*`.
+  running UI; capture via CDP `Page.captureScreenshot`, not `--screenshot` —
+  see the Web UI gotcha above). Sample bundles in `experiments/sample-*`.
 
 ## 9. Current state (as of v0.4, 2026-07)
 
@@ -384,6 +399,17 @@ confirmed correct enrollment plus a persistently daemonized agent sending
 steady heartbeats. SAGE v0.1 runs its full governed loop
 (the §21 vertical slice) in CI on the deterministic mock model — human-gated,
 matter-path only, level-1 claims only.
+
+The web UI was reorganized on 2026-07-27 (PRs #35–#42) from eight subsystem
+tabs into four task-oriented views — Home | Experiments (stacked Spacetime
+Geometry and Matter Configurations sections, each with its own tab strip) |
+SAGE | Admin (Workers · Jobs · Providers) — with hierarchical deep-linkable
+hashes and legacy-hash rewrites, a run-from-library → submit → auto-follow →
+polling golden path, first-run onboarding on Home, a plain-language verdict
+banner over the evidence tables, and an instrumented heatmap (axes, colorbar,
+hover readout). `docs/screenshots/` was regenerated to match. All UI changes
+were verified as real click-throughs over CDP against the running eager
+stack, including driving the full SAGE §21 loop through the browser.
 
 **Known open threads, as of 2026-07-27** — read these before assuming
 something is broken:
@@ -403,6 +429,16 @@ something is broken:
   network service — no compose entry, and `mcp` is deliberately absent from
   the image. Someone wanting it runs `python -m apps.mcp.server` locally and
   points their own MCP client at it.
+- **A SAGE run on an unscripted default stack stops at the design step**
+  (`ToolExecutionError: plan step 'baseline' has no configuration_id`): the
+  canned mock designer emits a placeholder the plan validator rejects; the
+  demo/tests only pass because they script the designer via
+  `FORGE_SAGE_MOCK_SCRIPT`. Fix in progress in a separate session
+  (2026-07-27) — check whether it landed before working around it.
+- **The experiment builder's default grid is metric-agnostic** (every varying
+  coordinate defaults to `-2:2`), which hands schwarzschild a negative radius
+  range and makes its energy-condition sampling report *inconclusive*. Fix
+  (per-metric default grids) in progress in a separate session (2026-07-27).
 
 What's next lives in **`docs/backlog.md`**: the B-series (platform: numerical
 Gate 3, EM path, independent solver B-2 for the *matter* path (the geometry
