@@ -192,6 +192,85 @@ def revoke_worker(worker_id: str) -> dict:
     return _admin_transition(worker_id, WorkerHostState.REVOKED, "worker_revoked")
 
 
+#: A host in one of these states is actively serving and must be taken out of
+#: rotation (drain/pause/quarantine/revoke) before it can be deleted, so that
+#: removal is never a way to yank a working host out from under the scheduler.
+_SERVING_STATES = frozenset({WorkerHostState.READY, WorkerHostState.BUSY})
+
+
+def _deletion_blocker(host: WorkerHost) -> str | None:
+    """Why this host may not be deleted, or None if it may be.
+
+    Deletion is a *records* operation, not a lifecycle one: it exists to clear
+    decommissioned and test hosts out of the fleet view. Two things make it
+    unsafe, and both are refused rather than worked around.
+    """
+    if host.state in _SERVING_STATES:
+        return (f"host is {host.state.value} and still serving; drain, pause "
+                f"or revoke it first")
+    attempts = store.attempts_for_host(host.id)
+    if attempts:
+        # Attempts are evidence: an experiment bundle's provenance chain runs
+        # experiment -> attempt -> this host. Deleting the host would orphan
+        # that chain, which the platform's reproducibility guarantee forbids.
+        return (f"host has {len(attempts)} execution attempt(s) on record; "
+                f"deleting it would orphan the provenance of the experiments "
+                f"they produced")
+    if store.open_leases(host.id):
+        return "host holds open leases; wait for them to expire or be released"
+    return None
+
+
+@router.delete("/workers/{worker_id}")
+def delete_worker(worker_id: str) -> dict:
+    """Permanently remove a host and the records it owns.
+
+    Refused for hosts that are still serving or that carry execution
+    attempts — see :func:`_deletion_blocker`. Capabilities, leases and events
+    go with the host; nothing referenced by an experiment ever does.
+    """
+    host = _host(worker_id)
+    blocker = _deletion_blocker(host)
+    if blocker:
+        raise HTTPException(409, blocker)
+    removed = store.delete_worker_host(worker_id)
+    return {"deleted": worker_id, "display_name": host.display_name,
+            "removed": removed}
+
+
+@router.post("/workers/prune")
+def prune_workers(body: dict | None = None) -> dict:
+    """Delete every host that is safe to delete; report what was skipped.
+
+    Defaults to hosts in terminal/decommissioned states so a bulk call cannot
+    quietly remove a host that is merely offline and expected back. Pass
+    ``{"states": [...]}`` to widen it, or ``{"states": []}`` for every state
+    that passes the per-host safety checks.
+    """
+    body = body or {}
+    if "states" in body:
+        wanted = {str(s) for s in body["states"]}
+    else:
+        wanted = {WorkerHostState.REVOKED.value}
+
+    deleted, skipped = [], []
+    for payload in store.list_worker_hosts():
+        host = WorkerHost.model_validate(payload)
+        if wanted and host.state.value not in wanted:
+            skipped.append({"id": host.id, "display_name": host.display_name,
+                            "reason": f"state {host.state.value} not selected"})
+            continue
+        blocker = _deletion_blocker(host)
+        if blocker:
+            skipped.append({"id": host.id, "display_name": host.display_name,
+                            "reason": blocker})
+            continue
+        removed = store.delete_worker_host(host.id)
+        deleted.append({"id": host.id, "display_name": host.display_name,
+                        "removed": removed})
+    return {"deleted": deleted, "skipped": skipped}
+
+
 @router.get("/workers/{worker_id}/events")
 def worker_events(worker_id: str, limit: int = 100) -> list[dict]:
     _host(worker_id)

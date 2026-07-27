@@ -302,3 +302,88 @@ def test_event_sequence_replay_dropped(env):
         {"event_type": "test", "category": "execution", "payload": {"n": 1},
          "sequence": seq}])
     assert out["accepted"] == 0
+
+
+# ------------------------------------------------- deleting worker records
+
+def test_worker_deletion_refuses_to_orphan_experiment_provenance(env):
+    """A host that has executed anything must not be deletable.
+
+    Attempts are evidence: an experiment bundle's provenance chain runs
+    experiment -> attempt -> worker host. Removing the host would leave that
+    chain pointing at nothing, which the platform's reproducibility guarantee
+    forbids. Decommissioning is what revoke is for; deletion only ever clears
+    records that back no result.
+    """
+    from apps.coordinator import store
+    client, WorkerAgent, tmp_path = env
+    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
+
+    client.post("/api/v1/jobs", json={"experiment": minkowski_payload()})
+    client.post("/api/v1/scheduler/dispatch")
+    agent.heartbeat()
+    agent.poll_and_execute_once()
+    assert store.attempts_for_host(wid), "fixture must leave an attempt behind"
+
+    # even fully decommissioned, the evidence still blocks removal
+    client.post(f"/api/v1/workers/{wid}/revoke", json={})
+    r = client.delete(f"/api/v1/workers/{wid}")
+    assert r.status_code == 409
+    assert "execution attempt" in r.json()["detail"]
+    assert client.get(f"/api/v1/workers/{wid}").status_code == 200  # still there
+
+
+def test_worker_deletion_requires_taking_the_host_out_of_service(env):
+    """Deletion must not yank a serving host out from under the scheduler."""
+    from apps.coordinator import store
+    client, WorkerAgent, tmp_path = env
+    _agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
+
+    r = client.delete(f"/api/v1/workers/{wid}")
+    assert r.status_code == 409
+    assert "still serving" in r.json()["detail"]
+
+    client.post(f"/api/v1/workers/{wid}/revoke", json={})
+    r = client.delete(f"/api/v1/workers/{wid}")
+    assert r.status_code == 200
+    assert client.get(f"/api/v1/workers/{wid}").status_code == 404
+    # the rows it owned go with it; nothing an experiment references does
+    assert store.capabilities_for_host(wid) == []
+    assert store.events_for_host(wid) == []
+
+
+def test_prune_clears_revoked_hosts_and_reports_what_it_skipped(env):
+    """Bulk cleanup defaults to revoked hosts and explains every exclusion."""
+    from apps.coordinator import store
+    client, WorkerAgent, tmp_path = env
+    _live, live_id = enroll_ready_worker(client, WorkerAgent, tmp_path, name="live")
+
+    _dead, dead_id = enroll_ready_worker(client, WorkerAgent, tmp_path, name="dead")
+    client.post(f"/api/v1/workers/{dead_id}/revoke", json={})
+
+    worked, worked_id = enroll_ready_worker(client, WorkerAgent, tmp_path, name="worked")
+    # pin the job to this host: with several ready workers the scheduler is
+    # free to pick any of them, and the attempt has to land here specifically
+    client.post("/api/v1/jobs", json={
+        "experiment": minkowski_payload(),
+        "placement": {"strategy": "specific_host", "host_id": worked_id,
+                      "fallback": None},
+    })
+    client.post("/api/v1/scheduler/dispatch")
+    worked.heartbeat()
+    worked.poll_and_execute_once()
+    assert store.attempts_for_host(worked_id), "job must have landed on this host"
+    client.post(f"/api/v1/workers/{worked_id}/revoke", json={})
+
+    out = client.post("/api/v1/workers/prune", json={}).json()
+
+    assert [d["id"] for d in out["deleted"]] == [dead_id]
+    skipped = {s["id"]: s["reason"] for s in out["skipped"]}
+    # the serving host is excluded by state, before any per-host check
+    assert "not selected" in skipped[live_id]
+    # the revoked-but-productive host is excluded on evidence grounds
+    assert "execution attempt" in skipped[worked_id]
+
+    assert client.get(f"/api/v1/workers/{dead_id}").status_code == 404
+    assert client.get(f"/api/v1/workers/{live_id}").status_code == 200
+    assert client.get(f"/api/v1/workers/{worked_id}").status_code == 200
