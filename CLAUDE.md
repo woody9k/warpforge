@@ -39,7 +39,7 @@ git clone git@github.com:woody9k/warpforge.git
 cd warpforge   # directory may be named WarpForge
 python3.12 -m venv .venv
 .venv/bin/pip install -e ".[service,dev]"   # or just ".[dev]" for math-only work
-.venv/bin/python -m pytest -q                # expect 484 passing
+.venv/bin/python -m pytest -q                # expect 492 passing
 ```
 
 The venv lives at `.venv/` in the repo root; all commands below assume
@@ -51,7 +51,7 @@ The venv lives at `.venv/` in the repo root; all commands below assume
 # tests (all layers). ~3 min 50 s. Warp-metric symbolic work dominates:
 # the two slow-marked cross-backend comparisons alone are ~65 s.
 .venv/bin/python -m pytest -q
-.venv/bin/python -m pytest -q -m "not slow"    # 482 tests, ~2 min 45 s
+.venv/bin/python -m pytest -q -m "not slow"    # 490 tests, ~2 min 50 s
 .venv/bin/python -m pytest tests/unit tests/validation -q      # faster subset
 .venv/bin/python -m pytest tests/integration/test_fabric_api.py -q
 
@@ -244,6 +244,10 @@ point at the gating list. That framing is explicitly out of scope.
 - `docker/requirements.txt` is a hand-maintained parallel to `pyproject.toml`.
   Optional extras are *not* installed unless listed there; `anthropic` is (the
   in-app credential screen needs it), `voyageai` and `mcp` deliberately are not.
+- **Do not leave `mcp` installed in `.venv`.** `test_sage_mcp.py` asserts the
+  no-SDK posture (the suite must pass with no key, no network and no MCP SDK),
+  so installing the extra to try the server out turns that test red. Install
+  it, use it, then `pip uninstall -y mcp`.
 - **In compose, a bare `VAR:` is not the same as `VAR: ${VAR:-}`.** The second
   always injects an *empty string*, and empty is not unset: an empty
   `FORGE_SAGE_EMBEDDER` raises `EmbedderUnavailable`, and an empty
@@ -295,6 +299,39 @@ point at the gating list. That framing is explicitly out of scope.
   file instead — one quoted path, no nested quoting — and verify success by
   querying for the task afterward rather than trusting `/Create`/`/Run`'s
   exit codes.
+- **A one-liner pasted at an interactive PowerShell prompt is evaluated by
+  *that* shell first.** The Workers-page enrollment command wrapped its `-c`
+  argument in double quotes, so the outer shell expanded
+  `$env:WARP_FORGE_ENROLL_TOKEN` itself — to empty, since it is not set there
+  yet — and the child received a stray leading `=`, which errored while the
+  rest of the line still ran, silently enrolling with no token. Single-quote
+  the outer argument; single quotes never interpolate.
+- **The agent loop distinguishes terminal from transient failures.** It
+  retries forever through coordinator restarts, network blips and
+  *quarantine* (recoverable), but stops on **revocation** — `REVOKED` has no
+  outgoing transitions, so retrying can never succeed. It exits **0** there
+  on purpose: the systemd unit is `Restart=on-failure`, so a non-zero exit
+  would relaunch it every `RestartSec` forever.
+- **An execution attempt carries a provenance *snapshot*, not a pointer.**
+  Architecture, CPU model, agent version, runtime profile hash, solver
+  versions, precision and the validation summary are written into the
+  attempt; results are pushed to the coordinator and re-verified there; and
+  nothing joins an attempt back to the host row to interpret it. So deleting
+  a worker host does **not** break experiment provenance — it costs that
+  host's inventory and event history only. I initially blocked deletion on
+  this and was wrong; don't re-add that guard.
+
+**Web UI**
+- **The SPA's statics need `Cache-Control`.** Starlette's `StaticFiles` sends
+  `ETag`/`Last-Modified` but no `Cache-Control`, so browsers heuristically
+  cache and serve a stale `app.js` on an ordinary reload — a shipped UI
+  change can be served correctly by the API and still be invisible. The mount
+  is subclassed to add `no-cache` (revalidate, *not* "do not store": the
+  conditional request still 304s off the ETag).
+- **`location.hash` is the router's source of truth.** Clicking a nav button
+  sets the hash; a `hashchange` handler does the switching. It used to only
+  be *read* at load and never written, so every refresh fell back to the
+  dashboard.
 
 ## 8. Conventions
 
@@ -315,8 +352,8 @@ point at the gating list. That framing is explicitly out of scope.
 
 ## 9. Current state (as of v0.4, 2026-07)
 
-Done and validated: the four layers above. **484 tests pass (~3 min 50 s;
-~2 min 45 s with `-m "not slow"`, which drops the two warp-metric
+Done and validated: the four layers above. **492 tests pass (~4 min;
+~2 min 50 s with `-m "not slow"`, which drops the two warp-metric
 cross-backend comparisons).** The full
 stack runs in Docker; the agent installer works end-to-end on Linux (verified
 live) and, as of 2026-07-26, on physical Windows hardware too (F-10 closed):
@@ -326,6 +363,25 @@ confirmed correct enrollment plus a persistently daemonized agent sending
 steady heartbeats. SAGE v0.1 runs its full governed loop
 (the §21 vertical slice) in CI on the deterministic mock model — human-gated,
 matter-path only, level-1 claims only.
+
+**Known open threads, as of 2026-07-27** — read these before assuming
+something is broken:
+
+- **F-14 / limitations #28: the default `docker compose up` stack has no
+  schedulable Worker Fabric capacity.** The coordinator self-registers as a
+  host but nothing ever runs its self-tests, so it sits at `validating`
+  forever and `POST /api/v1/jobs` has nowhere to land until a real agent
+  enrolls. `/api/v1/experiments` is unaffected — it always goes to the Celery
+  workers. Not yet fixed: the two candidate fixes are in the backlog entry
+  and the choice is an infrastructure decision (a new persistent container,
+  new startup ordering), deliberately left to the operator.
+- **B-25: `create_all` can hand Alembic an unstamped schema.** Observed once
+  and not reproduced; compose ordering protects the supported path. See
+  limitations #11.
+- **The MCP server is not part of the stack.** It is a stdio process, not a
+  network service — no compose entry, and `mcp` is deliberately absent from
+  the image. Someone wanting it runs `python -m apps.mcp.server` locally and
+  points their own MCP client at it.
 
 What's next lives in **`docs/backlog.md`**: the B-series (platform: numerical
 Gate 3, EM path, independent solver B-2 for the *matter* path (the geometry

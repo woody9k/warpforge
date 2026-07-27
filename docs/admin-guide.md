@@ -419,6 +419,34 @@ caveats — in `docs/fabric-runbook.md`. The operator's shape of it:
 Day-to-day: `drain`, `pause`/`resume`, `quarantine`, `revoke` — the table in
 the fabric runbook.
 
+### 5.2.1 Retiring and removing a host
+
+`revoke` is the decommission action and is terminal: the certificate stops
+authenticating immediately, and a running agent sees the 403, logs it and
+**stops on its own** rather than retrying forever.
+
+Revoking leaves the record in place. To clear it out of the fleet view:
+
+* `DELETE /api/v1/workers/{id}`, or the per-row **delete** button in the
+  Workers view;
+* `POST /api/v1/workers/prune` (or **Prune revoked workers**) for the bulk
+  case — it defaults to `revoked` hosts only, so an offline host you expect
+  back is never quietly removed, and it reports every host it skipped with
+  the reason.
+
+Deletion is refused (`409`) only while a host is still serving (`ready` /
+`busy` — drain or revoke it first) or holds open leases. **Jobs the host ran
+are not a blocker**: each execution attempt stores its own snapshot of the
+environment it ran in, results were pushed to the coordinator and re-verified
+there, and nothing dereferences the host row to interpret an attempt. What
+you lose is that host's inventory and event history — operational detail, not
+evidence. The number of attempts still referencing the removed host comes
+back as `attempts_retained`.
+
+The coordinator's own host can be deleted too, but it re-registers itself on
+the next API start (`register_local_host()` is idempotent), so it will
+reappear.
+
 ### 5.3 The SAGE director's two human gates
 
 Every research iteration blocks twice, and neither gate can be passed by
