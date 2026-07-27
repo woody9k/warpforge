@@ -141,11 +141,13 @@ def test_ui_windows_oneliner_survives_outer_shell_interpolation(client):
     against a real PowerShell parser on 2026-07-27; the fix wraps the outer
     argument in single quotes, which never interpolate.
 
-    app.js has no test runner of its own (dependency-free vanilla JS), so
+    The SPA has no test runner of its own (dependency-free vanilla JS), so
     this is a static-content regression on the served file rather than a
-    functional one — it locks the *shape* of the fix in place.
+    functional one — it locks the *shape* of the fix in place.  The Workers
+    page moved from the app.js monolith to js/views-core.js in the
+    platform-split UI shell split; the served content is what matters.
     """
-    body = client.get("/app.js").text
+    body = client.get("/js/views-core.js").text
     assert "function onelinerTextWin" in body
     win_fn = body[body.index("function onelinerTextWin"):]
     win_fn = win_fn[:win_fn.index("\nfunction renderOneliner")]

@@ -1,0 +1,199 @@
+"use strict";
+// Every JSON read goes through here. Failures surface in the error strip
+// instead of dissolving into an empty page; callers that *expect* a miss
+// (e.g. no results bundle yet) pass quiet to keep the strip calm. The parsed
+// body is still returned either way — existing callers inspect error bodies.
+const api = (p, { quiet = false } = {}) =>
+  fetch(`/api/v1${p}`).then(async r => {
+    if (!r.ok && !quiet) {
+      let detail = "";
+      try { detail = JSON.stringify((await r.clone().json()).detail ?? ""); }
+      catch { /* non-JSON error body */ }
+      flashError(`API ${r.status} on ${p}${detail ? ` — ${detail}` : ""}`);
+    }
+    return r.json();
+  }, err => {
+    if (!quiet) flashError(`network error on ${p} — ${err.message}`);
+    throw err;
+  });
+
+let errTimer = null;
+function flashError(msg) {
+  const el = document.getElementById("err-strip");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(errTimer);
+  errTimer = setTimeout(() => el.classList.add("hidden"), 8000);
+}
+
+// ------------------------------------------------------------- navigation
+// The location hash is the single source of truth for what is showing, so a
+// browser refresh returns you to the page you were on and back/forward work.
+// Clicking only *sets* the hash; the hashchange handler does the actual
+// switching, so both routes agree. Routes are hierarchical:
+//   #home | #sage                       plain views
+//   #experiments[/<section>[/<tab>]]    one stacked section per experiment
+//                                       type, each with its own tab strip
+//   #admin[/<tab>]                      operator surface (workers, jobs)
+// Legacy one-segment hashes from the 8-tab layout (#builder, #workers, …)
+// are rewritten in place so old bookmarks keep working.
+// Selectors are scoped: `header nav` owns the top level and
+// `.tabstrip[data-group]` the section strips — SAGE's #sg-subnav keeps its
+// own handler, and an unscoped `nav button` selector would wire it to the
+// router and hide every view on click.
+
+// Platform-split (Phase 2): the shell owns the router and the registries;
+// experiment sections register themselves through ForgeUI.registerSection —
+// the shell has no knowledge of which domains exist. Core legacy hashes
+// stay here; each plugin brings its own.
+
+const LEGACY_ROUTES = {
+  dashboard: "home",
+  workers: "admin/workers",
+  jobs: "admin/jobs",
+};
+const SECTION_GROUP = {};              // section slug -> group (registered)
+const GROUP_SECTION = {};              // group -> section slug (registered)
+const PANE_DEFAULT = { admin: "workers" };
+const activePane = { admin: "workers" };
+const TOP_LOADERS = {};                // core views assign into these
+const PANE_LOADERS = { /* "group:pane" -> loader */ };
+let currentTop = null;       // view shown before this route change, for arrival checks
+let currentSection = null;   // experiments section last scrolled to / named in the hash
+
+const ForgeUI = {
+  _sections: [],
+  _active: null,             // plugin-id set from /health; null = unknown yet
+
+  registerSection({ plugin, section, group, defaultPane, panes, legacy }) {
+    SECTION_GROUP[section] = group;
+    GROUP_SECTION[group] = section;
+    PANE_DEFAULT[group] = defaultPane;
+    activePane[group] = defaultPane;
+    for (const [pane, loader] of Object.entries(panes || {}))
+      PANE_LOADERS[`${group}:${pane}`] = loader;
+    Object.assign(LEGACY_ROUTES, legacy || {});
+    this._sections.push({ plugin, section, group });
+  },
+
+  pluginActive(id) {
+    // Health not fetched yet (or unreachable): render everything — the API
+    // layer still guards the data, this flag only trims dead chrome.
+    return this._active === null || this._active.has(id);
+  },
+
+  async boot() {
+    try {
+      const health = await api("/health", { quiet: true });
+      this._active = new Set((health.plugins || [])
+        .filter(p => p.status === "active").map(p => p.id));
+    } catch { this._active = null; }
+    for (const s of this._sections) {
+      if (this.pluginActive(s.plugin)) continue;
+      // Disabled plugin: hide its section and forget its routes so deep
+      // links normalize to defaults instead of scrolling to a hidden node.
+      const el = document.getElementById(`xsec-${s.group}`);
+      if (el) el.classList.add("hidden");
+      delete SECTION_GROUP[s.section];
+      delete GROUP_SECTION[s.group];
+      for (const [k, v] of Object.entries(LEGACY_ROUTES))
+        if (v.startsWith(`experiments/${s.section}`)) delete LEGACY_ROUTES[k];
+    }
+    applyRoute();
+    setInterval(() => {
+      if (!document.getElementById("view-home").classList.contains("hidden"))
+        (TOP_LOADERS.home || (() => {}))();
+    }, 5000);
+  },
+};
+
+function setPane(group, pane, { load = true } = {}) {
+  if (!document.getElementById(`pane-${group}-${pane}`)) pane = PANE_DEFAULT[group];
+  activePane[group] = pane;
+  document.querySelectorAll(`.tabstrip[data-group="${group}"] button`).forEach(b =>
+    b.classList.toggle("active", b.dataset.pane === pane));
+  document.querySelectorAll(`.pane[data-group="${group}"]`).forEach(p =>
+    p.classList.toggle("hidden", p.id !== `pane-${group}-${pane}`));
+  // Return the loader's promise so callers can wait for the pane to fill in.
+  return load ? Promise.resolve((PANE_LOADERS[`${group}:${pane}`] || (() => {}))())
+              : Promise.resolve();
+}
+
+function applyRoute() {
+  let raw = location.hash.slice(1);
+  if (LEGACY_ROUTES[raw]) {
+    history.replaceState(null, "", `#${LEGACY_ROUTES[raw]}`);
+    raw = LEGACY_ROUTES[raw];
+  }
+  const parts = raw.split("/").filter(Boolean);
+  let top = parts[0] || "home";
+  if (!document.getElementById(`view-${top}`)) {
+    // Unknown top-level hash: show Home and normalize the URL so refresh and
+    // shareable links do not keep a dead fragment.
+    if (raw) history.replaceState(null, "", "#home");
+    top = "home";
+  }
+  document.querySelectorAll("header nav button").forEach(b =>
+    b.classList.toggle("active", b.dataset.view === top));
+  document.querySelectorAll(".view").forEach(v =>
+    v.classList.toggle("hidden", v.id !== `view-${top}`));
+  const arrived = currentTop !== top;
+  currentTop = top;
+
+  if (top === "experiments") {
+    const group = SECTION_GROUP[parts[1]];
+    if (group && parts[2]) activePane[group] = parts[2];
+    // Both sections are on the page; refresh only what this route names —
+    // a tab click in one section must not reload the other, but plain
+    // #experiments (or first arrival) refreshes everything visible.
+    const loads = Object.keys(GROUP_SECTION).map(g =>
+      setPane(g, activePane[g], { load: arrived || g === group || !parts[1] }));
+    // Deep links into a stacked section land on it, not on the page top —
+    // after the loaders settle (scrolling earlier, before sections above
+    // inflate, left the viewport pointing somewhere else). Scroll whenever
+    // the *section* changes, not only when the top-level view arrives:
+    // #experiments/geometry/... → #experiments/matter/... while already on
+    // Experiments would otherwise flip the matter pane below the fold with
+    // no scroll. Same-section tab clicks (library → new-run) leave the
+    // viewport alone.
+    const sectionChanged = Boolean(group) && (arrived || group !== currentSection);
+    currentSection = group || currentSection;
+    if (sectionChanged)
+      Promise.allSettled(loads).then(() =>
+        document.getElementById(`xsec-${group}`).scrollIntoView({ block: "start" }));
+  } else if (top === "admin") {
+    currentSection = null;
+    if (parts[1]) activePane.admin = parts[1];
+    setPane("admin", activePane.admin);
+  } else {
+    currentSection = null;
+    (TOP_LOADERS[top] || (() => {}))();
+  }
+}
+
+document.querySelectorAll("header nav button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    // Re-clicking the current view sets no new hash, so no hashchange fires —
+    // route directly so it still refreshes rather than doing nothing.
+    if (location.hash.slice(1).split("/")[0] === btn.dataset.view) applyRoute();
+    else location.hash = btn.dataset.view;
+  });
+});
+
+document.querySelectorAll(".tabstrip[data-group] button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const group = btn.closest(".tabstrip").dataset.group;
+    const hash = group === "admin" ? `admin/${btn.dataset.pane}`
+      : `experiments/${GROUP_SECTION[group]}/${btn.dataset.pane}`;
+    if (location.hash.slice(1) === hash) applyRoute();
+    else location.hash = hash;
+  });
+});
+
+window.addEventListener("hashchange", applyRoute);
+
+function statusCell(s) { return `<td class="status-${s}">${s}</td>`; }
+
+// hostile model output is stored verbatim by design and must stay inert here
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
