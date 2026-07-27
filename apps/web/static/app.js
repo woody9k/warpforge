@@ -30,7 +30,8 @@ const SECTION_GROUP = { "spacetime-geometry": "geometry", "matter": "matter" };
 const GROUP_SECTION = { geometry: "spacetime-geometry", matter: "matter" };
 const PANE_DEFAULT = { geometry: "library", matter: "configurations", admin: "workers" };
 const activePane = { ...PANE_DEFAULT };
-let currentTop = null;   // view shown before this route change, for arrival checks
+let currentTop = null;       // view shown before this route change, for arrival checks
+let currentSection = null;   // experiments section last scrolled to / named in the hash
 
 function setPane(group, pane, { load = true } = {}) {
   if (!document.getElementById(`pane-${group}-${pane}`)) pane = PANE_DEFAULT[group];
@@ -52,7 +53,12 @@ function applyRoute() {
   }
   const parts = raw.split("/").filter(Boolean);
   let top = parts[0] || "home";
-  if (!document.getElementById(`view-${top}`)) top = "home";
+  if (!document.getElementById(`view-${top}`)) {
+    // Unknown top-level hash: show Home and normalize the URL so refresh and
+    // shareable links do not keep a dead fragment.
+    if (raw) history.replaceState(null, "", "#home");
+    top = "home";
+  }
   document.querySelectorAll("header nav button").forEach(b =>
     b.classList.toggle("active", b.dataset.view === top));
   document.querySelectorAll(".view").forEach(v =>
@@ -68,17 +74,25 @@ function applyRoute() {
     // #experiments (or first arrival) refreshes everything visible.
     const loads = Object.keys(GROUP_SECTION).map(g =>
       setPane(g, activePane[g], { load: arrived || g === group || !parts[1] }));
-    // Deep links into the lower section land on it, not on the page top —
-    // but only after the loaders settle: the sections above fill in
-    // asynchronously, and scrolling before they inflate leaves the viewport
-    // pointing somewhere else entirely.
-    if (group && arrived)
+    // Deep links into a stacked section land on it, not on the page top —
+    // after the loaders settle (scrolling earlier, before sections above
+    // inflate, left the viewport pointing somewhere else). Scroll whenever
+    // the *section* changes, not only when the top-level view arrives:
+    // #experiments/geometry/... → #experiments/matter/... while already on
+    // Experiments would otherwise flip the matter pane below the fold with
+    // no scroll. Same-section tab clicks (library → new-run) leave the
+    // viewport alone.
+    const sectionChanged = Boolean(group) && (arrived || group !== currentSection);
+    currentSection = group || currentSection;
+    if (sectionChanged)
       Promise.allSettled(loads).then(() =>
         document.getElementById(`xsec-${group}`).scrollIntoView({ block: "start" }));
   } else if (top === "admin") {
+    currentSection = null;
     if (parts[1]) activePane.admin = parts[1];
     setPane("admin", activePane.admin);
   } else {
+    currentSection = null;
     (TOP_LOADERS[top] || (() => {}))();
   }
 }
