@@ -33,6 +33,13 @@ metric:                      # lower-index components g_ij, 0-indexed
 assumptions:                 # symbolic constraints, same restricted grammar
   - "M > 0"
   - "r > 2*M"
+default_grid:                # optional: sensible default sampling window
+  vary:                      # coordinate -> [min, max] suggested bounds
+    r: [2.5, 10.0]
+    theta: [0.1, 3.04]
+  fix:                       # slice values for every remaining coordinate
+    t: 0.0
+    phi: 0.0
 source_citation: "Schwarzschild (1916); MTW eq. 23.29"
 author: you
 ```
@@ -67,3 +74,11 @@ characters per expression, 1 MB per file, ≤16 parameters, ≤5 dimensions.
   an older hash refuses to run.
 * `assumptions` are recorded and shown; v0.1 uses them for documentation and
   domain warnings, not to steer simplification (see docs/limitations.md).
+* `default_grid` (optional) is the sampling window the experiment builder
+  pre-fills — a physically sensible region such as the Schwarzschild exterior,
+  instead of a generic symmetric window that straddles the horizon and makes
+  energy-condition sampling inconclusive. Every coordinate must appear exactly
+  once, in `vary` (with `min < max`) or `fix`; the loader rejects anything
+  else. It is sampling **guidance, not physics**: deliberately excluded from
+  the content hash, and never a constraint on what grids an experiment may
+  request.

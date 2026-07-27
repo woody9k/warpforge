@@ -91,6 +91,21 @@ class ParameterSpec(BaseModel):
     maximum: float | None = None
 
 
+class DefaultGridSpec(BaseModel):
+    """Per-metric default sampling window for the experiment builder.
+
+    ``vary`` maps coordinate name -> suggested (min, max) bounds; ``fix``
+    maps every remaining coordinate to a slice value. Together they must
+    cover the metric's coordinates exactly (enforced by the loader). This is
+    guidance for choosing a physically sensible grid — e.g. the Schwarzschild
+    exterior instead of a symmetric window straddling the horizon — not part
+    of the metric's physical identity.
+    """
+
+    vary: dict[str, tuple[float, float]]
+    fix: dict[str, float] = Field(default_factory=dict)
+
+
 class MetricDefinition(BaseModel):
     id: str = Field(default_factory=new_id)
     name: str
@@ -105,6 +120,9 @@ class MetricDefinition(BaseModel):
     metric_components: dict[str, str]  # e.g. {"g_00": "-(1 - 2*M/r)"}
     inverse_metric_components: dict[str, str] | None = None  # optional, verified if given
     assumptions: list[str] = Field(default_factory=list)
+    # Sampling guidance only — deliberately excluded from compute_hash so
+    # adding or tuning defaults never changes a metric's content hash.
+    default_grid: DefaultGridSpec | None = None
     source_citation: str = ""
     author: str = ""
     created_at: datetime = Field(default_factory=utcnow)
