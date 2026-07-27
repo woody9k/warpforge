@@ -149,7 +149,27 @@ async function loadMetrics() {
         <p><b>Parameters</b> ${Object.entries(m.parameters).map(([k, p]) =>
             `${k} (${p.symbol}=${p.default})`).join(", ") || "none"}</p>
         <p class="cite">${m.source_citation}</p>
+        <p><button onclick='runMetric(${JSON.stringify(m.name)})'>Run this metric</button></p>
        </div>`).join("");
+}
+
+// Cross-tab handoffs within the geometry section: "Run this metric"
+// preselects the builder, and a fresh submission follows itself into
+// Runs & Results. Each is consumed exactly once by its target loader.
+let builderPreselect = null;
+let resultsPreselect = null;
+
+function runMetric(name) {
+  builderPreselect = name;
+  const target = "experiments/spacetime-geometry/new-run";
+  if (location.hash.slice(1) === target) applyRoute(); else location.hash = target;
+}
+window.runMetric = runMetric;
+
+function followExperiment(id) {
+  resultsPreselect = id;
+  const target = "experiments/spacetime-geometry/results";
+  if (location.hash.slice(1) === target) applyRoute(); else location.hash = target;
 }
 
 // ---------------------------------------------------------------- builder
@@ -159,6 +179,11 @@ async function loadBuilder() {
   const sel = document.getElementById("b-metric");
   sel.innerHTML = metricCache.filter(m => !m.error)
     .map(m => `<option value="${m.name}">${m.name}</option>`).join("");
+  if (builderPreselect) {
+    const wanted = builderPreselect;
+    builderPreselect = null;
+    if ([...sel.options].some(o => o.value === wanted)) sel.value = wanted;
+  }
   sel.onchange = renderBuilderFields;
   renderBuilderFields();
 }
@@ -220,8 +245,9 @@ document.getElementById("exp-form").addEventListener("submit", async ev => {
     body: JSON.stringify(body),
   });
   const j = await r.json();
-  st.textContent = r.ok ? `submitted ${j.id.slice(0, 12)} (${j.status})`
-                        : `error: ${JSON.stringify(j.detail)}`;
+  if (!r.ok) { st.textContent = `error: ${JSON.stringify(j.detail)}`; return; }
+  st.textContent = `submitted ${j.id.slice(0, 12)} (${j.status}) — opening results…`;
+  followExperiment(j.id);
 });
 
 // ---------------------------------------------------------------- results
@@ -230,9 +256,34 @@ async function loadResults() {
   const sel = document.getElementById("r-select");
   sel.innerHTML = exps.map(e =>
     `<option value="${e.id}">${e.metric_name} · ${e.id.slice(0, 12)} · ${e.status}</option>`).join("");
+  if (resultsPreselect) {
+    // A just-submitted experiment may not be in the listing yet (async
+    // stack): pin a placeholder option so it is selectable immediately —
+    // the poll below fills in the real label as soon as the record lands.
+    if (![...sel.options].some(o => o.value === resultsPreselect))
+      sel.insertAdjacentHTML("afterbegin", `<option value="${resultsPreselect}">
+        ${resultsPreselect.slice(0, 12)} · just submitted</option>`);
+    sel.value = resultsPreselect;
+    resultsPreselect = null;
+  }
   sel.onchange = renderResult;
   document.getElementById("r-refresh").onclick = renderResult;
-  if (exps.length) renderResult();
+  if (sel.value) renderResult();
+}
+
+// Live-follow a run: while the selected experiment is still pending, queued
+// or running, re-render every 2 s. One timer only, re-armed per render; it
+// dies the moment the results pane is hidden or the selection changes, so
+// navigating away never leaves a background poll running.
+let resultPollTimer = null;
+function scheduleResultPoll(id, status) {
+  clearTimeout(resultPollTimer);
+  if (!["pending", "queued", "running"].includes(status)) return;
+  resultPollTimer = setTimeout(() => {
+    if (document.getElementById("pane-geometry-results").classList.contains("hidden")) return;
+    if (document.getElementById("r-select").value !== id) return;
+    renderResult();
+  }, 2000);
 }
 
 async function renderResult() {
@@ -242,6 +293,16 @@ async function renderResult() {
   const [exp, validations] = await Promise.all([
     api(`/experiments/${id}`), api(`/experiments/${id}/validations`),
   ]);
+  if (!exp || typeof exp !== "object" || !exp.id || !exp.status) {
+    document.getElementById("r-meta").textContent =
+      `experiment ${id.slice(0, 12)} not available yet — retrying…`;
+    scheduleResultPoll(id, "pending");  // keep polling
+    return;
+  }
+  // Keep the picker's label in step with the status the poll just fetched.
+  const opt = [...document.getElementById("r-select").options].find(o => o.value === id);
+  if (opt) opt.textContent = `${exp.metric_name} · ${id.slice(0, 12)} · ${exp.status}`;
+  scheduleResultPoll(id, exp.status);
   document.getElementById("r-meta").innerHTML =
     `<p><b>${exp.metric_name}</b> v${exp.metric_version} ·
      status <span class="status-${exp.status}">${exp.status}</span> ·
