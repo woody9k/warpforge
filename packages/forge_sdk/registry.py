@@ -79,11 +79,27 @@ class PluginRecord:
     contributions: dict[str, int] = field(default_factory=dict)
 
     def as_dict(self) -> dict:
+        """Health/Admin view of one plugin.
+
+        Manifest fields are included so an operator can see *what a plugin
+        claims* — its owner, compatible platform range, declared
+        capabilities and safety policies — next to what it actually
+        contributed and whether it is running.  A plugin disabled before its
+        manifest validated has none of them, hence the guards.
+        """
+        m = self.manifest
         return {
             "id": self.plugin_id,
             "status": self.status,
-            "version": self.manifest.version if self.manifest else None,
-            "display_name": self.manifest.display_name if self.manifest else None,
+            "version": m.version if m else None,
+            "display_name": m.display_name if m else None,
+            "description": m.description if m else "",
+            "owner": m.owner if m else "",
+            "compatible_forge": m.compatible_forge if m else "",
+            "requires": list(m.requires) if m else [],
+            "permissions": list(m.permissions) if m else [],
+            "capabilities": [c.model_dump() for c in m.capabilities] if m else [],
+            "safety_policies": list(m.safety_policies) if m else [],
             "error": self.error,
             "contributions": dict(self.contributions),
         }

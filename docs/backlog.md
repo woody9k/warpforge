@@ -379,9 +379,9 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   `docs/plugin-installation-design.md`; **the installation half is gated on
   the platform having authentication**, because installing a plugin is
   executing code as the Forge process and the default deployment binds
-  0.0.0.0 with no auth. The first step — an Admin → Plugins page showing
-  installed plugins, contributions, health and disable reasons — carries no
-  new risk and should land first.
+  0.0.0.0 with no auth. **Step 1 (the read-only Admin → Plugins page) landed
+  2026-07-29**; steps 2–3 (allowlisted sources, then gated upload) remain,
+  and both wait on authentication.
 * **P-8 Plugin installation into the Docker image.** The image ships
   platform-only (limitations P9), so a compose stack has no domains.
   Needs a decision: build arg with a credential for the private repo, a

@@ -86,6 +86,7 @@ def health() -> dict:
 # plugin is reported in /api/v1/health, never a startup failure.
 
 from apps.plugins.registry import get_registry  # noqa: E402
+from forge_sdk import PLUGIN_ENTRY_POINT_GROUP  # noqa: E402
 
 # Process-wide: the same registry SAGE tool dispatch and the MCP server see
 # (apps/plugins/registry.py builds it once and syncs tool specs into policy).
@@ -101,6 +102,22 @@ app.state.plugin_registry = plugin_registry
 # views on the page.
 _PLUGIN_UI_MODULES = {name: path for _pid, path, name
                       in plugin_registry.ui_modules()}
+
+
+@app.get("/api/v1/plugins")
+def get_plugins() -> dict:
+    """Installed plugins, what they contributed, and why any are disabled.
+
+    Read-only by design.  Installing a plugin is executing code as this
+    process, so acquisition is an operator act outside the API — see
+    docs/plugin-installation-design.md for the staged plan and the
+    authentication it depends on.
+    """
+    return {
+        "platform_version": plugin_registry.forge_version,
+        "entry_point_group": PLUGIN_ENTRY_POINT_GROUP,
+        "plugins": plugin_registry.report(),
+    }
 
 
 @app.get("/api/v1/ui/plugin-modules")
