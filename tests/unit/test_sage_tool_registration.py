@@ -25,6 +25,11 @@ from forge_sage.tools import (
     register_plugin_tool,
     write_tool,
 )
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from forge_sdk import PluginManifest, PluginRegistry, SimplePlugin
 
 
@@ -131,35 +136,52 @@ def test_cross_plugin_name_collision_disables_second():
     assert "already contributed" in second.error
 
 
-# ----------------------------------------------- real built-in plugin path
+# ------------------------------------------ end-to-end via the plugin path
 
-def test_domain_tools_resolve_through_real_registry():
+def test_plugin_tools_resolve_through_the_registry(monkeypatch):
+    """A plugin's tools reach dispatch and policy with their declarations
+    intact — asserted with the synthetic plugin so the platform's contract
+    coverage does not depend on any domain living in this repository."""
+    import plugin_fixture
     from apps.plugins.registry import get_registry
 
-    registry = get_registry()
-    handlers = registry.sage_tool_handlers()
+    plugin_fixture.install(monkeypatch, plugin_fixture.sample_plugin())
+    handlers = get_registry().sage_tool_handlers()
 
     # specs synced into policy with role scoping preserved
-    assert_role_can_use(Role.DESIGNER, "submit_geometry_experiment")
+    assert_role_can_use(Role.DESIGNER, "make_widget")
     with pytest.raises(ToolNotPermitted):
-        assert_role_can_use(Role.SKEPTIC, "submit_geometry_experiment")
-    assert_role_can_use(Role.DESIGNER, "mutate_matter_configuration")
-
-    # handlers present for implemented tools; declared-only tool has none
-    assert "submit_geometry_experiment" in handlers
-    assert "submit_matter_analysis" in handlers
-    assert "create_matter_configuration" not in handlers
-    assert get_tool("create_matter_configuration") is not None
+        assert_role_can_use(Role.SKEPTIC, "make_widget")
+    assert_role_can_use(Role.ANALYST, "list_widgets")
+    assert "make_widget" in handlers
 
     # default-deny unchanged for names nobody registered
     with pytest.raises(ToolNotPermitted):
         get_tool("run_shell")
 
 
-def test_no_dangerous_tools_after_full_sync():
+def test_declared_tool_without_handler_is_unavailable_not_absent(monkeypatch):
+    """The create_matter_configuration shape, domain-free: a spec with no
+    handler authorizes normally and fails loud at execution."""
+    import plugin_fixture
     from apps.plugins.registry import get_registry
+    from forge_sdk import PluginManifest, SimplePlugin
 
-    get_registry()
+    declared = write_tool("plan_widget", RiskClass.R1_LOW_COST_BASELINE,
+                          {Role.DESIGNER}, "Declared, not yet implemented.")
+    plugin = SimplePlugin(
+        PluginManifest(id="widget", display_name="w", version="1.0.0"),
+        register=lambda r: r.add_sage_tool(declared, None))
+    plugin_fixture.install(monkeypatch, plugin)
+
+    assert get_tool("plan_widget") is not None
+    assert "plan_widget" not in get_registry().sage_tool_handlers()
+
+
+def test_no_dangerous_tools_after_full_sync(monkeypatch):
+    import plugin_fixture
+
+    plugin_fixture.install(monkeypatch, plugin_fixture.sample_plugin())
     forbidden = {"shell", "sql", "ssh", "python", "eval", "exec",
                  "certificate", "provision", "file_write", "http"}
     for name in TOOL_REGISTRY:
@@ -167,15 +189,16 @@ def test_no_dangerous_tools_after_full_sync():
 
 
 def test_disabled_plugin_leaves_no_stale_specs(monkeypatch):
+    import plugin_fixture
     from apps.plugins import registry as plug
 
+    plugin_fixture.install(monkeypatch, plugin_fixture.sample_plugin())
     plug.get_registry()
-    assert get_tool("mutate_matter_configuration") is not None
+    assert get_tool("make_widget") is not None
 
-    monkeypatch.setenv("FORGE_PLUGINS_DISABLE", "matter")
+    monkeypatch.setenv("FORGE_PLUGINS_DISABLE", "widget")
     plug.reset_registry()
     plug.get_registry()  # rebuild: sync starts from core-only
 
     with pytest.raises(ToolNotPermitted):
-        get_tool("mutate_matter_configuration")
-    assert get_tool("submit_geometry_experiment") is not None
+        get_tool("make_widget")

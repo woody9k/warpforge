@@ -1,9 +1,11 @@
-"""App-level plugin wiring (platform-split Phase 2).
+"""App-level plugin wiring (platform-split Phase 2/3).
 
-The geometry and matter domains reach the API through the plugin registry.
-These tests pin the wiring: routes still served, plugin status surfaced in
-/api/v1/health, and FORGE_PLUGINS_DISABLE actually withdrawing a domain's
-endpoints without touching the rest of the platform.
+Asserted against the synthetic widget plugin (tests/plugin_fixture.py), not
+against geometry or matter: the platform's contract tests must keep working
+when no domain plugin exists in this repository at all.  The properties
+under test are the contract's, not any domain's — routes served, status
+reported, operator disable withdrawing a plugin cleanly, and the platform
+standing up with no plugins whatsoever.
 """
 
 import sys
@@ -13,9 +15,10 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "tests"))
 
 
-def _fresh_client(tmp_path, monkeypatch, extra_env=None):
+def _fresh_client(tmp_path, monkeypatch, plugins, extra_env=None):
     monkeypatch.setenv("FORGE_EAGER", "1")
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/forge-test.db")
     monkeypatch.setenv("EXPERIMENTS_DIR", str(tmp_path / "experiments"))
@@ -23,6 +26,9 @@ def _fresh_client(tmp_path, monkeypatch, extra_env=None):
         monkeypatch.setenv(k, v)
     for mod in [m for m in list(sys.modules) if m.startswith("apps.")]:
         del sys.modules[mod]
+    import plugin_fixture
+
+    plugin_fixture.install(monkeypatch, *plugins)
     from fastapi.testclient import TestClient
     from apps.api.main import app
     return TestClient(app)
@@ -30,57 +36,73 @@ def _fresh_client(tmp_path, monkeypatch, extra_env=None):
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    return _fresh_client(tmp_path, monkeypatch)
+    import plugin_fixture
+    return _fresh_client(tmp_path, monkeypatch, [plugin_fixture.sample_plugin()])
 
 
 def test_plugin_routes_served_and_reported(client):
-    # both domains reachable through registry-mounted routers
-    metrics = client.get("/api/v1/metrics")
-    assert metrics.status_code == 200
-    assert {m["name"] for m in metrics.json()} >= {"minkowski", "schwarzschild"}
-    assert client.get("/api/v1/matter/materials").status_code == 200
+    assert client.get("/api/v1/widgets").json() == [
+        {"id": "sample", "label": "sample widget"}]
 
     health = client.get("/api/v1/health").json()
     plugins = {p["id"]: p for p in health["plugins"]}
-    assert set(plugins) == {"geometry", "matter"}
-    for p in plugins.values():
-        assert p["status"] == "active"
-        assert p["error"] is None
-        assert p["contributions"]["api_routers"] == 1
-        assert p["contributions"]["sage_tools"] > 0
-    assert plugins["geometry"]["display_name"] == "Spacetime Geometry (Metric Forge)"
+    assert set(plugins) == {"widget"}
+    widget = plugins["widget"]
+    assert widget["status"] == "active" and widget["error"] is None
+    assert widget["display_name"] == "Widget Lab"
+    assert widget["contributions"] == {
+        "api_routers": 1, "sage_tools": 2, "selftest_suites": 1,
+        "task_types": 1, "persistence_metadata": 1, "sage_packs": 1}
 
 
-def test_operator_disable_withdraws_domain(tmp_path, monkeypatch):
-    client = _fresh_client(tmp_path, monkeypatch,
-                           {"FORGE_PLUGINS_DISABLE": "matter"})
+def test_operator_disable_withdraws_plugin(tmp_path, monkeypatch):
+    import plugin_fixture
 
-    # matter endpoints are gone, not erroring
-    assert client.get("/api/v1/matter/materials").status_code == 404
+    client = _fresh_client(tmp_path, monkeypatch, [plugin_fixture.sample_plugin()],
+                           {"FORGE_PLUGINS_DISABLE": "widget"})
 
-    # geometry and the platform shell are untouched
-    assert client.get("/api/v1/metrics").status_code == 200
+    # the plugin's route is gone, not erroring
+    assert client.get("/api/v1/widgets").status_code == 404
+
     health = client.get("/api/v1/health")
     assert health.status_code == 200
-    plugins = {p["id"]: p for p in health.json()["plugins"]}
-    assert plugins["matter"]["status"] == "disabled"
-    assert "FORGE_PLUGINS_DISABLE" in plugins["matter"]["error"]
-    assert plugins["geometry"]["status"] == "active"
+    widget = {p["id"]: p for p in health.json()["plugins"]}["widget"]
+    assert widget["status"] == "disabled"
+    assert "FORGE_PLUGINS_DISABLE" in widget["error"]
 
 
-def test_platform_shell_survives_all_plugins_disabled(tmp_path, monkeypatch):
-    """The 'Forge runs without plugins' property, approximated with the two
-    in-repo plugins force-disabled: shell, health, fabric, and SAGE stay up."""
-    client = _fresh_client(tmp_path, monkeypatch,
-                           {"FORGE_PLUGINS_DISABLE": "geometry,matter"})
-
-    assert client.get("/api/v1/metrics").status_code == 404
-    assert client.get("/api/v1/matter/materials").status_code == 404
+def test_platform_serves_itself_with_no_plugins(tmp_path, monkeypatch):
+    """The behavioral requirement in full: no plugin installed at all, and
+    the shell, health, fabric, and SAGE surfaces still work."""
+    client = _fresh_client(tmp_path, monkeypatch, [])
 
     health = client.get("/api/v1/health")
     assert health.status_code == 200
     body = health.json()
-    assert all(p["status"] == "disabled" for p in body["plugins"])
-    # core subsystems still routed
+    assert body["status"] == "ok"          # not degraded: core checks only
+    assert body["plugins"] == []
     assert client.get("/api/v1/workers").status_code == 200
     assert client.get("/api/v1/sage/programs").status_code == 200
+    assert client.get("/api/v1/queue-workers").status_code == 200
+
+
+def test_broken_plugin_is_isolated_and_reported(tmp_path, monkeypatch):
+    """A plugin whose register hook raises must not take the platform — or
+    a healthy sibling — down with it."""
+    import plugin_fixture
+    from forge_sdk import PluginManifest, SimplePlugin
+
+    def _explode(registry):
+        raise RuntimeError("plugin is broken")
+
+    broken = SimplePlugin(
+        PluginManifest(id="broken", display_name="Broken", version="1.0.0"),
+        register=_explode)
+    client = _fresh_client(tmp_path, monkeypatch,
+                           [broken, plugin_fixture.sample_plugin()])
+
+    plugins = {p["id"]: p for p in client.get("/api/v1/health").json()["plugins"]}
+    assert plugins["broken"]["status"] == "disabled"
+    assert "plugin is broken" in plugins["broken"]["error"]
+    assert plugins["widget"]["status"] == "active"
+    assert client.get("/api/v1/widgets").status_code == 200
