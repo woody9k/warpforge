@@ -91,6 +91,7 @@ class PluginRegistry:
         self._selftest_suites: list[tuple[str, Any]] = []
         self._task_types: list[tuple[str, Any]] = []
         self._persistence_metadata: list[tuple[str, Any]] = []
+        self._sage_packs: list[tuple[str, Any]] = []
         self._registering: str | None = None
 
     # ------------------------------------------------------------ discovery
@@ -249,6 +250,24 @@ class PluginRegistry:
         return [(pid, m) for pid, m in self._persistence_metadata
                 if pid in active]
 
+    def add_sage_pack(self, pack: Any) -> None:
+        """Contribute a SAGE domain pack (forge_sdk.sage_packs.SagePack).
+        Pack names must be unique across plugins."""
+        pid = self._require_registering("add_sage_pack")
+        name = getattr(pack, "name", None)
+        if not name or not getattr(pack, "content", None):
+            raise ValueError("sage pack needs a name and content")
+        for _pid, existing in self._sage_packs:
+            if getattr(existing, "name", None) == name:
+                raise ValueError(
+                    f"sage pack {name!r} already contributed by plugin {_pid!r}")
+        self._sage_packs.append((pid, pack))
+        self._bump(pid, "sage_packs")
+
+    def sage_packs(self) -> list[tuple[str, Any]]:
+        active = self._active_ids()
+        return [(pid, p) for pid, p in self._sage_packs if pid in active]
+
     def add_selftest_suite(self, suite: Any) -> None:
         """Contribute a worker selftest suite (forge_sdk.instruments
         .SelftestSuite).  Suite names and capabilities must be unique across
@@ -315,6 +334,7 @@ class PluginRegistry:
         self._task_types = [(p, t) for p, t in self._task_types if p != pid]
         self._persistence_metadata = [(p, m) for p, m in self._persistence_metadata
                                       if p != pid]
+        self._sage_packs = [(p, k) for p, k in self._sage_packs if p != pid]
 
     def _disable(self, pid: str, manifest: PluginManifest | None,
                  error: str) -> PluginRecord:

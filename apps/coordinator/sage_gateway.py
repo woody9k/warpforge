@@ -57,7 +57,7 @@ from typing import Protocol
 from pydantic import ValidationError
 
 from apps.coordinator import store
-from forge_domain.entities import new_id
+from forge_domain.entities import content_hash as _content_hash, new_id
 from forge_sage import (
     Budget,
     BudgetExceeded,
@@ -1276,19 +1276,53 @@ def _finalize(run: ModelRun, status: ModelRunStatus, *, error: str | None = None
     return run
 
 
+def _domain_pack_sections(role: Role) -> tuple[str, list[dict]]:
+    """Active plugins' SAGE packs for ``role``, rendered as labeled
+    instruction sections plus a provenance summary for the prompt hash.
+
+    Packs are expertise loaded into SAGE Core (platform-split §5.3): they
+    join the *instruction* half of the prompt — after the role's own rules,
+    before the fenced untrusted context — because installing a plugin is an
+    operator act on the same trust level as editing a role prompt file.
+    """
+
+    from apps.plugins.registry import get_registry
+
+    sections, provenance = [], []
+    for pid, pack in get_registry().sage_packs():
+        if not pack.applies_to(role.value):
+            continue
+        sections.append(
+            f"\n\n# Domain expertise — {pack.name} pack "
+            f"v{pack.version} (plugin: {pid})\n\n{pack.content.strip()}\n")
+        provenance.append({"name": pack.name, "version": pack.version,
+                           "plugin": pid,
+                           "content_hash": _content_hash({"content": pack.content})})
+    return "".join(sections), provenance
+
+
 def _compose_prompt(role: Role, context: dict) -> tuple[str, str, str]:
     """Return (prompt_path, prompt, prompt_hash) for a role invocation.
 
     Composed once per invocation and reused verbatim by every quorum seat: the
     participants must differ only in *which model answered*, never in what
     they were asked.
+
+    The recorded prompt hash covers the role prompt file *and* every composed
+    domain pack, so a changed or newly installed pack is visible in each
+    ModelRun's provenance rather than hiding behind an unchanged role hash.
     """
 
     prompt_path = ROLE_PROMPT_PATHS[role]
     prompt_body = (REPO_ROOT / prompt_path).read_text()  # missing file fails loud
     template = build_prompt_template(role, prompt_body)
+    pack_text, pack_provenance = _domain_pack_sections(role)
+    instructions = prompt_body + pack_text
+    prompt_hash = (_content_hash({"role": template.content_hash,
+                                  "packs": pack_provenance})
+                   if pack_provenance else template.content_hash)
     # Context is embedded as data, clearly fenced as untrusted.
-    return prompt_path, build_prompt(prompt_body, context), template.content_hash
+    return prompt_path, build_prompt(instructions, context), prompt_hash
 
 
 def _worst_case_tokens(prompt: str, policy: ModelPolicy) -> int:
