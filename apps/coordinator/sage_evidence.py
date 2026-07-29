@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 
 from apps.coordinator import store
+from apps.coordinator.domain_store import geometry_store, matter_store
 from apps.coordinator.provenance import file_checksum
 from apps.coordinator.bundles import experiments_dir
 from forge_sage import EvidenceLink, EvidenceRelationship, ResearchProgram
@@ -117,7 +118,7 @@ def verify_matter_analysis(program: ResearchProgram, analysis_id: str,
     model said.
     """
 
-    record = store.load_matter_analysis(analysis_id)
+    record = matter_store().load_matter_analysis(analysis_id)
     if record is None:
         raise EvidenceError(f"analysis {analysis_id!r} does not exist")
     if record.get("status") != "completed":
@@ -148,7 +149,7 @@ def verify_geometry_experiment(program: ResearchProgram, experiment_id: str,
     byte for byte.
     """
 
-    record = store.load_experiment(experiment_id)
+    record = geometry_store().load_experiment(experiment_id)
     if record is None:
         raise EvidenceError(f"experiment {experiment_id!r} does not exist")
     status = record.status.value if hasattr(record.status, "value") else record.status
@@ -223,7 +224,7 @@ def verify_evidence_link(program: ResearchProgram, link: EvidenceLink) -> None:
             f"{link.source_type} {link.source_id!r} was not submitted by any "
             f"plan of program {program.id!r} (ownership check failed)")
     if geometry:
-        record = store.load_experiment(link.source_id)
+        record = geometry_store().load_experiment(link.source_id)
         status = None if record is None else (
             record.status.value if hasattr(record.status, "value") else record.status)
         if status != "completed":
@@ -232,7 +233,7 @@ def verify_evidence_link(program: ResearchProgram, link: EvidenceLink) -> None:
         bundle = _experiment_bundle_dir(link.source_id)
         verify_geometry_bundle(link.source_id)
     else:
-        record = store.load_matter_analysis(link.source_id)
+        record = matter_store().load_matter_analysis(link.source_id)
         if record is None or record.get("status") != "completed":
             raise EvidenceError(
                 f"analysis {link.source_id!r} is missing or not 'completed'")

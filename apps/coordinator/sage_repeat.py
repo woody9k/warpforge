@@ -47,6 +47,7 @@ Trust rules preserved
 from __future__ import annotations
 
 from apps.coordinator import sage_evidence, store
+from apps.coordinator.domain_store import matter_store
 from apps.coordinator.matter_runner import ComparisonError, compare_within_tolerance
 from apps.coordinator.sage_tools import call_tool
 from forge_domain.entities import new_id
@@ -335,7 +336,7 @@ def _submit_repeat_analyses(program: ResearchProgram, plan: ExperimentPlan,
         # same id instead of submitting a second time.
         aid = store.record_idempotent(
             program.id, _analysis_key(plan.id, step), "matter_analysis", new_id())
-        if store.load_matter_analysis(aid) is None:
+        if matter_store().load_matter_analysis(aid) is None:
             call_tool(program, Role.DESIGNER, "submit_matter_analysis",
                       {"configuration_id": configs[step], "seed": seed,
                        "analysis_id": aid})
@@ -349,8 +350,8 @@ def _compare(original: dict[str, str], repeat: dict[str, str], *,
 
     out: dict[str, dict] = {}
     for step in _STEPS:
-        a = MatterAnalysis.model_validate(store.load_matter_analysis(original[step]))
-        b = MatterAnalysis.model_validate(store.load_matter_analysis(repeat[step]))
+        a = MatterAnalysis.model_validate(matter_store().load_matter_analysis(original[step]))
+        b = MatterAnalysis.model_validate(matter_store().load_matter_analysis(repeat[step]))
         out[step] = compare_within_tolerance(
             a, b, relative_tolerance=relative_tolerance,
             absolute_tolerance=absolute_tolerance)

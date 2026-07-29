@@ -99,6 +99,8 @@ class PluginRegistry:
         self._task_types: list[tuple[str, Any]] = []
         self._persistence_metadata: list[tuple[str, Any]] = []
         self._sage_packs: list[tuple[str, Any]] = []
+        self._mcp_tools: list[tuple[str, Any]] = []
+        self._ui_modules: list[tuple[str, Any, str]] = []
         self._registering: str | None = None
 
     # ------------------------------------------------------------ discovery
@@ -275,6 +277,58 @@ class PluginRegistry:
         active = self._active_ids()
         return [(pid, p) for pid, p in self._sage_packs if pid in active]
 
+    def add_mcp_tools(self, tools: Any) -> None:
+        """Contribute MCP tool descriptors (opaque to the SDK; the MCP
+        adapter validates them).
+
+        Accepts a zero-argument callable as well as a sequence, and prefers
+        it: MCP tools typically bind SAGE tool *names*, which are not in the
+        allowlist until every plugin has registered and the sync has run.
+        Resolving lazily lets a plugin contribute them from its register
+        hook without depending on registration order.
+        """
+        pid = self._require_registering("add_mcp_tools")
+        self._mcp_tools.append((pid, tools))
+        self._bump(pid, "mcp_tools")
+
+    def mcp_tools(self) -> list[Any]:
+        active = self._active_ids()
+        out: list[Any] = []
+        seen: dict[str, str] = {}
+        for pid, tools in self._mcp_tools:
+            if pid not in active:
+                continue
+            resolved = tools() if callable(tools) else tools
+            for tool in resolved:
+                name = getattr(tool, "name", None)
+                if not name:
+                    raise ValueError(f"plugin {pid!r} contributed a nameless MCP tool")
+                if name in seen and seen[name] != pid:
+                    raise ValueError(
+                        f"MCP tool {name!r} contributed by both {seen[name]!r} "
+                        f"and {pid!r}")
+                seen[name] = pid
+                out.append(tool)
+        return out
+
+    def add_ui_module(self, path: Any, url_name: str | None = None) -> None:
+        """Contribute a browser JavaScript module registering this plugin's
+        UI sections.  The API serves it and the shell loads it at boot, so
+        plugin views need no edits to the platform's static files."""
+        pid = self._require_registering("add_ui_module")
+        name = url_name or f"{pid}.js"
+        for _pid, _path, existing in self._ui_modules:
+            if existing == name:
+                raise ValueError(
+                    f"UI module {name!r} already contributed by plugin {_pid!r}")
+        self._ui_modules.append((pid, path, name))
+        self._bump(pid, "ui_modules")
+
+    def ui_modules(self) -> list[tuple[str, Any, str]]:
+        active = self._active_ids()
+        return [(pid, path, name) for pid, path, name in self._ui_modules
+                if pid in active]
+
     def add_selftest_suite(self, suite: Any) -> None:
         """Contribute a worker selftest suite (forge_sdk.instruments
         .SelftestSuite).  Suite names and capabilities must be unique across
@@ -342,6 +396,9 @@ class PluginRegistry:
         self._persistence_metadata = [(p, m) for p, m in self._persistence_metadata
                                       if p != pid]
         self._sage_packs = [(p, k) for p, k in self._sage_packs if p != pid]
+        self._mcp_tools = [(p, t) for p, t in self._mcp_tools if p != pid]
+        self._ui_modules = [(p, path, n) for p, path, n in self._ui_modules
+                            if p != pid]
 
     def _disable(self, pid: str, manifest: PluginManifest | None,
                  error: str) -> PluginRecord:

@@ -256,6 +256,18 @@ def _register(registry):
     for task_type in _TASK_TYPES:
         registry.add_task_type(task_type)
     registry.add_persistence_metadata(GeometryBase.metadata)
+    from pathlib import Path as _Path
+
+    def _mcp_tools():
+        # Lazy: these bind SAGE tool names, which exist only after the
+        # registry has synced every plugin's specs into the allowlist.
+        from apps.mcp.tools_geometry import GEOMETRY_TOOLS
+
+        return GEOMETRY_TOOLS
+
+    registry.add_mcp_tools(_mcp_tools)
+    registry.add_ui_module(
+        _Path(__file__).resolve().parents[2] / "apps" / "web" / "static" / "js/plugins/geometry.js")
     registry.add_sage_pack(_load_pack("geometry"))
 
 
