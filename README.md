@@ -1,7 +1,19 @@
-# Metric Forge
+# Forge
 
-An open-source computational general-relativity platform for defining,
-analyzing, validating, and exploring candidate spacetime metrics.
+A platform for structured scientific investigation, and the computational
+general-relativity domain it was built around.
+
+**As of 2026-07-29 this repository is the platform** (`forge-platform`):
+Forge Core, SAGE (governed research orchestration), the plugin SDK, the
+Worker Fabric, the API and UI shell. It contains no physics. The spacetime
+geometry and matter domains — the original Metric Forge and Matter Forge —
+are plugins in
+[woody9k/forge-experiments](https://github.com/woody9k/forge-experiments),
+installed beside the platform and discovered through entry points. A
+platform with no plugin still runs; installing the plugins is what puts
+metrics, experiments and matter configurations on the page.
+
+The description below is of the whole product, platform plus domains.
 
 Metric Forge is **not a warp drive**. It is a numerical and symbolic research
 system whose first responsibility is to reproduce established results
@@ -130,10 +142,15 @@ Docker is the portable path: it brings up Postgres, Redis, the API/UI and both
 Celery workers, and runs the migrations for you.
 
 ```bash
-git clone <repository>
-cd metric-forge
+git clone git@github.com:woody9k/warpforge.git
+cd warpforge
 scripts/forge-up.sh
 ```
+
+> **Note (2026-07-29):** the image currently ships the platform only, so a
+> fresh compose stack has no geometry or matter until plugin installation
+> into the image is wired up (backlog P-8). Use the local install below for
+> the full product meanwhile.
 
 Then open <http://localhost:8000>. Select a metric, configure parameters and
 a 2-D grid slice, submit, and watch it run through the symbolic and numerical
@@ -176,6 +193,10 @@ neither HTTP provider has yet been exercised against a live endpoint
 ```bash
 python3.12 -m venv .venv && . .venv/bin/activate
 pip install -e ".[service,dev]"
+
+# the domains are plugins; install them beside the platform for the full product
+git clone git@github.com:woody9k/forge-experiments.git ../forge-experiments
+pip install -e ../forge-experiments
 
 # run the validation suite (states its tolerances in the output records)
 pytest

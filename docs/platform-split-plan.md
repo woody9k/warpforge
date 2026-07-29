@@ -1,7 +1,10 @@
 # Platform split plan: Forge Platform / Forge Experiments
 
-Status: **Phases 1–2 complete (2026-07-27, PRs #47–#60); Phase 3 not
-started.** Originally the Phase 1 deliverable — architecture assessment,
+Status: **Phases 1–3 complete (Phase 3 landed 2026-07-29, PRs #62–#66 and
+forge-experiments #1–#2). Phases 4–5 (conformance hardening, compat-shim
+cleanup) remain — tracked as the P-series in docs/backlog.md.**
+
+Originally the Phase 1 deliverable — architecture assessment,
 migration map, dependency rules, plugin contract proposal, and risk register
 for separating the platform (Forge Core + SAGE + SDK) from the experiment
 domains (Geometry, Matter), grounded in an import-level inventory as of
@@ -21,7 +24,7 @@ Guiding rule for every classification below:
 
 ## 1. Architecture assessment
 
-### 1.1 Current shape
+### 1.1 Current shape *(as surveyed in Phase 1, 2026-07-27 — historical)*
 
 Monorepo, single distribution (`metric-forge`), strict `apps → packages`
 dependency direction (verified — no package imports an app). Nine packages,
@@ -462,6 +465,16 @@ scenarios, real PostgreSQL, governed-loop demos).**
 9. SAGE prompt de-domaining + first domain packs; mock-script goldens updated
    deliberately (R6).
 10. Dependency contract tests (§4) turned on in CI.
+
+**Phase 3 — Extract Forge Experiments — COMPLETE (2026-07-29).** Done as
+history-preserving `git filter-repo` extraction into
+`woody9k/forge-experiments`, two-dist packaging, `forge.plugins` entry
+points, and a platform cutover that deleted 12,631 lines of domain code.
+Deviations worth noting: the platform still reaches installed plugins
+through three named runtime seams (domain_store, MCP resources, agent
+suites) rather than being fully domain-blind — that waits on the
+observation envelope (P-4); and per-plugin Alembic version tables were
+deferred again (P-5). Original plan text follows.
 
 **Phase 3 — Extract Forge Experiments.** Create `forge-experiments` repo
 (history-preserving `git filter-repo` extraction of moved paths so blame and

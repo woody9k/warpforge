@@ -426,7 +426,24 @@ S6d. **A quorum decision has no dedicated storage or UI.** The report is
     `outcome`/`role` columns, and a director-facing view of a divided panel,
     are the natural follow-ons.
 
-## Platform split (Phase 2, 2026-07)
+## Platform split (Phases 2–3, 2026-07)
+
+P0. **Installing a plugin means trusting its author with the platform.**
+Plugins are ordinary Python distributions: a `register()` hook runs at
+startup and pipeline stages run with the coordinator's database
+credentials, fabric CA key, and provider secrets in reach. There is no
+sandbox. The restricted expression parser protects *metric files*, not
+Python packages. This is why plugin installation is an operator act
+(`pip install`) and not a UI action or a SAGE tool — see
+`docs/plugin-installation-design.md` for the design that would change that
+and the authentication work it depends on.
+
+P9. **The Docker image ships platform-only.** Since the cutover, a default
+compose stack has no geometry or matter: the image installs
+`forge-platform`, and nothing installs the plugins into it. Running the
+full product in Docker needs a decision about how plugin distributions get
+into the image (build arg with a credential, a wheel drop, or a mounted
+editable checkout). Backlog P-8.
 
 P1. **The SAGE output schemas are still domain-shaped.** `PlannerOutput` /
 `DesignerOutput` carry `metric_hash` / `matter_version` /
@@ -441,17 +458,18 @@ P2. **The run state machine executes the matter path directly.**
 through; the edges are counted in the dependency contracts' TRACKED_DEBT
 ledger and generalize together with P1.
 
-P3. **Agents assemble their selftest suites and job executors by explicit
-import**, not through the plugin registry (`apps/agent/suites.py`; the job
-path imports the geometry runner lazily). Building the coordinator's
-registry on a worker host would drag FastAPI onto agents. How a remote agent
-obtains *plugin* code after the Phase 3 physical split is an open design
-question (backlog P-3).
+P3. **Worker agents have no way to obtain plugin code.** The agent loads
+whatever plugin suites and pipelines happen to be installed beside it, and
+the source bundle the installer ships now carries the platform only. So a
+freshly installed agent validates on the baseline suite and can run core
+work, but cannot execute a domain job unless an operator installed the
+plugin distribution on that host too. How plugin code should reach the
+fleet is an open design question (backlog P-3).
 
-P4. **Plugin UI section markup still lives in `index.html`.** The JS is
-split and registration-driven, and disabled plugins' sections hide, but the
-HTML fragments are statically co-located with the shell until plugin-served
-fragments exist (Phase 3).
+P4. ~~Plugin UI section markup lives in `index.html`.~~ **Closed
+2026-07-29.** Plugin UI modules are served from their own distribution and
+inject their own markup; `index.html` carries no plugin script tags and no
+plugin elements.
 
 P5. **The Alembic history is deliberately unified.** Model classes and
 metadata are plugin-owned, but all tables share one migration chain and one
@@ -464,7 +482,9 @@ P6. **`apps/mcp/resources.py` still reads geometry records directly**
 MCP tool modules are classified plugin-owned; the resource surface follows
 them in Phase 3.
 
-P7. **External plugins are honored but unproven.** `forge.plugins` entry
-points are discovered with failure isolation, but no out-of-repo plugin has
-ever been installed against the platform — that proof is the Phase 3/4
-example plugin + conformance harness.
+P7. ~~External plugins are honored but unproven.~~ **Closed 2026-07-29.**
+Both domains are installed from a separate distribution and discovered
+purely through entry points; the full cross-repository suite, including the
+§21 governed loop, passes that way. What remains unproven is a plugin
+written by someone *other* than this project — the example plugin and
+conformance harness (backlog P-2) are that check.
