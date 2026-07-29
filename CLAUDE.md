@@ -90,6 +90,11 @@ FORGE_TEST_POSTGRES_URL=postgresql+psycopg2://forge:forge@localhost:55432/forge 
 #   ./scripts/gh-runner-install.sh --daemon
 # Re-run failed workflows from the Actions tab once the runner is online.
 
+# check a plugin against the platform contract (backlog P-2). Reports
+# failures (contract broken) and warnings (allowed but probably a mistake):
+.venv/bin/python -m forge_sdk.testing --all
+.venv/bin/python -m forge_sdk.testing geometry --strict
+
 # run experiments / demos without the service stack.  The experiment
 # scripts live with their plugins now (forge-experiments):
 #   plugins/geometry/scripts/run_experiment.py schwarzschild -p mass=1.0
