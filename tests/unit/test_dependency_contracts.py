@@ -26,11 +26,14 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 
-GEOMETRY_FAMILY = {"forge_geometry", "forge_math", "forge_metrics",
-                   "forge_validation", "forge_verify"}
-DOMAIN_PACKAGES = GEOMETRY_FAMILY | {"forge_matter"}
-ALL_FORGE = DOMAIN_PACKAGES | {"forge_domain", "forge_sdk", "forge_fabric",
-                               "forge_sage", "forge_scoring"}
+#: Domain packages live in the forge-experiments repository.  The platform
+#: must never import one: after the Phase 3 cutover they are not even
+#: installed unless an operator installed the plugin.
+DOMAIN_PACKAGES = {"forge_geometry", "forge_math", "forge_metrics",
+                   "forge_validation", "forge_verify", "forge_matter",
+                   "forge_scoring"}
+PLATFORM_PACKAGES = {"forge_domain", "forge_sdk", "forge_fabric", "forge_sage"}
+ALL_FORGE = DOMAIN_PACKAGES | PLATFORM_PACKAGES
 
 #: package -> forge packages it may import (its own name always allowed)
 PACKAGE_RULES = {
@@ -38,61 +41,26 @@ PACKAGE_RULES = {
     "forge_sdk": {"forge_domain"},
     "forge_fabric": {"forge_domain", "forge_sdk"},
     "forge_sage": {"forge_domain", "forge_sdk"},
-    "forge_scoring": {"forge_domain"},  # scoring fn moves to geometry (D4/Phase 3)
-    "forge_matter": {"forge_domain", "forge_sdk"},
-    # geometry is one plugin family: its packages may import each other,
-    # except forge_verify (independence invariant, tested separately).
-    **{pkg: GEOMETRY_FAMILY | {"forge_domain", "forge_sdk"}
-       for pkg in GEOMETRY_FAMILY},
 }
 
-#: _compat_ shims scheduled for Phase 5 removal — file -> allowed extra edge.
-COMPAT_SHIMS = {
-    "packages/forge_domain/__init__.py": {"forge_geometry"},
-    "packages/forge_domain/entities.py": {"forge_geometry"},
-}
-
-#: App modules owned by a plugin (destined for forge-experiments, Phase 3);
-#: they may import their own domain's packages.
-PLUGIN_OWNED_APPS = {
-    "apps/api/geometry.py", "apps/api/matter.py",
-    "apps/coordinator/runner.py", "apps/coordinator/matter_runner.py",
-    "apps/coordinator/queue_tasks_geometry.py",
-    "apps/coordinator/sage_tools_geometry.py",
-    "apps/coordinator/sage_tools_matter.py",
-    "apps/coordinator/store_geometry.py", "apps/coordinator/store_matter.py",
-    "apps/mcp/tools_geometry.py", "apps/mcp/tools_matter.py",
-    # _compat_: explicit agent-side suite assembly until plugin distribution
-    # to agents exists (see apps/agent/suites.py docstring).
+#: Modules allowed to name a domain package, and only as a *string* resolved
+#: at runtime (importlib) — never a real import.  These are the seams where
+#: the platform reaches installed plugins: the domain-store accessor for the
+#: matter-path governed loop (limitations P2, retired by backlog P-4), the
+#: MCP resource surface, and the agent's suite/executor lookup (P-3).
+RUNTIME_RESOLUTION_ALLOWED = {
+    "apps/coordinator/domain_store.py",
+    "apps/mcp/resources.py",
     "apps/agent/suites.py",
+    "apps/agent/main.py",
 }
 
-#: Core app modules with a known domain edge, counted until paid down.
-#: The v0.1 governed loop is matter-path-only by design (CLAUDE.md §9); its
-#: run-state-machine handlers generalize with the observation envelope in
-#: Phase 3.  file -> the exact set of domain packages it may touch.
+#: The two governed-loop handlers still typed against matter entities
+#: (limitations P2).  They import lazily *inside* functions and fail loudly
+#: without the plugin; the observation envelope (P-4) retires them.
 TRACKED_DEBT = {
     "apps/coordinator/sage_repeat.py": {"forge_matter"},
     "apps/coordinator/sage_runtime.py": {"forge_matter"},
-}
-
-#: Core modules that still reference plugin-owned *modules*.  Every entry is
-#: expected to disappear in the Phase 3 cutover PR (the plugins move to
-#: forge-experiments and are discovered as entry points), so this doubles as
-#: the cutover work list.  New entries are not allowed; removing one when the
-#: cutover lands is the point.
-CUTOVER_DEBT = {
-    # _compat_ re-export shims introduced by the Phase 2 splits.
-    "apps/coordinator/store.py",
-    "apps/coordinator/sage_tools.py",
-    # In-repo plugin registration; becomes pure entry-point discovery.
-    "apps/plugins/registry.py",
-    # MCP surfaces that follow their tool modules to the plugins.
-    "apps/mcp/server.py",
-    "apps/mcp/resources.py",
-    # Agent-side suite/executor assembly — the open design question is how a
-    # remote host obtains plugin code at all (backlog P-3).
-    "apps/agent/main.py",
 }
 
 
@@ -113,10 +81,18 @@ def _package_files():
         yield path.relative_to(REPO).as_posix(), path.parts[len(REPO.parts) + 1], path
 
 
+def test_platform_ships_no_domain_packages():
+    """The cutover's headline property: this repository contains no physics."""
+    present = {p.name for p in (REPO / "packages").iterdir() if p.is_dir()}
+    assert not (present & DOMAIN_PACKAGES), (
+        f"domain packages found in the platform: {sorted(present & DOMAIN_PACKAGES)}")
+    assert present == PLATFORM_PACKAGES
+
+
 def test_package_import_rules():
     violations = []
     for rel, pkg, path in _package_files():
-        allowed = PACKAGE_RULES[pkg] | {pkg} | COMPAT_SHIMS.get(rel, set())
+        allowed = PACKAGE_RULES[pkg] | {pkg}
         bad = (_imports(path) & ALL_FORGE) - allowed
         if bad:
             violations.append(f"{rel} imports {sorted(bad)}")
@@ -141,7 +117,7 @@ def test_core_apps_do_not_import_domain_packages():
     violations = []
     for path in sorted((REPO / "apps").rglob("*.py")):
         rel = path.relative_to(REPO).as_posix()
-        if rel in PLUGIN_OWNED_APPS:
+        if rel in RUNTIME_RESOLUTION_ALLOWED:
             continue
         allowed = TRACKED_DEBT.get(rel, set())
         bad = (_imports(path) & DOMAIN_PACKAGES) - allowed
@@ -156,8 +132,7 @@ def test_core_apps_do_not_import_domain_packages():
 def test_tracked_debt_entries_still_exist():
     """A paid-down debt must leave the ledger — a stale exemption is a hole
     the contract no longer covers."""
-    for rel, packages in {**TRACKED_DEBT,
-                          **{k: v for k, v in COMPAT_SHIMS.items()}}.items():
+    for rel, packages in TRACKED_DEBT.items():
         path = REPO / rel
         assert path.exists(), f"{rel} is gone; remove its exemption"
         remaining = _imports(path) & packages
@@ -166,51 +141,24 @@ def test_tracked_debt_entries_still_exist():
             f"exemption so the contract tightens")
 
 
-def test_core_apps_do_not_import_plugin_owned_modules():
-    """The contract above catches core→domain *packages*; this catches
-    core→plugin-owned *app modules*, which is how the platform kept a
-    geometry dependency that only surfaced when the plugins were installed
-    from the experiments repository (fabric_runtime → the geometry runner,
-    for a bundle path that core already owns)."""
-    plugin_modules = {rel[len("apps/"):-len(".py")].replace("/", ".")
-                      for rel in PLUGIN_OWNED_APPS if rel.endswith(".py")}
-    names = {m.rsplit(".", 1)[-1] for m in plugin_modules}
+def test_domain_names_appear_only_as_runtime_resolution():
+    """Where the platform must reach an installed plugin it does so by
+    *name*, resolved at runtime, from a listed seam — never by import."""
     violations = []
     for path in sorted((REPO / "apps").rglob("*.py")):
         rel = path.relative_to(REPO).as_posix()
-        if rel in PLUGIN_OWNED_APPS or rel in TRACKED_DEBT or rel in CUTOVER_DEBT:
+        if rel in RUNTIME_RESOLUTION_ALLOWED or rel in TRACKED_DEBT:
             continue
-        tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module and \
-                    node.module.startswith("apps."):
-                # `from apps.coordinator import runner, store`
-                hit = {a.name for a in node.names} & names
-                if node.module == "apps.coordinator" and hit:
-                    violations.append(f"{rel} imports {sorted(hit)}")
-                # `from apps.coordinator.runner import x`
-                if node.module[len("apps."):] in plugin_modules:
-                    violations.append(f"{rel} imports {node.module}")
+        bad = _imports(path) & DOMAIN_PACKAGES
+        if bad:
+            violations.append(f"{rel} imports {sorted(bad)}")
     assert not violations, (
-        "core app modules import plugin-owned modules — they vanish when the "
-        "plugin moves to forge-experiments:\n" + "\n".join(violations))
+        "platform modules import domain packages, which are not installed "
+        "unless an operator installed the plugin:\n" + "\n".join(violations))
 
 
-def test_plugin_owned_apps_list_is_current():
-    for rel in PLUGIN_OWNED_APPS:
-        assert (REPO / rel).exists(), f"{rel} moved or was deleted; update the list"
+def test_runtime_resolution_seams_still_exist():
+    for rel in RUNTIME_RESOLUTION_ALLOWED:
+        assert (REPO / rel).exists(), f"{rel} is gone; remove it from the list"
 
 
-def test_cutover_debt_entries_still_reference_plugins():
-    """Same ratchet as TRACKED_DEBT: once the cutover removes a reference,
-    its entry must go, so the list cannot outlive the work it describes."""
-    plugin_modules = {rel[len("apps/"):-len(".py")].replace("/", ".")
-                      for rel in PLUGIN_OWNED_APPS if rel.endswith(".py")}
-    names = {m.rsplit(".", 1)[-1] for m in plugin_modules}
-    for rel in CUTOVER_DEBT:
-        path = REPO / rel
-        assert path.exists(), f"{rel} is gone; remove its CUTOVER_DEBT entry"
-        text = path.read_text()
-        assert any(n in text for n in names | plugin_modules), (
-            f"{rel} no longer references a plugin-owned module — remove its "
-            f"CUTOVER_DEBT entry")

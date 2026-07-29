@@ -47,7 +47,10 @@ def test_data_root_prefers_env_override(monkeypatch, tmp_path):
     monkeypatch.setenv(DATA_ROOT_ENV, str(tmp_path))
     assert data_root() == tmp_path
     monkeypatch.delenv(DATA_ROOT_ENV)
-    assert (data_root() / "prompts").is_dir()  # source checkout
+    # The platform's own runtime data (SAGE role prompts) ships as package
+    # data now; data_root remains for plugin-supplied directories and the
+    # installer sources, so assert on something it still owns.
+    assert (data_root() / "scripts").is_dir()  # source checkout
 
 
 def test_missing_data_dir_fails_with_instructions(monkeypatch, tmp_path):

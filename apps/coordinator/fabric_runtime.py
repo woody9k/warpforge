@@ -38,14 +38,24 @@ AGENT_VERSION = "0.3.0"
 HEARTBEAT_INTERVAL_S = 15
 MISSED_HEARTBEATS_SUSPECT = 3
 
-#: The single runtime profile the v0.3.0 vertical slice executes under.
+def native_capabilities() -> list[str]:
+    """Capabilities this deployment can validate: the platform baseline plus
+    whatever installed plugins registered suites for.  Derived rather than
+    hardcoded — the capability names used to be geometry's (symbolic_sympy,
+    numerical_numpy), which put domain vocabulary in core infrastructure."""
+    _ensure_plugin_suites()
+    return sorted(CAPABILITY_SUITES)
+
+
+#: The runtime profile the local coordinator host advertises.  Its capability
+#: list is filled in at registration time from native_capabilities().
 NATIVE_PROFILE = RuntimeProfile(
     name="warp-forge-native-cpu",
     version="0.3.0",
     runtime_type="native",
     architectures=["linux-x86_64", "linux-arm64", "darwin-arm64", "windows-x86_64"],
-    capabilities=["symbolic_sympy", "numerical_numpy"],
-    self_test_suite="symbolic-cpu-v1",
+    capabilities=["baseline_execution"],
+    self_test_suite="baseline-cpu-v1",
     resource_defaults={"cpu_threads": 2, "memory_gb": 4, "scratch_gb": 5},
     precision={"float64": "validated"},
 )
@@ -121,7 +131,7 @@ def register_local_host() -> WorkerHost:
     host.approval_note = "auto-approved local coordinator host"
     host.state = transition(host.state, WorkerHostState.VALIDATING)
     store.save_worker_host(host)
-    for cap_name in NATIVE_PROFILE.capabilities:
+    for cap_name in native_capabilities():
         store.save_capability(RuntimeCapability(
             host_id=host.id, name=cap_name, state=CapabilityState.DETECTED,
             runtime_profile_hash=NATIVE_PROFILE.hash,
@@ -141,9 +151,10 @@ def create_experiment_job(experiment_payload: dict, placement: dict | None = Non
         job_type="metric_experiment",
         payload={"experiment": experiment_payload},
         runtime_profile_hash=NATIVE_PROFILE.hash,
-        requirements=JobRequirements(
-            capabilities=["symbolic_sympy", "numerical_numpy"],
-            **(requirements or {})),
+        # No implicit capability requirement: what a job needs is the
+        # caller's (or the contributing plugin's) statement, not something
+        # core infers from a job type it does not own.
+        requirements=JobRequirements(**(requirements or {})),
         placement=PlacementPolicy(**(placement or {})),
     )
     store.save_fabric_job(job)

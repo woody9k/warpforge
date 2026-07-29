@@ -90,8 +90,21 @@ from forge_sage import (
 from forge_sage.states import ModelRunStatus
 
 #: Where prompts/ lives (repo root in a source checkout; see apps.paths).
-from apps.paths import data_root as _data_root
-REPO_ROOT = _data_root()
+def _prompt_file(prompt_path: str):
+    """Locate a role-prompt file that ships as package data.
+
+    The *recorded* path stays "prompts/sage/<role>.md" — it is provenance on
+    every ModelRun — while the bytes come from inside the installed
+    distribution, so a wheel install needs no repository checkout beside it.
+    """
+    from importlib import resources
+    from pathlib import Path
+
+    rel = prompt_path.removeprefix("prompts/")
+    target = resources.files("apps") / "prompts"
+    for part in rel.split("/"):
+        target = target / part
+    return Path(str(target))
 
 #: Consecutive failures after which a provider's circuit opens.
 CIRCUIT_THRESHOLD = 3
@@ -1316,7 +1329,7 @@ def _compose_prompt(role: Role, context: dict) -> tuple[str, str, str]:
     """
 
     prompt_path = ROLE_PROMPT_PATHS[role]
-    prompt_body = (REPO_ROOT / prompt_path).read_text()  # missing file fails loud
+    prompt_body = _prompt_file(prompt_path).read_text()  # missing file fails loud
     template = build_prompt_template(role, prompt_body)
     pack_text, pack_provenance = _domain_pack_sections(role)
     instructions = prompt_body + pack_text

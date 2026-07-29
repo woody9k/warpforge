@@ -47,8 +47,7 @@ Trust rules preserved
 from __future__ import annotations
 
 from apps.coordinator import sage_evidence, store
-from apps.coordinator.domain_store import matter_store
-from apps.coordinator.matter_runner import ComparisonError, compare_within_tolerance
+from apps.coordinator.domain_store import matter_runner, matter_store
 from apps.coordinator.sage_tools import call_tool
 from forge_domain.entities import new_id
 from forge_sage import (
@@ -212,7 +211,7 @@ def run_repeat(program: ResearchProgram, claim: Claim, plan: ExperimentPlan, *,
                                    absolute_tolerance=absolute_tolerance)
         except sage_evidence.EvidenceError as exc:
             failure = f"repeat evidence failed re-verification: {exc}"
-        except ComparisonError as exc:
+        except matter_runner().ComparisonError as exc:
             failure = f"comparison could not be performed: {exc}"
 
     agrees = failure is None and all(c["agrees"] for c in comparisons.values())
@@ -352,7 +351,7 @@ def _compare(original: dict[str, str], repeat: dict[str, str], *,
     for step in _STEPS:
         a = MatterAnalysis.model_validate(matter_store().load_matter_analysis(original[step]))
         b = MatterAnalysis.model_validate(matter_store().load_matter_analysis(repeat[step]))
-        out[step] = compare_within_tolerance(
+        out[step] = matter_runner().compare_within_tolerance(
             a, b, relative_tolerance=relative_tolerance,
             absolute_tolerance=absolute_tolerance)
     return out

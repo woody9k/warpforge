@@ -3,9 +3,9 @@
 Both entry paths into the platform — the FastAPI app and any process that
 dispatches SAGE tools directly (the MCP server, the scheduler, tests) — need
 the same view of installed plugins.  ``get_registry`` builds it once per
-process: register the built-in domain plugins, discover external
-``forge.plugins`` entry points, then sync SAGE tool specs into the
-server-side allowlist.
+process: discover ``forge.plugins`` entry points, then sync SAGE tool specs
+into the server-side allowlist.  The platform ships no plugins of its own;
+domains arrive as installed distributions (forge-experiments).
 
 The sync is where plugin tool contributions meet SAGE policy, and it is
 deliberately unforgiving: a plugin whose tool shadows a core tool, or
@@ -41,15 +41,8 @@ def reset_registry() -> None:
 
 
 def _build() -> PluginRegistry:
-    # Imported here, not at module top: the plugin declarations import
-    # coordinator modules that themselves resolve tools through us.
-    from apps.api.geometry import plugin as geometry_plugin
-    from apps.api.matter import plugin as matter_plugin
-
     registry = PluginRegistry()
-    registry.register_plugin(geometry_plugin)
-    registry.register_plugin(matter_plugin)
-    registry.discover()  # external forge.plugins entry points + finalize
+    registry.discover()  # forge.plugins entry points + finalize
     _sync_sage_tools(registry)
     _sync_selftest_suites(registry)
     return registry

@@ -72,7 +72,10 @@ include = ["forge_*", "apps", "apps.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-forge_matter = ["data/*.yaml"]
+# SAGE role prompts ship inside the distribution: they are platform content,
+# and an installed platform must not need a repository checkout beside it to
+# run its own governed loop.
+apps = ["prompts/sage/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

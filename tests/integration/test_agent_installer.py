@@ -53,9 +53,13 @@ def test_bundle_checksum_matches_and_contents_are_allowlisted(client):
     # the agent needs these
     assert any(n.startswith("apps/agent") for n in names)
     assert any(n.startswith("packages/forge_fabric") for n in names)
-    assert any(n.startswith("packages/forge_math") for n in names)
-    assert any(n.startswith("metrics/minkowski") for n in names)
     assert "pyproject.toml" in names
+    # ...and no longer carries a domain: the pipelines that execute jobs
+    # belong to plugins, which a worker host installs separately (backlog
+    # P-3 decides how). A bundle that shipped one would be shipping physics
+    # the platform no longer has.
+    assert not any(n.startswith("packages/forge_math") for n in names)
+    assert not any(n.startswith("metrics/") for n in names)
     assert "docker/requirements-agent.txt" in names
     # the agent must NOT receive service internals or secrets
     assert not any("store.py" in n for n in names)          # no DB layer

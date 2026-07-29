@@ -238,8 +238,18 @@ class WorkerAgent:
                                          "progress_fraction": 0.0}, attempt_id)
 
         # execute in an attempt-scoped scratch bundle dir
-        from apps.coordinator import runner as exp_runner
-        from forge_domain.entities import Experiment
+        # The pipeline that executes this job belongs to a plugin; resolve
+        # it from what is installed on this host (backlog P-3 decides how
+        # plugin code gets here in the first place).
+        import importlib
+
+        try:
+            exp_runner = importlib.import_module("forge_geometry.app.runner")
+            from forge_geometry.entities import Experiment
+        except ModuleNotFoundError as exc:
+            raise RuntimeError(
+                "this job needs the geometry plugin, which is not installed "
+                "on this worker host") from exc
         exp = Experiment.model_validate(job["payload"]["experiment"])
         with tempfile.TemporaryDirectory(dir=self.scratch) as tmp:
             old = os.environ.get("EXPERIMENTS_DIR")

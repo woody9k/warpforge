@@ -1,25 +1,14 @@
-"""Relocation tests for the restricted parser (platform-split D3).
+"""The restricted parser is a platform security boundary (platform-split D3).
 
-The parser's behavior suite lives in test_parser.py and still imports the
-forge_metrics.parser compat path, so the shim stays exercised.  These tests
-pin the relocation itself.
+Its behavior suite is test_parser.py.  This file pins the packaging
+property: the parser ships in the SDK, and importing the SDK does not drag
+SymPy into a plugin that never parses an expression.
 """
 
 from __future__ import annotations
 
 import subprocess
 import sys
-
-
-def test_compat_shim_reexports_identical_objects():
-    import forge_metrics.parser as shim
-    import forge_sdk.expressions as sdk
-
-    assert shim.parse_expression is sdk.parse_expression
-    assert shim.RestrictedParseError is sdk.RestrictedParseError
-    assert shim.ALLOWED_FUNCTIONS is sdk.ALLOWED_FUNCTIONS
-    assert shim.ALLOWED_CONSTANTS is sdk.ALLOWED_CONSTANTS
-    assert shim.MAX_EXPRESSION_LENGTH == sdk.MAX_EXPRESSION_LENGTH
 
 
 def test_importing_forge_sdk_does_not_import_sympy():

@@ -68,15 +68,6 @@ def _get_worker_fleet_summary(program, args):
     return {"host_count": len(hosts), "hosts_by_state": by_state}
 
 
-def bundle_manifest(experiment_id: object) -> dict:
-    """_compat_: moved to ``sage_tools_geometry`` (platform-split Phase 2).
-    Lazy so the geometry module's import of this one stays acyclic; remove
-    with the other shims in Phase 5."""
-
-    from apps.coordinator.sage_tools_geometry import bundle_manifest as _bm
-    return _bm(experiment_id)
-
-
 def _list_prior_hypotheses(program, args):
     return {"hypotheses": store.hypotheses_for_program(program.id)}
 

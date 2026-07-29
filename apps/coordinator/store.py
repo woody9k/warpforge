@@ -1628,33 +1628,3 @@ def idempotency_claim_state(program_id: str, key: str) -> dict | None:
         return {"object_id": row.object_id, "object_type": row.object_type,
                 "state": row.state, "holder": row.holder,
                 "claimed_at": row.claimed_at.isoformat() if row.claimed_at else None}
-
-
-# --------------------------------------------------------------------------
-# _compat_: geometry and matter persistence moved to store_geometry /
-# store_matter (platform-split Phase 2).  Lazy (PEP 562) because those
-# modules import session/_finite_json from here — an eager re-export would
-# be circular.  Remove with the other shims in Phase 5.
-
-_GEOMETRY_STORE_COMPAT = {
-    "MetricRow", "ExperimentRow", "ComputationResultRow",
-    "ValidationResultRow", "CandidateScoreRow",
-    "save_experiment", "save_results", "load_experiment", "list_experiments",
-    "experiment_validations", "experiment_results", "update_status",
-}
-_MATTER_STORE_COMPAT = {
-    "MatterConfigurationRow", "MatterAnalysisRow",
-    "save_matter_configuration", "load_matter_configuration",
-    "list_matter_configurations", "matter_children",
-    "save_matter_analysis", "load_matter_analysis", "matter_analyses_for",
-}
-
-
-def __getattr__(name: str):
-    if name in _GEOMETRY_STORE_COMPAT:
-        from apps.coordinator import store_geometry
-        return getattr(store_geometry, name)
-    if name in _MATTER_STORE_COMPAT:
-        from apps.coordinator import store_matter
-        return getattr(store_matter, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
