@@ -46,7 +46,10 @@ def get_queue_workers() -> list[dict]:
 def health() -> dict:
     checks = {"database": False, "experiments_dir": False}
     try:
-        store.list_experiments(limit=1)
+        # Probe a core table: health must not depend on any plugin's schema
+        # (it used to read the geometry experiments table, which made the
+        # platform report "degraded" whenever geometry was not installed).
+        store.list_worker_hosts()
         checks["database"] = True
     except Exception as exc:
         checks["database_error"] = str(exc)

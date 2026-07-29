@@ -17,7 +17,7 @@ from pathlib import Path
 
 from apps.coordinator import store
 from apps.coordinator.provenance import file_checksum
-from apps.coordinator.runner import experiments_dir
+from apps.coordinator.bundles import experiments_dir
 from forge_sage import EvidenceLink, EvidenceRelationship, ResearchProgram
 
 _SAFE_ID = re.compile(r"^[a-f0-9]{32}$")
