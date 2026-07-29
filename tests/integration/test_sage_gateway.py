@@ -6,6 +6,13 @@ classification, circuit breaking, budget gating — and the policy engine's
 denial paths, all against a temp SQLite store.
 """
 
+# Platform-split Phase 3: the policy cases expressed through *domain*
+# tools (submit_geometry_experiment, matter configuration reads, bundle
+# manifests) moved to the forge-experiments repository.  The equivalent
+# platform-level guarantees — autonomy levels, role scoping, audit rows,
+# tools declared without handlers — are covered here and in
+# tests/unit/test_sage_tool_registration.py against the synthetic plugin.
+
 from __future__ import annotations
 
 import json
@@ -301,29 +308,6 @@ def test_role_allowlist_denied(env):
     assert not d.allowed and "not allowlisted" in d.reason
 
 
-def test_level_0_cannot_submit(env):
-    """The autonomy gate, isolated: an *activated* L0 program still cannot
-    submit, so the denial is about the level rather than the status."""
-    _, _, policy, _, _ = env
-    from forge_sage import ProgramStatus, Role
-    prog = _program()  # default L0 advisory
-    prog.status = ProgramStatus.ACTIVE
-    d = policy.authorize(prog, Role.DESIGNER, "submit_geometry_experiment")
-    assert not d.allowed and "cannot submit" in d.reason
-
-
-def test_level_1_may_submit(env):
-    """L1 submits only once a director has activated the program — the level
-    alone is self-declared (see test_self_declared_autonomy_cannot_submit_
-    before_activation)."""
-    _, _, policy, _, _ = env
-    from forge_sage import AutonomyLevel, AutonomyPolicy, ProgramStatus, Role
-    prog = _program(policy=AutonomyPolicy(level=AutonomyLevel.L1_APPROVED_PLAN))
-    prog.status = ProgramStatus.ACTIVE
-    d = policy.authorize(prog, Role.DESIGNER, "submit_geometry_experiment")
-    assert d.allowed
-
-
 def test_terminal_program_permits_nothing(env):
     _, _, policy, _, _ = env
     from forge_sage import ProgramStatus, Role
@@ -356,45 +340,6 @@ def test_denied_tool_call_is_audited(env):
     assert calls[0]["detail"]["policy"]["reason"]
 
 
-def test_registry_tool_without_impl_fails_honest(env):
-    store, _, _, tools, _ = env
-    from forge_sage import AutonomyLevel, AutonomyPolicy, Role
-    prog = _program(policy=AutonomyPolicy(level=AutonomyLevel.L1_APPROVED_PLAN))
-    prog.status = prog.status.__class__.ACTIVE
-    store.save_program(prog)
-    # ``create_matter_configuration`` is declared in the registry but has no
-    # implementation yet; it must say so rather than pretend.
-    with pytest.raises(tools.ToolExecutionError, match="not available in this phase"):
-        tools.call_tool(prog, Role.DESIGNER, "create_matter_configuration", {})
-    # The attempt is still audited.
-    assert store.tool_calls_for_program(prog.id)[0]["allowed"] is False
-
-
-def test_bundle_manifest_rejects_path_traversal(env, monkeypatch):
-    """Regression: experiment_id must not escape the experiment store."""
-    store, _, _, tools, tmp_path = env
-    from forge_sage import Role
-    # A manifest OUTSIDE the store that traversal previously reached.
-    exp_root = tmp_path / "experiments"
-    exp_root.mkdir()
-    (tmp_path / "manifest.json").write_text('{"secret": "outside"}')
-    monkeypatch.setenv("EXPERIMENTS_DIR", str(exp_root))
-    prog = _program()
-    store.save_program(prog)
-    for hostile in ("..", "../", "a/../..", "../../etc", "x" * 64 + "/..",
-                    "ABCDEF"):  # last: wrong shape (uppercase)
-        with pytest.raises(tools.ToolExecutionError, match="invalid id|no bundle"):
-            tools.call_tool(prog, Role.ANALYST, "get_bundle_manifest",
-                            {"experiment_id": hostile})
-    # A well-formed id inside the store still works.
-    good_id = "a" * 32
-    (exp_root / good_id).mkdir()
-    (exp_root / good_id / "manifest.json").write_text('{"ok": true}')
-    out = tools.call_tool(prog, Role.ANALYST, "get_bundle_manifest",
-                          {"experiment_id": good_id})
-    assert out == {"ok": True}
-
-
 def test_manager_output_is_schema_validated(env, tmp_path, monkeypatch):
     store, gateway, _, _, _ = env
     from forge_sage import Role
@@ -412,40 +357,3 @@ def test_manager_output_is_schema_validated(env, tmp_path, monkeypatch):
     assert run.status.value == "failed"
 
 
-def test_read_tools_execute_and_audit(env):
-    store, _, _, tools, _ = env
-    from forge_sage import Role
-    prog = _program()
-    store.save_program(prog)
-    out = tools.call_tool(prog, Role.PLANNER, "list_metrics", {})
-    assert {m["name"] for m in out["metrics"]} >= {"minkowski", "schwarzschild"}
-    out = tools.call_tool(prog, Role.PLANNER, "get_policy", {})
-    assert out["autonomy"]["level"] == 0
-    calls = store.tool_calls_for_program(prog.id)
-    assert [c["allowed"] for c in calls] == [True, True]
-
-
-def test_self_declared_autonomy_cannot_submit_before_activation(env):
-    """S5b regression: a caller declares its own ``autonomy_level`` at program
-    creation, so Level 1 on its own is a self-assertion, not a governance
-    control.  A DRAFT program must therefore be unable to reach a submission
-    tool no matter what level it claims — a director has to activate it first.
-    Proposal-class writes stay available in draft (Level-0 advisory work)."""
-    _, _, policy, _, _ = env
-    from forge_sage import AutonomyLevel, AutonomyPolicy, ProgramStatus, Role
-
-    prog = _program(policy=AutonomyPolicy(level=AutonomyLevel.L1_APPROVED_PLAN))
-    assert prog.status == ProgramStatus.DRAFT  # self-declared L1, never activated
-
-    for tool in ("submit_matter_analysis", "mutate_matter_configuration",
-                 "submit_geometry_experiment"):
-        decision = policy.authorize(prog, Role.DESIGNER, tool)
-        assert not decision.allowed, f"{tool} reachable from a DRAFT program"
-        assert "activate" in decision.reason
-
-    # Proposing is still legitimate before activation.
-    assert policy.authorize(prog, Role.PLANNER, "create_hypothesis").allowed
-
-    # Once a director activates it, submission is permitted.
-    prog.status = ProgramStatus.ACTIVE
-    assert policy.authorize(prog, Role.DESIGNER, "submit_matter_analysis").allowed

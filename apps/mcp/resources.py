@@ -43,26 +43,40 @@ def _http(fn: Callable[[], dict]) -> dict:
         raise McpResourceError(f"HTTP {exc.status_code}: {exc.detail}") from exc
 
 
-def _read_metric(params: dict) -> dict:
-    from apps.api.geometry import get_metric  # noqa: PLC0415
+def _plugin_reader(plugin_id: str, attr: str):
+    """Resolve a resource reader a plugin owns.
 
-    return _http(lambda: get_metric(params["name"]))
+    Geometry resources (metric definitions, experiment records, bundle
+    manifests) are read through the geometry plugin's MCP module, so the
+    platform's resource surface holds no domain code.  A missing plugin is
+    an explicit resource error, not an import crash.
+    """
+    from apps.coordinator.domain_store import DomainPluginRequired  # noqa: PLC0415
+    import importlib  # noqa: PLC0415
+
+    module = {"geometry": "forge_geometry.app.mcp_tools",
+              "matter": "forge_matter.app.mcp_tools"}[plugin_id]
+    try:
+        return getattr(importlib.import_module(module), attr)
+    except (ModuleNotFoundError, AttributeError) as exc:
+        raise McpResourceError(
+            f"this resource needs the {plugin_id!r} plugin, which is not "
+            f"installed") from exc
+
+
+def _read_metric(params: dict) -> dict:
+    return _http(lambda: _plugin_reader("geometry", "read_metric")(params["name"]))
 
 
 def _read_experiment(params: dict) -> dict:
-    from apps.api.geometry import get_experiment  # noqa: PLC0415
-
-    return _http(lambda: get_experiment(params["id"]))
+    return _http(lambda: _plugin_reader("geometry", "read_experiment")(params["id"]))
 
 
 def _read_manifest(params: dict) -> dict:
-    from apps.coordinator.sage_tools import (  # noqa: PLC0415
-        ToolExecutionError,
-        bundle_manifest,
-    )
+    from apps.coordinator.sage_tools import ToolExecutionError  # noqa: PLC0415
 
     try:
-        return bundle_manifest(params["id"])
+        return _plugin_reader("geometry", "read_bundle_manifest")(params["id"])
     except ToolExecutionError as exc:
         raise McpResourceError(str(exc)) from exc
 
@@ -185,14 +199,16 @@ def list_prompts_payload() -> list[dict]:
 def get_prompt(name: str, arguments: Mapping | None = None) -> dict:
     """Return one versioned role prompt, content-hashed, with fenced context."""
 
-    from apps.coordinator.sage_gateway import REPO_ROOT, build_prompt  # noqa: PLC0415
+    from apps.coordinator.sage_gateway import (  # noqa: PLC0415
+        _prompt_file, build_prompt,
+    )
 
     role = PROMPT_ROLES.get(name)
     if role is None:
         raise McpResourceError(
             f"unknown prompt {name!r}; known prompts: {sorted(PROMPT_ROLES)}")
     path = ROLE_PROMPT_PATHS[role]
-    body = (REPO_ROOT / path).read_text()  # a missing prompt file fails loud
+    body = _prompt_file(path).read_text()  # a missing prompt file fails loud
     template = build_prompt_template(role, body)
     context = dict(arguments or {})
     text = build_prompt(body, context) if context else body

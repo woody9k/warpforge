@@ -44,14 +44,18 @@ def enroll_ready_worker(client, WorkerAgent, tmp_path, name="forge-cpu-20"):
     return agent, wid
 
 
-def minkowski_payload():
-    from forge_domain.entities import Experiment, ExperimentStatus, GridSpec
-    return Experiment(
-        metric_name="minkowski", metric_version="1.0.0",
-        grid=GridSpec(bounds={"x": (-1, 1)}, resolution={"x": 8},
-                      slice_values={"t": 0, "y": 0, "z": 0}),
-        status=ExperimentStatus.QUEUED,
-    ).model_dump(mode="json")
+def job_payload():
+    """A job body the fabric treats as opaque.
+
+    Fabric schedules, leases, verifies and audits work; what the work *is*
+    belongs to whichever plugin contributed the task.  These tests therefore
+    use a synthetic payload rather than a geometry experiment — the platform
+    no longer contains one, and fabric never needed to know.
+    """
+    from forge_domain.entities import new_id
+
+    return {"id": new_id(), "kind": "widget_assembly_run",
+            "parameters": {"label": "sample"}}
 
 
 # ------------------------------------------------------------ vertical slice
@@ -77,7 +81,7 @@ def test_fresh_stack_has_zero_schedulable_fabric_capacity(env):
     assert "coordinator_host" in local["tags"]
     assert local["state"] == "validating"
 
-    job = client.post("/api/v1/jobs", json={"experiment": minkowski_payload()}).json()
+    job = client.post("/api/v1/jobs", json={"experiment": job_payload()}).json()
     dispatched = client.post("/api/v1/scheduler/dispatch").json()
 
     # Assert the substance, not the exact response shape: that this job was
@@ -92,43 +96,11 @@ def test_fresh_stack_has_zero_schedulable_fabric_capacity(env):
     assert client.get(f"/api/v1/jobs/{job['id']}").json()["status"] == "pending"
 
 
-def test_vertical_slice_remote_execution(env):
-    client, WorkerAgent, tmp_path = env
-    local = client.get("/api/v1/workers").json()[0]
-    assert "coordinator_host" in local["tags"]
-    assert local["state"] == "validating"  # not schedulable without self-tests
-    assert local["hostname"] not in ("", "—", None)  # real hostname surfaced
-
-    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
-    job = client.post("/api/v1/jobs", json={
-        "experiment": minkowski_payload(),
-        "placement": {"strategy": "prefer_local"},
-    }).json()
-    # Create runs a scheduling pass immediately — no separate dispatch needed.
-    assert job["status"] == "scheduled"
-    detail = client.get(f"/api/v1/jobs/{job['id']}").json()
-    assert detail["attempts"] and detail["attempts"][0]["worker_host_id"] == wid
-
-    agent.heartbeat()
-    result = agent.poll_and_execute_once()
-    assert result["verified"] is True
-
-    detail = client.get(f"/api/v1/jobs/{job['id']}").json()
-    assert detail["status"] == "completed"
-    attempt = detail["attempts"][0]
-    assert attempt["status"] == "completed"
-    prov = attempt["provenance"]
-    assert prov["agent_version"] and prov["runtime_profile_hash"]
-    assert prov["validation_summary"]["failed"] == 0
-    # bundle promoted into the experiment store, checksums verified upstream
-    assert (tmp_path / "experiments" / prov["experiment_id"] / "manifest.json").exists()
-
-
 def test_create_job_stays_pending_without_ready_worker(env):
     """Auto-dispatch on create must not invent capacity — F-14 still holds."""
     client, _WorkerAgent, _tmp_path = env
     job = client.post("/api/v1/jobs", json={
-        "experiment": minkowski_payload(),
+        "experiment": job_payload(),
         "placement": {"strategy": "prefer_local"},
     }).json()
     assert job["status"] == "pending"
@@ -160,7 +132,7 @@ def test_heartbeat_recovers_offline_host(env):
 
     # And a pending job created now must land on it without a manual sweep.
     job = client.post("/api/v1/jobs", json={
-        "experiment": minkowski_payload(),
+        "experiment": job_payload(),
         "placement": {"strategy": "specific_host", "host_id": wid,
                       "fallback": None},
     }).json()
@@ -190,7 +162,7 @@ def test_missed_heartbeat_skips_hosts_with_active_leases(env):
     client, WorkerAgent, tmp_path = env
     agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
     job = client.post("/api/v1/jobs", json={
-        "experiment": minkowski_payload(),
+        "experiment": job_payload(),
         "placement": {"strategy": "specific_host", "host_id": wid,
                       "fallback": None},
     }).json()
@@ -239,7 +211,7 @@ def test_worker_lifecycle_actions(env):
 def test_no_eligible_worker_is_explicit(env):
     client, WorkerAgent, tmp_path = env
     job = client.post("/api/v1/jobs", json={
-        "experiment": minkowski_payload(),
+        "experiment": job_payload(),
         "placement": {"strategy": "prefer_local"},
     }).json()
     out = client.post("/api/v1/scheduler/dispatch").json()
@@ -317,7 +289,7 @@ def test_worker_cannot_touch_foreign_lease_or_artifacts(env):
     agent_a, wid_a = enroll_ready_worker(client, WorkerAgent, tmp_path, "host-a")
     agent_b, wid_b = enroll_ready_worker(client, WorkerAgent, tmp_path, "host-b")
     client.post("/api/v1/jobs", json={
-        "experiment": minkowski_payload(),
+        "experiment": job_payload(),
         "placement": {"strategy": "specific_host", "host_id": wid_a,
                       "fallback": None},
     })
@@ -338,7 +310,7 @@ def test_artifact_path_traversal_rejected(env):
     client, WorkerAgent, tmp_path = env
     agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
     client.post("/api/v1/jobs", json={
-        "experiment": minkowski_payload(),
+        "experiment": job_payload(),
         "placement": {"strategy": "any_eligible_worker"},
     })
     client.post("/api/v1/scheduler/dispatch")
@@ -357,7 +329,7 @@ def test_worker_cannot_self_validate_bad_result(env):
     client, WorkerAgent, tmp_path = env
     agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
     client.post("/api/v1/jobs", json={
-        "experiment": minkowski_payload(),
+        "experiment": job_payload(),
         "placement": {"strategy": "any_eligible_worker"},
         "requirements": {},
     })
@@ -404,48 +376,6 @@ def test_event_sequence_replay_dropped(env):
 
 # ------------------------------------------------- deleting worker records
 
-def test_deleting_a_host_that_ran_jobs_keeps_the_provenance(env):
-    """Having executed jobs must NOT block deletion — and must not lose data.
-
-    An earlier version of this endpoint refused, reasoning that the
-    experiment -> attempt -> host chain would be orphaned. That was wrong, and
-    this test pins down why: each attempt stores a *snapshot* of its execution
-    environment rather than a pointer to be dereferenced later, results are
-    pushed to the coordinator and re-verified there before the attempt can
-    complete, and nothing joins an attempt back to the host row to interpret
-    it. Deleting the host costs its inventory and event history — operational
-    detail — not evidence.
-    """
-    from apps.coordinator import store
-    client, WorkerAgent, tmp_path = env
-    agent, wid = enroll_ready_worker(client, WorkerAgent, tmp_path)
-
-    job = client.post("/api/v1/jobs", json={"experiment": minkowski_payload()}).json()
-    client.post("/api/v1/scheduler/dispatch")
-    agent.heartbeat()
-    agent.poll_and_execute_once()
-
-    before = client.get(f"/api/v1/jobs/{job['id']}").json()["attempts"]
-    assert before and before[0]["provenance"]["validation_summary"]["failed"] == 0
-
-    client.post(f"/api/v1/workers/{wid}/revoke", json={})
-    r = client.delete(f"/api/v1/workers/{wid}")
-    assert r.status_code == 200
-    assert r.json()["attempts_retained"] == len(before)  # reported, not refused
-    assert client.get(f"/api/v1/workers/{wid}").status_code == 404
-
-    # the attempt, its provenance snapshot and the promoted bundle all survive
-    after = client.get(f"/api/v1/jobs/{job['id']}").json()["attempts"]
-    assert after == before
-    prov = after[0]["provenance"]
-    assert prov["agent_version"] and prov["runtime_profile_hash"]
-    assert prov["architecture"] and prov["solver_versions"]
-    assert prov["validation_summary"]["failed"] == 0
-    assert (tmp_path / "experiments" / prov["experiment_id"]
-            / "manifest.json").exists()
-    assert store.attempts_for_host(wid), "attempts are not the host's to delete"
-
-
 def test_worker_deletion_requires_taking_the_host_out_of_service(env):
     """Deletion must not yank a serving host out from under the scheduler."""
     from apps.coordinator import store
@@ -478,7 +408,7 @@ def test_prune_clears_revoked_hosts_and_reports_what_it_skipped(env):
     # pin the job to this host: with several ready workers the scheduler is
     # free to pick any of them, and the attempt has to land here specifically
     client.post("/api/v1/jobs", json={
-        "experiment": minkowski_payload(),
+        "experiment": job_payload(),
         "placement": {"strategy": "specific_host", "host_id": worked_id,
                       "fallback": None},
     })

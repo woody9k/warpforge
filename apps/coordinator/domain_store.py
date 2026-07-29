@@ -22,13 +22,18 @@ from __future__ import annotations
 import importlib
 from types import ModuleType
 
-#: plugin id -> candidate modules, in preference order.  The first entry is
-#: where the plugin lives once installed from forge-experiments; the second
-#: is its _compat_ in-repo location, still present until the Phase 3 cutover
-#: deletes it.  Drop the second entries with that deletion.
+#: plugin id -> the module that plugin exposes its persistence through.
 _DOMAIN_STORES = {
-    "matter": ("forge_matter.app.store", "apps.coordinator.store_matter"),
-    "geometry": ("forge_geometry.app.store", "apps.coordinator.store_geometry"),
+    "matter": ("forge_matter.app.store",),
+    "geometry": ("forge_geometry.app.store",),
+}
+
+#: plugin id -> the module that plugin exposes its pipeline through.  The
+#: v0.1 governed loop compares matter analyses with the matter pipeline's own
+#: comparison helpers; same debt, same retirement (backlog P-4).
+_DOMAIN_RUNNERS = {
+    "matter": ("forge_matter.app.runner",),
+    "geometry": ("forge_geometry.app.runner",),
 }
 
 
@@ -36,8 +41,8 @@ class DomainPluginRequired(RuntimeError):
     """An operation needs a plugin that is not installed or not active."""
 
 
-def _load(plugin_id: str) -> ModuleType:
-    candidates = _DOMAIN_STORES[plugin_id]
+def _load(plugin_id: str, table=None) -> ModuleType:
+    candidates = (table or _DOMAIN_STORES)[plugin_id]
     for module_name in candidates:
         try:
             return importlib.import_module(module_name)
@@ -59,3 +64,8 @@ def matter_store() -> ModuleType:
 def geometry_store() -> ModuleType:
     """Geometry persistence, from the installed geometry plugin."""
     return _load("geometry")
+
+
+def matter_runner() -> ModuleType:
+    """Matter pipeline, from the installed matter plugin."""
+    return _load("matter", _DOMAIN_RUNNERS)

@@ -54,8 +54,11 @@ def test_packs_compose_into_instruction_half():
 def test_prompt_hash_covers_pack_content():
     from forge_sage.prompts import build_prompt_template
 
+    from apps.coordinator.sage_gateway import _prompt_file
+
     role_only = build_prompt_template(
-        Role.PLANNER, (REPO / "prompts/sage/planner.md").read_text()).content_hash
+        Role.PLANNER,
+        _prompt_file("prompts/sage/planner.md").read_text()).content_hash
     _, _, with_packs = _compose(Role.PLANNER)
     assert with_packs != role_only
 
@@ -85,7 +88,7 @@ def test_role_prompts_are_domain_neutral():
     is allowed; physics vocabulary is not."""
     domain_terms = ("metric", "matter", "casimir", "energy condition",
                     "mutation", "spacetime", "exotic")
-    for md in (REPO / "prompts" / "sage").glob("*.md"):
+    for md in (REPO / "apps" / "prompts" / "sage").glob("*.md"):
         text = md.read_text().lower()
         for term in domain_terms:
             assert term not in text, f"{md.name} still says {term!r}"

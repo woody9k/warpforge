@@ -249,12 +249,11 @@ def test_repeated_engine_calls_after_failure_keep_raising(pg_url, fresh_store):
 # --------------------------------------------------------------------------
 
 def test_sqlite_still_bootstraps_without_alembic(tmp_path, fresh_store):
-    """The dev convenience the guard deliberately preserves — including the
-    plugin-owned tables, which since the platform split are created from the
-    metadata their plugins contribute rather than from one shared Base."""
+    """The dev convenience the guard deliberately preserves.  Plugin tables
+    are covered in test_store_ownership against the synthetic plugin; here
+    the platform's own schema is what matters."""
     store = fresh_store(f"sqlite:///{tmp_path}/dev.db")
     store.engine()
     tables = _tables(f"sqlite:///{tmp_path}/dev.db")
-    assert "sage_approvals" in tables         # core
-    assert "experiments" in tables            # geometry plugin
-    assert "matter_configurations" in tables  # matter plugin
+    assert "sage_approvals" in tables   # core
+    assert "fabric_jobs" in tables      # core

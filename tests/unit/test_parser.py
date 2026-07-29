@@ -3,7 +3,9 @@
 import pytest
 import sympy as sp
 
-from forge_metrics.parser import MAX_EXPRESSION_LENGTH, RestrictedParseError, parse_expression
+from forge_sdk.expressions import (
+    MAX_EXPRESSION_LENGTH, RestrictedParseError, parse_expression,
+)
 
 SYMS = {name: sp.Symbol(name, real=True) for name in ("t", "x", "y", "z", "r", "M", "v")}
 

@@ -11,8 +11,6 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 COPY pyproject.toml README.md ./
 COPY packages ./packages
-COPY schemas ./schemas
-COPY metrics ./metrics
 # SAGE role prompts. These are hashed into every ModelRun (prompt_hash), so
 # they are load-bearing, not documentation: without them sage_gateway fails
 # loud on the first hypothesize step.

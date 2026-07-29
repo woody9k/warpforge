@@ -32,7 +32,7 @@ import json
 from contextlib import contextmanager
 
 from apps.coordinator import sage_evidence, sage_gateway, store
-from apps.coordinator.domain_store import matter_store
+from apps.coordinator.domain_store import matter_runner, matter_store
 from apps.coordinator.sage_policy import PolicyDenied, authorize
 from apps.coordinator.sage_tools import ToolExecutionError, call_tool
 from forge_domain.entities import content_hash, new_id, utcnow
@@ -487,8 +487,9 @@ def _h_validate(run: ResearchRun, program: ResearchProgram):
 
 
 def _h_interpret(run: ResearchRun, program: ResearchProgram):
-    from apps.coordinator.matter_runner import compare_with_parent
     from forge_matter import MatterAnalysis
+
+    compare_with_parent = matter_runner().compare_with_parent
 
     plan = _load_plan(run)
     ids = _analysis_ids(run, plan)

@@ -15,12 +15,9 @@ Design rules encoded here:
   mandatory.
 
 Platform-split note: the spacetime-geometry entities that used to live here
-(``MetricDefinition``, ``GridSpec``, ``ObserverSpec``, ``Experiment``,
-``ComputationResult``, ``ValidationResult``, ``CandidateScore``, …) moved to
-``forge_geometry.entities``.  This module keeps only domain-neutral
-primitives, plus a lazy compat re-export of the moved names so existing
-imports keep working until the Phase 5 cleanup (see
-docs/platform-split-plan.md §6).
+(``MetricDefinition``, ``GridSpec``, ``Experiment``, …) belong to the
+geometry plugin and live in the forge-experiments repository.  This module
+holds only domain-neutral primitives.
 """
 
 from __future__ import annotations
@@ -79,33 +76,3 @@ class ValidationStatus(StrEnum):
 class UnitsMode(StrEnum):
     GEOMETRIZED = "geometrized"  # G = c = 1
     SI = "si"
-
-
-# --------------------------------------------------------------------------
-# _compat_: lazy re-export of the geometry entities that moved to
-# forge_geometry (platform-split Phase 2).  Lazy (PEP 562) rather than a
-# top-level import because forge_geometry.entities imports the neutral names
-# above — an eager import here would be circular.  Remove in Phase 5 once
-# all imports point at forge_geometry directly.
-
-_GEOMETRY_COMPAT = {
-    "SolverBackend",
-    "ParameterSpec",
-    "DefaultGridSpec",
-    "MetricDefinition",
-    "GridSpec",
-    "ObserverSpec",
-    "EnergyConditionConfig",
-    "Experiment",
-    "ComputationResult",
-    "ValidationResult",
-    "CandidateScore",
-}
-
-
-def __getattr__(name: str) -> Any:
-    if name in _GEOMETRY_COMPAT:
-        from forge_geometry import entities as _geometry_entities
-
-        return getattr(_geometry_entities, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

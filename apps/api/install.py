@@ -25,6 +25,11 @@ router = APIRouter(tags=["install"])
 _REPO = Path(__file__).resolve().parents[2]
 
 #: Exactly what the agent needs — reviewed allowlist, not "the whole repo".
+#: Platform only: the pipelines that execute jobs belong to plugins, and how
+#: a worker host obtains plugin code is an open design question (backlog
+#: P-3).  Until it is answered, an agent built from this bundle validates on
+#: the baseline suite and can run any core work; domain jobs need the plugin
+#: distribution installed on the host as well.
 BUNDLE_PATHS = [
     "pyproject.toml",
     "docker/requirements-agent.txt",
@@ -33,9 +38,6 @@ BUNDLE_PATHS = [
     "apps/agent",
     "apps/coordinator/__init__.py",
     "apps/coordinator/provenance.py",
-    "apps/coordinator/runner.py",
-    "metrics",
-    "schemas",
 ]
 
 

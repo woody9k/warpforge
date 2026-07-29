@@ -20,7 +20,12 @@ from forge_fabric.selftests import (
     run_baseline_selftest,
     verify_selftest_evidence,
 )
+import sys
+from pathlib import Path
+
 from forge_sdk.instruments import SelftestSuite
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 @pytest.fixture(autouse=True)
@@ -110,41 +115,50 @@ def test_non_suite_rejected():
         register_capability_suite({"capability": "x", "name": "y"})
 
 
-# ------------------------------------------------- geometry suites as plugin
+# --------------------------------------------- plugin suites via the registry
 
-def test_geometry_suites_arrive_via_plugin_registry():
-    from apps.plugins.registry import get_registry
+def test_plugin_suites_arrive_via_registry(monkeypatch):
+    import plugin_fixture
 
-    get_registry()
-    assert CAPABILITY_SUITES["symbolic_sympy"] == "symbolic-cpu-v1"
-    assert CAPABILITY_SUITES["numerical_numpy"] == "numerical-cpu-v1"
-    assert CAPABILITY_SUITES["numerical_jax_cuda"] == "numerical-cuda-v1"
+    plugin_fixture.install(monkeypatch, plugin_fixture.sample_plugin())
+    assert CAPABILITY_SUITES["widget_assembly"] == "widget-cpu-v1"
     assert CAPABILITY_SUITES["baseline_execution"] == "baseline-cpu-v1"
 
 
-def test_numerical_residual_tolerance_travels_with_suite():
-    from apps.plugins.registry import get_registry
+def test_suite_verify_hook_travels_with_the_suite(monkeypatch):
+    """Suite-specific semantics (tolerances, goldens) are enforced by the
+    suite's own verify hook, wherever the suite is defined."""
+    import plugin_fixture
+    from forge_sdk import SelftestSuite
 
-    get_registry()
-    evidence = {
-        "suite": "numerical-cpu-v1", "suite_version": "1.0.0",
-        "checks": [{"name": "known_field_residual", "passed": True,
-                    "detail": "forged", "residual": 1e-3}],
-        "passed": True,
-        "environment": {"packages": {"numpy": "x"}},
-    }
-    ok, problems = verify_selftest_evidence("numerical_numpy", evidence)
+    def _verify(evidence):
+        return ["probe out of tolerance"] if evidence.get("probe") != 1 else []
+
+    suite = SelftestSuite(capability="widget_assembly", name="widget-cpu-v1",
+                          version="1.0.0", runner=lambda: {}, verify=_verify)
+    from forge_sdk import PluginManifest, SimplePlugin
+
+    plugin_fixture.install(monkeypatch, SimplePlugin(
+        PluginManifest(id="widget", display_name="w", version="1.0.0"),
+        register=lambda r: r.add_selftest_suite(suite)))
+
+    evidence = {"suite": "widget-cpu-v1", "suite_version": "1.0.0",
+                "checks": [{"name": "c", "passed": True}], "passed": True,
+                "probe": 2, "environment": {"packages": {"x": "1"}}}
+    ok, problems = verify_selftest_evidence("widget_assembly", evidence)
     assert not ok
-    assert any("outside tolerance" in p for p in problems)
+    assert any("out of tolerance" in p for p in problems)
 
 
-def test_geometry_disabled_leaves_baseline_only(monkeypatch):
+def test_plugin_disabled_leaves_baseline_only(monkeypatch):
+    import plugin_fixture
     from apps.plugins import registry as plug
 
-    monkeypatch.setenv("FORGE_PLUGINS_DISABLE", "geometry")
+    plugin_fixture.install(monkeypatch, plugin_fixture.sample_plugin())
+    monkeypatch.setenv("FORGE_PLUGINS_DISABLE", "widget")
     plug.reset_registry()
     plug.get_registry()
-    assert "symbolic_sympy" not in CAPABILITY_SUITES
+    assert "widget_assembly" not in CAPABILITY_SUITES
     assert CAPABILITY_SUITES["baseline_execution"] == "baseline-cpu-v1"
     evidence = run_baseline_selftest()
     ok, problems = verify_selftest_evidence("baseline_execution", evidence)

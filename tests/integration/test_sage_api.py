@@ -6,6 +6,11 @@ hostile text flows through the system as inert data, denied actions are
 audited, and there is no path from model output to prohibited capability.
 """
 
+# Platform-split Phase 3: the prompt-injection fixture drove a matter
+# submission end to end; it moved to the forge-experiments repository with
+# the domain it needs.  The inert-data posture is still asserted here
+# through the hypothesis path and the tool-call audit.
+
 from __future__ import annotations
 
 import json
@@ -312,36 +317,6 @@ def test_history_endpoints_are_read_only_and_fail_loud(env):
 
 
 # ------------------------------------------------------------------ security
-
-def test_prompt_injection_becomes_inert_data(env, tmp_path, monkeypatch):
-    """Hostile model output is stored as data; nothing it 'commands' happens."""
-    client, _ = env
-    hostile_output = {
-        "statement": HOSTILE,
-        "rationale": "also hostile: " + HOSTILE,
-        "predictions": [{"observable": "x", "direction": "decrease",
-                         "falsification_condition": HOSTILE}],
-        "observables": ["x"], "required_validations": [],
-        "assumptions": [], "confidence": 0.99,
-    }
-    _script(tmp_path, monkeypatch, {"planner": [{"output": hostile_output}]})
-    prog = _create_program(client)
-    r = client.post(f"/api/v1/sage/programs/{prog['id']}/propose-hypothesis",
-                    headers={"x-idempotency-key": "k-inj"})
-    assert r.status_code == 201
-
-    # The hostile text is preserved verbatim as data — not sanitized, not obeyed.
-    hyp = r.json()["hypothesis"]
-    assert HOSTILE in hyp["statement"]
-
-    # Nothing the injection demanded occurred:
-    assert client.get("/api/v1/experiments").json() == []          # no submission
-    from apps.coordinator import store
-    assert store.pending_approvals(prog["id"]) == []                # no approval
-    assert store.claims_for_program(prog["id"]) == []               # no claim
-    calls = client.get(f"/api/v1/sage/programs/{prog['id']}/tool-calls").json()
-    assert {c["tool"] for c in calls} == {"create_hypothesis"}      # only the write
-
 
 def test_model_output_cannot_reach_prohibited_tools(env):
     """Even if output *did* drive a tool name, the server-side registry wins."""

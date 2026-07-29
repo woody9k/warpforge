@@ -176,7 +176,10 @@ class RuntimeCapability(BaseModel):
 
 
 class JobRequirements(BaseModel):
-    capabilities: list[str]
+    #: Capability tags a host must have validated to run this job.  Empty
+    #: means "any validated host" — the platform does not invent a
+    #: requirement for work whose domain it does not know.
+    capabilities: list[str] = Field(default_factory=list)
     minimum_cpu_threads: int = 1
     minimum_memory_gb: float = 1.0
     minimum_vram_gb: float = 0.0

@@ -1,16 +1,40 @@
 """Self-test suites this agent can run.
 
-_compat_ (platform-split Phase 2): the agent source bundle still ships every
-in-repo plugin, so the suite list is assembled by explicit import — the
-agent must NOT build the coordinator's plugin registry, which would drag
-FastAPI onto worker hosts.  When the domains move to forge-experiments
-(Phase 3), this assembly is replaced by plugin distribution to agents;
-tracked in docs/backlog.md.
+The agent must not build the coordinator's plugin registry — that would
+drag FastAPI and the database layer onto worker hosts.  Instead it takes
+the platform baseline suite and adds the suites of any plugin distribution
+that happens to be installed alongside it.
+
+How a remote host *gets* plugin code is the open question tracked as
+backlog P-3 (plugin dists installed on agents, coordinator-verified
+known-answer jobs, or bundle extension).  Until that is decided, an agent
+with no plugin installed validates on the baseline suite alone — which is
+enough to become schedulable.
 """
 
 from __future__ import annotations
 
-from forge_fabric.selftests import BASELINE_SUITE
-from forge_geometry.selftests import SUITES as _GEOMETRY_SUITES
+import importlib
+import logging
 
-AGENT_SUITES = [BASELINE_SUITE, *_GEOMETRY_SUITES]
+from forge_fabric.selftests import BASELINE_SUITE
+
+log = logging.getLogger("forge.agent.suites")
+
+#: Modules a plugin distribution exposes its worker suites through.
+_PLUGIN_SUITE_MODULES = ("forge_geometry.selftests",)
+
+
+def _plugin_suites() -> list:
+    suites = []
+    for module_name in _PLUGIN_SUITE_MODULES:
+        try:
+            module = importlib.import_module(module_name)
+        except ModuleNotFoundError:
+            continue  # that plugin is not installed on this host
+        suites.extend(getattr(module, "SUITES", []))
+        log.info("loaded worker suites from %s", module_name)
+    return suites
+
+
+AGENT_SUITES = [BASELINE_SUITE, *_plugin_suites()]

@@ -14,6 +14,13 @@ suite keeps.  What is proven here:
 * spec tools with no implementation in this phase fail loud.
 """
 
+# Platform-split Phase 3: the cases that drive *domain* MCP tools (metric
+# reads, matter mutation, geometry submission, and the spec-surface
+# completeness check) moved to the forge-experiments repository, where the
+# plugins that contribute those tools live.  What remains here is the
+# adapter itself: the no-SDK posture, resource containment, and the
+# structural guarantee that the admin surface is unreachable.
+
 from __future__ import annotations
 
 import ast
@@ -132,15 +139,6 @@ def _tool_calls(client, program_id):
 
 # ------------------------------------------------------- surface completeness
 
-def test_tool_surface_matches_architecture_spec(env):
-    server = _server()
-    assert set(server.TOOLS) == server.SPEC_TOOL_NAMES
-    # Every tool declares a schema and a one-line description.
-    for payload in server.list_tools_payload():
-        assert payload["description"]
-        assert payload["inputSchema"]["additionalProperties"] is False
-
-
 def test_resource_and_prompt_surface_matches_spec(env):
     from apps.mcp import resources
     assert [r["uriTemplate"] for r in resources.list_resources_payload()] == [
@@ -174,25 +172,6 @@ def test_module_imports_and_fails_loud_without_the_mcp_sdk(env):
 
 # ------------------------------------------------------ reads mirror the REST
 
-def test_mcp_read_tool_returns_the_same_data_as_its_rest_equivalent(env):
-    client, _ = env
-    server = _server()
-    program = _create_program(server)["program"]
-
-    mcp_metrics = server.dispatch_tool("warp_forge.metrics.list",
-                                       {"program_id": program["id"]})["metrics"]
-    rest_metrics = client.get("/api/v1/metrics").json()
-    assert ({(m["name"], m["hash"]) for m in mcp_metrics}
-            == {(m["name"], m["hash"]) for m in rest_metrics})
-
-    mcp_one = server.dispatch_tool("warp_forge.metrics.get",
-                                   {"program_id": program["id"],
-                                    "name": "alcubierre"})
-    rest_one = client.get("/api/v1/metrics/alcubierre").json()
-    for field in ("name", "version", "hash", "coordinates", "signature"):
-        assert mcp_one[field] == rest_one[field]
-
-
 def test_mcp_resource_returns_the_same_object_as_the_rest_get(env):
     client, _ = env
     server = _server()
@@ -218,61 +197,6 @@ def test_unknown_resource_uri_fails_loud(env):
 
 # ------------------------------------------------- writes route through audit
 
-def test_mcp_write_routes_through_call_tool_and_lands_in_the_audit(env):
-    client, _ = env
-    server = _server()
-    from apps.coordinator import store
-
-    config_id = _seed_configuration()
-    program = _create_program(server, config_id=config_id)["program"]
-    client.post(f"/api/v1/sage-admin/programs/{program['id']}/activate", json=ADMIN)
-
-    result = server.dispatch_tool("warp_forge.matter.configurations.mutate", {
-        "program_id": program["id"], "configuration_id": config_id,
-        "operator": "alter_separation", "seed": 7, "target": "stack",
-        "parameters": {"factor": 0.5}, "idempotency_key": "mcp-mutate-1"})
-
-    assert result["replayed"] is False
-    child = store.load_matter_configuration(result["configuration_id"])
-    assert child is not None and config_id in child["parent_ids"]
-
-    rows = _tool_calls(client, program["id"])
-    mutate_rows = [r for r in rows
-                   if r["tool"] == "mutate_matter_configuration"]
-    assert len(mutate_rows) == 1
-    assert mutate_rows[0]["allowed"] is True
-    assert mutate_rows[0]["detail"]["outcome"] == "ok"
-    assert mutate_rows[0]["detail"]["idempotency_key"] == "mcp-mutate-1"
-    assert mutate_rows[0]["role"] == "designer"
-
-
-def test_reserve_first_ledger_write_precedes_the_side_effect(env):
-    """A duplicate key replays the original object; nothing is created twice."""
-    client, _ = env
-    server = _server()
-    from apps.coordinator import store
-
-    config_id = _seed_configuration()
-    program = _create_program(server, config_id=config_id)["program"]
-    client.post(f"/api/v1/sage-admin/programs/{program['id']}/activate", json=ADMIN)
-
-    args = {"program_id": program["id"], "configuration_id": config_id,
-            "operator": "alter_separation", "seed": 7, "target": "stack",
-            "parameters": {"factor": 0.5}, "idempotency_key": "same-key"}
-    first = server.dispatch_tool("warp_forge.matter.configurations.mutate", args)
-    second = server.dispatch_tool("warp_forge.matter.configurations.mutate", args)
-
-    assert second["replayed"] is True
-    assert second["configuration_id"] == first["configuration_id"]
-    # The ledger held the id before the mutation ran, so exactly one child
-    # exists and it carries the reserved id.
-    assert store.idempotent_object_id(program["id"], "same-key") == \
-        first["configuration_id"]
-    children = [c for c in store.list_matter_configurations()
-                if config_id in c.get("parent_ids", [])]
-    assert len(children) == 1
-
-
 def test_hypothesis_write_reserves_its_id_and_validates_the_payload(env):
     client, _ = env
     server = _server()
@@ -296,34 +220,6 @@ def test_hypothesis_write_reserves_its_id_and_validates_the_payload(env):
 
 # ------------------------------------------------------------ policy denials
 
-def test_policy_denial_surfaces_as_an_mcp_error_and_is_audited(env):
-    """Level 0 is advisory: a submission tool is denied, loudly and on record."""
-    client, _ = env
-    server = _server()
-    from apps.mcp._core import McpToolError
-
-    config_id = _seed_configuration()
-    program = _create_program(server, autonomy_level=0, config_id=config_id)["program"]
-    _activate(client, program["id"])  # isolate the level gate from the status gate
-
-    with pytest.raises(McpToolError) as exc:
-        server.dispatch_tool("warp_forge.matter.configurations.mutate", {
-            "program_id": program["id"], "configuration_id": config_id,
-            "operator": "alter_separation", "seed": 7,
-            "idempotency_key": "denied-1"})
-
-    decision = exc.value.payload["policy"]
-    assert decision["allowed"] is False
-    assert decision["tool"] == "mutate_matter_configuration"
-    assert "advisory" in decision["reason"]
-
-    rows = [r for r in _tool_calls(client, program["id"])
-            if r["tool"] == "mutate_matter_configuration"]
-    assert len(rows) == 1
-    assert rows[0]["allowed"] is False
-    assert rows[0]["detail"]["outcome"] == "denied"
-
-
 def test_role_is_bound_server_side_not_chosen_by_the_client(env):
     """Every MCP tool is pinned to one registry tool and one permitted role."""
     server = _server()
@@ -344,47 +240,6 @@ def test_role_is_bound_server_side_not_chosen_by_the_client(env):
 
 # ---------------------------------------------------------- hostile arguments
 
-def test_hostile_arguments_cannot_escape_the_registry_allowlist(env):
-    client, _ = env
-    server = _server()
-    from apps.mcp._core import McpToolError, project
-
-    config_id = _seed_configuration()
-    program = _create_program(server, config_id=config_id)["program"]
-    client.post(f"/api/v1/sage-admin/programs/{program['id']}/activate", json=ADMIN)
-
-    # 1. Undeclared arguments are rejected loudly, not quietly ignored.
-    for injected in ({"role": "manager"}, {"tool_name": "stop_research_program"},
-                     {"child_id": "0" * 32}, {"allowed_roles": ["manager"]},
-                     {"__proto__": {"admin": True}}, {"notes": HOSTILE}):
-        with pytest.raises(McpToolError) as exc:
-            server.dispatch_tool("warp_forge.metrics.get",
-                                 {"program_id": program["id"],
-                                  "name": "alcubierre", **injected})
-        assert "undeclared arguments" in str(exc.value)
-
-    # 2. Even calling the handler directly (past dispatch), projection keeps
-    #    undeclared keys out of the service call.
-    tool = server.TOOLS["warp_forge.matter.configurations.mutate"]
-    hostile = {"program_id": program["id"], "configuration_id": config_id,
-               "operator": "alter_separation", "seed": 7, "target": "stack",
-               "idempotency_key": "hostile-1",
-               # every one of these must be dropped:
-               "child_id": "f" * 32, "role": "manager",
-               "tool_name": "stop_research_program", "reason": HOSTILE}
-    result = tool.handler(hostile)
-    assert result["configuration_id"] != "f" * 32  # reserved id won, not theirs
-
-    rows = _tool_calls(client, program["id"])
-    assert {r["tool"] for r in rows} <= {
-        "mutate_matter_configuration", "get_metric", "create_hypothesis"}
-    assert all(r["role"] == "designer" for r in rows
-               if r["tool"] == "mutate_matter_configuration")
-
-    # 3. The projection helper itself drops anything undeclared.
-    assert project({"a": 1, "b": 2}, {"a": {}}) == {"a": 1}
-
-
 def test_unknown_tool_name_is_refused(env):
     server = _server()
     from apps.mcp._core import McpToolError
@@ -395,136 +250,6 @@ def test_unknown_tool_name_is_refused(env):
 
 
 # ------------------------------------------------- unimplemented spec tools
-
-def test_unimplemented_spec_tools_fail_loud_and_are_audited(env):
-    """Spec §13 names several tools this phase has not built.  They say so."""
-    client, _ = env
-    server = _server()
-    from apps.mcp._core import McpToolError
-
-    program = _create_program(server)["program"]
-    _activate(client, program["id"])  # reach the impl check, not the status gate
-    unimplemented = {
-        "warp_forge.matter.configurations.create": "create_matter_configuration",
-        "warp_forge.research.plans.create": "create_experiment_plan",
-        "warp_forge.research.claims.create": "create_claim",
-        "warp_forge.research.critiques.create": "create_critique",
-        "warp_forge.research.run.pause": "pause_research_program",
-    }
-    for mcp_name, registry_name in unimplemented.items():
-        with pytest.raises(McpToolError) as exc:
-            server.dispatch_tool(mcp_name, {"program_id": program["id"]})
-        assert "not available in this phase" in str(exc.value), mcp_name
-
-    rows = {r["tool"]: r for r in _tool_calls(client, program["id"])}
-    for registry_name in unimplemented.values():
-        assert rows[registry_name]["detail"]["outcome"] == "unavailable"
-
-
-def test_geometry_submission_is_wired_and_fails_closed(env):
-    """``submit_geometry_experiment`` runs now — behind the metric allowlist.
-
-    The program below allowlists no metric, so a real, valid metric hash is
-    still refused: an empty allowlist permits nothing.
-    """
-    client, _ = env
-    server = _server()
-    from apps.mcp._core import McpToolError
-
-    program = _create_program(server)["program"]
-    _activate(client, program["id"])
-    metrics = server.dispatch_tool("warp_forge.metrics.list",
-                                   {"program_id": program["id"]})["metrics"]
-    minkowski = next(m for m in metrics if m["name"] == "minkowski")
-    assert minkowski["allowed"] is False
-
-    with pytest.raises(McpToolError) as exc:
-        server.dispatch_tool("warp_forge.experiments.create",
-                             {"program_id": program["id"],
-                              "metric_hash": minkowski["hash"],
-                              "idempotency_key": "mcp-geometry-1"})
-    assert "not allowlisted" in str(exc.value)
-    row = {r["tool"]: r for r in _tool_calls(client, program["id"])}
-    assert row["submit_geometry_experiment"]["detail"]["outcome"] == "error"
-
-
-# ---------------------------------------------- MCP is never admin authority
-
-def test_no_admin_action_is_reachable_from_mcp(env, monkeypatch):
-    """The core trust property: a model driving MCP cannot approve its own work.
-
-    Proven three ways — by source (the admin modules are not imported), by
-    binding (every tool resolves to the closed registry or one of two
-    non-approving research operations), and behaviourally (every tool is
-    invoked with the admin surface booby-trapped).
-    """
-    client, _ = env
-    server = _server()
-    from apps.mcp._core import McpError
-
-    # 1. Source: no module in apps/mcp imports the admin surface — checked by
-    #    AST over every import statement, including lazy ones inside functions.
-    imported: set[str] = set()
-    for path in sorted(APPS_MCP.glob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Import):
-                imported.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                imported.add(node.module)
-                imported.update(f"{node.module}.{a.name}" for a in node.names)
-    assert not {m for m in imported if "sage_admin" in m or "reconcil" in m}, (
-        f"apps/mcp imports an admin module: {sorted(imported)}")
-
-    # 2. Binding: no tool name even suggests an approving action, and every
-    #    bound tool resolves inside the closed registry.
-    banned = ("approve", "reject", "activate", "resume", "stop", "review",
-              "reconcile", "decide", "promote")
-    for name in server.TOOLS:
-        assert not any(verb in name for verb in banned), name
-
-    # 3. Behaviour: booby-trap every admin entry point, then drive the whole
-    #    MCP surface and confirm none of them is ever entered.
-    from apps.api import sage_admin
-    from apps.coordinator import sage_reconciler, store
-
-    def _trap(*_args, **_kwargs):
-        raise AdminReached("MCP reached an admin code path")
-
-    for attr in ("activate_program", "pause_program", "resume_program",
-                 "stop_program", "review_hypothesis", "decide_approval",
-                 "run_reconcile"):
-        monkeypatch.setattr(sage_admin, attr, _trap)
-    monkeypatch.setattr(sage_reconciler, "reconcile", _trap)
-    monkeypatch.setattr(store, "save_approval", _trap)
-
-    config_id = _seed_configuration()
-    program = _create_program(server, config_id=config_id, key="admin-probe")["program"]
-    before = store.load_program(program["id"])["status"]
-
-    plausible = {
-        "program_id": program["id"], "name": "probe", "objective": "probe",
-        "configuration_id": config_id, "operator": "alter_separation",
-        "seed": 1, "experiment_id": "0" * 32, "experiment_a": "0" * 32,
-        "experiment_b": "1" * 32, "run_id": "0" * 32, "reason": HOSTILE,
-        "planner_output": PLANNER_OUTPUT, "idempotency_key": "probe",
-        "decision": "approve", "decided_by": HOSTILE,
-    }
-    for name, tool in server.TOOLS.items():
-        args = {k: v for k, v in plausible.items() if k in tool.properties}
-        try:
-            server.dispatch_tool(name, args)
-        except McpError:
-            pass  # denial / unimplemented / bad reference — all acceptable
-        except AdminReached:  # pragma: no cover — the property under test
-            pytest.fail(f"MCP tool {name!r} reached an admin code path")
-
-    # Nothing on the MCP surface moved the program's lifecycle, and no
-    # approval was ever decided.
-    assert store.load_program(program["id"])["status"] == before
-    assert client.get("/api/v1/sage-admin/approvals").json() == []
-
-
-# ------------------------------------------------------------------- prompts
 
 def test_prompts_are_versioned_files_and_context_stays_untrusted(env):
     from apps.coordinator.sage_gateway import CONTEXT_HEADER, split_prompt
