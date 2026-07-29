@@ -439,9 +439,17 @@ after every phase. Temporary adapters are named `_compat_*` and tracked in
 6. Pipeline-stage contract; `runner.py`/`matter_runner.py` re-homed behind it.
 7. UI shell/view split of `app.js`; geometry+matter views registered. CDP
    click-through of all four tabs + the §21 loop (R5).
-8. Store/Alembic ownership split: separate metadata + version tables for
-   plugin tables; **no table renames, no data movement** (R2). `postgres`-marked
-   tests extended.
+8. Store/Alembic ownership split — **implemented as metadata/code ownership
+   only, deviating from the original "separate version tables" wording.**
+   Model classes and accessors for plugin tables move to plugin-owned
+   modules and reach the platform via `add_persistence_metadata`; table
+   names, data, and the *unified* Alembic history are untouched. Rationale:
+   every existing deployment's `alembic_version` already owns all tables,
+   so splitting version tables now would require a stamp-bootstrapping
+   migration with no Phase 2 payoff. The version-table split moves to
+   Phase 3 (when plugin migrations physically leave the repo), where the
+   bootstrap migration is unavoidable anyway. `postgres`-marked tests
+   extended and re-verified against a live server (R2).
 9. SAGE prompt de-domaining + first domain packs; mock-script goldens updated
    deliberately (R6).
 10. Dependency contract tests (§4) turned on in CI.

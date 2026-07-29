@@ -18,10 +18,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from forge_domain.entities import (
-    ComputationResult, Experiment, ExperimentStatus, ValidationResult,
-    content_hash as _content_hash,
-)
+from forge_domain.entities import content_hash as _content_hash
 
 
 def database_url() -> str:
@@ -32,91 +29,12 @@ class Base(DeclarativeBase):
     pass
 
 
-class MetricRow(Base):
-    __tablename__ = "metrics"
-    id = Column(String(64), primary_key=True)
-    name = Column(String(64), nullable=False, index=True)
-    version = Column(String(32), nullable=False)
-    hash = Column(String(64), nullable=False, unique=True, index=True)
-    definition = Column(JSON, nullable=False)
-    created_at = Column(DateTime, nullable=False)
-
-
-class ExperimentRow(Base):
-    __tablename__ = "experiments"
-    id = Column(String(64), primary_key=True)
-    metric_name = Column(String(64), nullable=False, index=True)
-    metric_version = Column(String(32), nullable=False)
-    metric_hash = Column(String(64), nullable=False)
-    status = Column(String(16), nullable=False, index=True)
-    spec = Column(JSON, nullable=False)          # full Experiment dump
-    spec_hash = Column(String(64), nullable=False, index=True)
-    error = Column(Text, nullable=True)
-    created_at = Column(DateTime, nullable=False)
-    started_at = Column(DateTime, nullable=True)
-    completed_at = Column(DateTime, nullable=True)
-
-
-class ComputationResultRow(Base):
-    __tablename__ = "computation_results"
-    id = Column(String(64), primary_key=True)
-    experiment_id = Column(String(64), nullable=False, index=True)
-    result_type = Column(String(64), nullable=False)
-    quality = Column(String(32), nullable=False)
-    payload = Column(JSON, nullable=False)       # full ComputationResult dump
-    created_at = Column(DateTime, nullable=False)
-
-
-class ValidationResultRow(Base):
-    __tablename__ = "validation_results"
-    id = Column(String(64), primary_key=True)
-    experiment_id = Column(String(64), nullable=False, index=True)
-    validation_type = Column(String(96), nullable=False)
-    status = Column(String(32), nullable=False, index=True)
-    residual = Column(Float, nullable=True)
-    payload = Column(JSON, nullable=False)
-    created_at = Column(DateTime, nullable=False)
-
-
-class CandidateScoreRow(Base):
-    __tablename__ = "candidate_scores"
-    id = Column(String(64), primary_key=True)
-    experiment_id = Column(String(64), nullable=False, index=True)
-    aggregate = Column(Float, nullable=False)
-    scoring_function_version = Column(String(32), nullable=False)
-    payload = Column(JSON, nullable=False)
-    created_at = Column(DateTime, nullable=False)
-
-
 class WorkerRow(Base):
     __tablename__ = "workers"
     id = Column(String(128), primary_key=True)   # celery worker hostname
     kind = Column(String(32), nullable=False)    # symbolic | numerical
     capabilities = Column(JSON, nullable=False)
     last_seen = Column(DateTime, nullable=False)
-
-
-class MatterConfigurationRow(Base):
-    __tablename__ = "matter_configurations"
-    id = Column(String(64), primary_key=True)
-    name = Column(String(64), nullable=False, index=True)
-    genome_hash = Column(String(64), nullable=False, index=True)
-    phenotype_hash = Column(String(64), nullable=True)
-    generation = Column(Integer, nullable=False, default=0)
-    parent_ids = Column(JSON, nullable=False, default=list)
-    validation_state = Column(String(16), nullable=False, index=True)
-    payload = Column(JSON, nullable=False)       # full MatterConfiguration dump
-    created_at = Column(DateTime, nullable=False)
-
-
-class MatterAnalysisRow(Base):
-    __tablename__ = "matter_analyses"
-    id = Column(String(64), primary_key=True)
-    configuration_id = Column(String(64), nullable=False, index=True)
-    status = Column(String(32), nullable=False, index=True)
-    highest_gate_completed = Column(Integer, nullable=False, default=-1)
-    payload = Column(JSON, nullable=False)       # full MatterAnalysis dump
-    created_at = Column(DateTime, nullable=False)
 
 
 class FabricRow(Base):
@@ -399,6 +317,24 @@ class UnmanagedSchemaError(RuntimeError):
     """
 
 
+def all_metadata() -> list:
+    """Core metadata plus every active plugin's contributed metadata.
+
+    Platform-split ownership note: the *model classes* for geometry and
+    matter tables live with their plugins (``store_geometry`` /
+    ``store_matter``) and reach the platform only through
+    ``registry.add_persistence_metadata``.  The Alembic *history* stays
+    unified in ``migrations/`` for now — existing deployments' version
+    tables already own every table, and splitting the history is a Phase 3
+    concern (it needs a stamp-bootstrapping migration; see
+    docs/platform-split-plan.md §6).  Used by the SQLite bootstrap and by
+    ``migrations/env.py`` for autogenerate.
+    """
+    from apps.plugins.registry import get_registry
+
+    return [Base.metadata] + [m for _pid, m in get_registry().persistence_metadata()]
+
+
 def _ensure_schema(eng) -> None:
     """Create the schema on the SQLite dev path; elsewhere Alembic owns it.
 
@@ -431,7 +367,10 @@ def _ensure_schema(eng) -> None:
         # Local dev and the whole test suite: a file-backed throwaway database
         # where bootstrapping beats a migration step.  Harmless on top of an
         # Alembic-managed SQLite file too — create_all skips existing tables.
-        Base.metadata.create_all(eng)
+        # Plugin tables (geometry, matter, …) are created from the metadata
+        # their plugins contributed; a disabled plugin's tables are not made.
+        for metadata in all_metadata():
+            metadata.create_all(eng)
         return
 
     inspector = inspect(eng)
@@ -509,154 +448,6 @@ def _finite_json(obj):
     if isinstance(obj, list):
         return [_finite_json(v) for v in obj]
     return obj
-
-
-def save_experiment(exp: Experiment) -> None:
-    with session() as s:
-        row = s.get(ExperimentRow, exp.id)
-        dump = exp.model_dump(mode="json")
-        if row is None:
-            row = ExperimentRow(id=exp.id, created_at=exp.created_at.replace(tzinfo=None))
-            s.add(row)
-        row.metric_name = exp.metric_name
-        row.metric_version = exp.metric_version
-        row.metric_hash = exp.metric_hash
-        row.status = exp.status.value
-        row.spec = _finite_json(dump)
-        row.spec_hash = exp.spec_hash()
-        row.error = exp.error
-        row.started_at = exp.started_at.replace(tzinfo=None) if exp.started_at else None
-        row.completed_at = exp.completed_at.replace(tzinfo=None) if exp.completed_at else None
-
-
-def save_results(results: list[ComputationResult], validations: list[ValidationResult]) -> None:
-    with session() as s:
-        for r in results:
-            s.merge(ComputationResultRow(
-                id=r.id, experiment_id=r.experiment_id, result_type=r.result_type,
-                quality=r.quality.value, payload=_finite_json(r.model_dump(mode="json")),
-                created_at=r.created_at.replace(tzinfo=None),
-            ))
-        for v in validations:
-            s.merge(ValidationResultRow(
-                id=v.id, experiment_id=v.experiment_id,
-                validation_type=v.validation_type, status=v.status.value,
-                residual=None if v.residual is None or v.residual != v.residual else v.residual,
-                payload=_finite_json(v.model_dump(mode="json")),
-                created_at=v.created_at.replace(tzinfo=None),
-            ))
-
-
-def load_experiment(experiment_id: str) -> Experiment | None:
-    with session() as s:
-        row = s.get(ExperimentRow, experiment_id)
-        return Experiment.model_validate(row.spec) if row else None
-
-
-def list_experiments(limit: int = 100) -> list[dict]:
-    with session() as s:
-        rows = (s.query(ExperimentRow)
-                .order_by(ExperimentRow.created_at.desc()).limit(limit).all())
-        return [{
-            "id": r.id, "metric_name": r.metric_name, "status": r.status,
-            "created_at": r.created_at.isoformat(), "error": r.error,
-        } for r in rows]
-
-
-def experiment_validations(experiment_id: str) -> list[dict]:
-    with session() as s:
-        rows = (s.query(ValidationResultRow)
-                .filter_by(experiment_id=experiment_id).all())
-        return [r.payload for r in rows]
-
-
-def experiment_results(experiment_id: str) -> list[dict]:
-    with session() as s:
-        rows = (s.query(ComputationResultRow)
-                .filter_by(experiment_id=experiment_id).all())
-        return [r.payload for r in rows]
-
-
-def update_status(experiment_id: str, status: ExperimentStatus, error: str | None = None) -> None:
-    with session() as s:
-        row = s.get(ExperimentRow, experiment_id)
-        if row:
-            row.status = status.value
-            if error:
-                row.error = error
-            spec = dict(row.spec)
-            spec["status"] = status.value
-            if error:
-                spec["error"] = error
-            row.spec = spec
-
-
-# ------------------------------------------------------------ matter forge
-
-def save_matter_configuration(config) -> None:
-    """Persist a forge_matter MatterConfiguration (pydantic model)."""
-    with session() as s:
-        s.merge(MatterConfigurationRow(
-            id=config.id, name=config.name, genome_hash=config.genome_hash,
-            phenotype_hash=config.phenotype_hash or None,
-            generation=config.generation, parent_ids=config.parent_ids,
-            validation_state=config.validation_state.value,
-            payload=_finite_json(config.model_dump(mode="json")),
-            created_at=config.created_at.replace(tzinfo=None),
-        ))
-
-
-def load_matter_configuration(config_id: str) -> dict | None:
-    with session() as s:
-        row = s.get(MatterConfigurationRow, config_id)
-        return row.payload if row else None
-
-
-def list_matter_configurations(limit: int = 100) -> list[dict]:
-    with session() as s:
-        rows = (s.query(MatterConfigurationRow)
-                .order_by(MatterConfigurationRow.created_at.desc())
-                .limit(limit).all())
-        return [{
-            "id": r.id, "name": r.name, "genome_hash": r.genome_hash,
-            "generation": r.generation, "parent_ids": r.parent_ids,
-            "validation_state": r.validation_state,
-            "created_at": r.created_at.isoformat(),
-        } for r in rows]
-
-
-def matter_children(config_id: str) -> list[dict]:
-    with session() as s:
-        rows = s.query(MatterConfigurationRow).all()
-        return [{"id": r.id, "generation": r.generation,
-                 "mutations": [m.get("operator") for m in
-                               r.payload.get("mutation_history", [])]}
-                for r in rows if config_id in (r.parent_ids or [])]
-
-
-def save_matter_analysis(analysis) -> None:
-    with session() as s:
-        s.merge(MatterAnalysisRow(
-            id=analysis.id, configuration_id=analysis.configuration_id,
-            status=analysis.status,
-            highest_gate_completed=analysis.highest_gate_completed,
-            payload=_finite_json(analysis.model_dump(mode="json")),
-            created_at=analysis.created_at.replace(tzinfo=None),
-        ))
-
-
-def load_matter_analysis(analysis_id: str) -> dict | None:
-    with session() as s:
-        row = s.get(MatterAnalysisRow, analysis_id)
-        return row.payload if row else None
-
-
-def matter_analyses_for(config_id: str) -> list[dict]:
-    with session() as s:
-        rows = (s.query(MatterAnalysisRow)
-                .filter_by(configuration_id=config_id)
-                .order_by(MatterAnalysisRow.created_at.desc()).all())
-        return [r.payload for r in rows]
 
 
 # ------------------------------------------------------------ worker fabric
@@ -1837,3 +1628,33 @@ def idempotency_claim_state(program_id: str, key: str) -> dict | None:
         return {"object_id": row.object_id, "object_type": row.object_type,
                 "state": row.state, "holder": row.holder,
                 "claimed_at": row.claimed_at.isoformat() if row.claimed_at else None}
+
+
+# --------------------------------------------------------------------------
+# _compat_: geometry and matter persistence moved to store_geometry /
+# store_matter (platform-split Phase 2).  Lazy (PEP 562) because those
+# modules import session/_finite_json from here — an eager re-export would
+# be circular.  Remove with the other shims in Phase 5.
+
+_GEOMETRY_STORE_COMPAT = {
+    "MetricRow", "ExperimentRow", "ComputationResultRow",
+    "ValidationResultRow", "CandidateScoreRow",
+    "save_experiment", "save_results", "load_experiment", "list_experiments",
+    "experiment_validations", "experiment_results", "update_status",
+}
+_MATTER_STORE_COMPAT = {
+    "MatterConfigurationRow", "MatterAnalysisRow",
+    "save_matter_configuration", "load_matter_configuration",
+    "list_matter_configurations", "matter_children",
+    "save_matter_analysis", "load_matter_analysis", "matter_analyses_for",
+}
+
+
+def __getattr__(name: str):
+    if name in _GEOMETRY_STORE_COMPAT:
+        from apps.coordinator import store_geometry
+        return getattr(store_geometry, name)
+    if name in _MATTER_STORE_COMPAT:
+        from apps.coordinator import store_matter
+        return getattr(store_matter, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
