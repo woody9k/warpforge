@@ -223,16 +223,20 @@ def test_foreign_schema_without_alembic_version_is_rejected(pg_url, fresh_store)
 
 @pytest.mark.postgres
 def test_migrated_database_opens_and_round_trips(pg_url, fresh_store):
-    """After ``alembic upgrade head`` the app starts and persists normally."""
+    """After ``alembic upgrade head`` the app starts and persists normally.
+
+    Round-trips a *core* entity: this suite tests the platform's schema
+    ownership, and the platform has no domain entity to persist since the
+    Phase 3 cutover.
+    """
     _alembic(pg_url, "head")
     store = fresh_store(pg_url)
 
-    from forge_domain.entities import Experiment
+    from forge_fabric.entities import WorkerHost
 
-    experiment = Experiment(metric_name="minkowski", metric_version="1.0.0",
-                            metric_hash="0" * 64)
-    store.save_experiment(experiment)
-    assert store.load_experiment(experiment.id) is not None
+    host = WorkerHost(display_name="schema-ownership-probe")
+    store.save_worker_host(host)
+    assert store.load_worker_host(host.id) is not None
 
 
 @pytest.mark.postgres
