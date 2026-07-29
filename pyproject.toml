@@ -72,10 +72,17 @@ include = ["forge_*", "apps", "apps.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-# SAGE role prompts ship inside the distribution: they are platform content,
-# and an installed platform must not need a repository checkout beside it to
-# run its own governed loop.
-apps = ["prompts/sage/*.md"]
+# Platform content that is *files* rather than modules must ship inside the
+# distribution, or an installed platform is missing pieces of itself: the
+# SAGE role prompts (it could not run its own governed loop without them)
+# and the web UI (the wheel shipped no SPA at all until this was declared —
+# the static mount silently skips a directory that does not exist, so the
+# API answered fine and the browser got a 404).
+apps = [
+    "prompts/sage/*.md",
+    "web/static/*.html", "web/static/*.css", "web/static/*.js",
+    "web/static/js/*.js",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

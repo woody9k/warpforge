@@ -105,6 +105,7 @@
       <button data-pane="workers" class="active">Workers</button>
       <button data-pane="jobs">Jobs</button>
       <button data-pane="providers">Providers</button>
+      <button data-pane="plugins">Plugins</button>
     </div>
 
     <div class="pane" data-group="admin" id="pane-admin-workers">
@@ -149,6 +150,24 @@
         <tr><th>job</th><th>type</th><th>status</th><th>placement</th><th>attempts</th><th></th></tr>
       </thead><tbody></tbody></table>
       <div id="jb-detail"></div>
+    </div>
+
+    <div class="pane hidden" data-group="admin" id="pane-admin-plugins">
+      <h3>Installed plugins</h3>
+      <p class="viz-meta">What this platform can investigate is whatever is
+        installed here. Plugins are separate distributions discovered through
+        <code id="pl-group">forge.plugins</code> entry points; a plugin that
+        fails to load is disabled with its error shown below and never stops
+        the platform. Installing one is an operator action
+        (<code>pip install</code>) — see
+        <code>docs/plugin-installation-design.md</code> for why it is not a
+        button yet.</p>
+      <p class="viz-meta" id="pl-summary"></p>
+      <table id="pl-list"><thead>
+        <tr><th>plugin</th><th>version</th><th>status</th><th>contributes</th>
+            <th>compatible</th><th>owner</th></tr>
+      </thead><tbody></tbody></table>
+      <div id="pl-detail"></div>
     </div>
 
     <div class="pane hidden" data-group="admin" id="pane-admin-providers">

@@ -351,6 +351,13 @@ plugin's docs inherit them.
   so the plugin registered and then failed on first use. Use an explicit
   `package-dir` map; it also keeps editable installs pointing at the source
   tree, which is what makes plugin development a no-publish loop.
+- **Non-module files must be declared as package data or the wheel ships
+  without them, silently.** The SPA was missing from every platform wheel
+  until `web/static/*` was added to `[tool.setuptools.package-data]`: the
+  static mount is guarded by `os.path.isdir`, so a missing directory means
+  no mount, no error, an API that answers perfectly, and a browser that
+  gets a 404. Found by driving the *installed* platform in a browser, not
+  by any test.
 - **Anything a plugin needs at runtime must be package data, not a
   repo-root directory.** The SAGE prompts were read from the repo root, so
   an installed platform could not run its own governed loop until they

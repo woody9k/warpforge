@@ -1081,9 +1081,76 @@ document.getElementById("sg-form").addEventListener("submit", async ev => {
 
 // ------------------------------------------------------------------- init
 
+// --------------------------------------------------------------- plugins
+// Read-only operator view. Everything here comes from /api/v1/plugins,
+// which reports the registry: manifest claims beside what each plugin
+// actually contributed, and the error text of anything disabled.
+
+const PL_CONTRIB_LABEL = {
+  api_routers: "API routes", sage_tools: "SAGE tools",
+  selftest_suites: "worker selftests", task_types: "queue tasks",
+  persistence_metadata: "tables", sage_packs: "SAGE packs",
+  mcp_tools: "MCP tools", ui_modules: "UI sections",
+};
+
+const plContrib = (c) => Object.entries(c || {})
+  .map(([k, n]) => `${n}\u00d7 ${PL_CONTRIB_LABEL[k] || esc(k)}`).join(" · ") || "—";
+
+async function loadPlugins() {
+  const data = await api("/plugins");
+  const rows = data.plugins || [];
+  document.getElementById("pl-group").textContent = data.entry_point_group;
+  const active = rows.filter(p => p.status === "active").length;
+  document.getElementById("pl-summary").innerHTML = rows.length
+    ? `platform v${esc(data.platform_version)} · ${active} of ${rows.length}
+       plugin(s) active`
+    : `platform v${esc(data.platform_version)} · <b>no plugins installed</b> —
+       the platform is serving its shell, API, fabric, SAGE and persistence
+       only. Install an experiment plugin to add a domain.`;
+  document.querySelector("#pl-list tbody").innerHTML = rows.map(p => `
+    <tr class="rowlink" onclick='plDetail(${JSON.stringify(p.id)})'>
+      <td><b>${esc(p.display_name || p.id)}</b><br>
+          <span class="viz-meta"><code>${esc(p.id)}</code></span></td>
+      <td>${esc(p.version || "—")}</td>` +
+    statusCell(p.status === "active" ? "passed" : "failed").replace(
+      ">passed<", ">active<").replace(">failed<", ">disabled<") +
+    `<td class="viz-meta">${plContrib(p.contributions)}</td>
+      <td class="viz-meta">${esc(p.compatible_forge || "any")}</td>
+      <td class="viz-meta">${esc(p.owner || "—")}</td></tr>`).join("")
+    || `<tr><td colspan="6">no plugins installed</td></tr>`;
+  plCache = Object.fromEntries(rows.map(p => [p.id, p]));
+}
+
+let plCache = {};
+
+function plDetail(id) {
+  const p = plCache[id];
+  if (!p) return;
+  const list = (label, items) => items && items.length
+    ? `<p><b>${label}</b> ${items.map(i => `<code>${esc(
+        typeof i === "string" ? i : `${i.name} v${i.version}`)}</code>`).join(" ")}</p>`
+    : "";
+  document.getElementById("pl-detail").innerHTML = `
+    <div class="card">
+      <h3>${esc(p.display_name || p.id)} <span class="viz-meta">${esc(p.id)}
+        v${esc(p.version || "—")}</span></h3>
+      <p>${esc(p.description) || "<span class='viz-meta'>no description</span>"}</p>
+      ${list("Provides capabilities", p.capabilities)}
+      ${list("Requires plugins", p.requires)}
+      ${list("Requests permissions", p.permissions)}
+      ${p.safety_policies && p.safety_policies.length ? `<p><b>Declared safety
+        policies</b></p><ul class="viz-meta">${p.safety_policies.map(
+          s => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
+      <p class="viz-meta">Contributed: ${plContrib(p.contributions)}</p>
+      ${p.error ? `<p class="status-failed"><b>Disabled.</b></p>
+        <pre class="oneliner">${esc(p.error)}</pre>` : ""}
+    </div>`;
+}
+
 // ------------------------------------------------------ shell registration
 TOP_LOADERS.home = loadDashboard;
 TOP_LOADERS.sage = loadSage;
 PANE_LOADERS["admin:workers"] = loadWorkers;
 PANE_LOADERS["admin:jobs"] = loadJobs;
 PANE_LOADERS["admin:providers"] = loadProviders;
+PANE_LOADERS["admin:plugins"] = loadPlugins;

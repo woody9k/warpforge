@@ -428,6 +428,12 @@ S6d. **A quorum decision has no dedicated storage or UI.** The report is
 
 ## Platform split (Phases 2–3, 2026-07)
 
+P10. **The Plugins admin page is read-only, and deliberately.** Admin →
+Plugins shows what is installed, what each plugin contributed, and why
+anything is disabled. There are no install/enable/disable controls: see P0
+and `docs/plugin-installation-design.md`. Enabling and disabling still
+happens through `FORGE_PLUGINS_DISABLE` and a restart.
+
 P0. **Installing a plugin means trusting its author with the platform.**
 Plugins are ordinary Python distributions: a `register()` hook runs at
 startup and pipeline stages run with the coordinator's database

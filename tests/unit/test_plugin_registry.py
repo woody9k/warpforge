@@ -187,9 +187,28 @@ def test_router_registration_outside_hook_rejected():
 
 
 def test_report_shape():
+    """The Admin/health view: manifest claims beside what actually happened."""
     reg = PluginRegistry(forge_version="0.4.0")
-    reg.register_plugin(FakePlugin(manifest()))
+    reg.register_plugin(FakePlugin(manifest(
+        description="a test plugin", owner="lab@example.org",
+        safety_policies=["never does anything"])))
     (row,) = reg.report()
-    assert row == {"id": "test-plugin", "status": "active", "version": "1.0.0",
-                   "display_name": "Test Plugin", "error": None,
-                   "contributions": {}}
+    assert row == {
+        "id": "test-plugin", "status": "active", "version": "1.0.0",
+        "display_name": "Test Plugin", "description": "a test plugin",
+        "owner": "lab@example.org", "compatible_forge": "",
+        "requires": [], "permissions": [], "capabilities": [],
+        "safety_policies": ["never does anything"],
+        "error": None, "contributions": {},
+    }
+
+
+def test_report_survives_a_manifest_that_never_validated():
+    """A plugin disabled before its manifest parsed has no claims to show;
+    the row must still render rather than throwing in the Admin page."""
+    reg = PluginRegistry(forge_version="0.4.0")
+    reg.register_plugin(FakePlugin({"id": "Bad Id"}), fallback_id="ep-name")
+    (row,) = reg.report()
+    assert row["id"] == "ep-name" and row["status"] == "disabled"
+    assert row["version"] is None and row["capabilities"] == []
+    assert "invalid manifest" in row["error"]
