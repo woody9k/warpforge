@@ -382,11 +382,11 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   0.0.0.0 with no auth. **Step 1 (the read-only Admin → Plugins page) landed
   2026-07-29**; steps 2–3 (allowlisted sources, then gated upload) remain,
   and both wait on authentication.
-* **P-8 Plugin installation into the Docker image.** The image ships
-  platform-only (limitations P9), so a compose stack has no domains.
-  Needs a decision: build arg with a credential for the private repo, a
-  wheel drop into the build context, or a mounted editable checkout for
-  development stacks.
+* ~~**P-8 Plugin installation into the Docker image.**~~ **Done
+  2026-07-29** via a wheel drop (`docker/plugins/`, staged by
+  `scripts/forge-plugins.sh`). Remaining, smaller: no published index to
+  install plugins from, no upgrade path short of an image rebuild, and no
+  signature verification of the staged wheel.
 
 ## Unresolved decisions (need human/scientific input)
 

@@ -1,9 +1,9 @@
+# sympy (restricted parser) and numpy (SAGE memory) are platform needs;
+# scipy/pyyaml/jsonschema belong to experiment plugins, which declare them
+# and pull them in when a plugin wheel is installed (see docker/plugins/).
 sympy>=1.14
 numpy>=2.0
-scipy>=1.14
 pydantic>=2.7
-pyyaml>=6.0
-jsonschema>=4.21
 fastapi>=0.115
 uvicorn[standard]>=0.30
 sqlalchemy>=2.0

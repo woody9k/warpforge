@@ -101,8 +101,11 @@ FORGE_EAGER=1 .venv/bin/python scripts/run_sage_demo.py  # SAGE governed loop
 FORGE_EAGER=1 .venv/bin/uvicorn apps.api.main:app --reload
 # then open http://localhost:8000
 
-# full stack (Postgres + Redis + Celery workers + API). Prefer the helpers:
-scripts/forge-up.sh            # start; --build after code changes
+# full stack (Postgres + Redis + Celery workers + API). Prefer the helpers.
+# The image ships no physics, so bundle the plugins first for a stack with
+# domains (empty docker/plugins/ = a valid platform-only build):
+scripts/forge-plugins.sh ../forge-experiments   # build + stage the wheel
+scripts/forge-up.sh --build    # start; --build after code or plugin changes
 scripts/forge-down.sh          # stop, keep all data
 scripts/forge-clean.sh         # stop and DESTROY all three volumes (prompts)
 scripts/forge-status.sh        # containers + health + volume locations
@@ -275,6 +278,12 @@ plugin's docs inherit them.
   worker) *and* the SAGE provider master key, which orphans stored credentials
   for good — the ciphertext is in Postgres, the key was on the container layer.
   It is on the `forgedata` volume now. When you add state, add the volume.
+- **Compose env vars that point at moved directories rot silently.**
+  `METRICS_DIR: /app/metrics` survived the cutover in docker-compose.yml,
+  so the API (which reads the metric library from plugin package data)
+  listed all four metrics while the *workers* failed every run with
+  "unknown metric" — the override pointed at a directory that left with the
+  domain. Caught only by running an experiment in a live stack.
 - **New runtime data directories must be added to `docker/app.Dockerfile`'s
   COPY list.** `prompts/` was missing for several merges, so SAGE raised
   `FileNotFoundError: /app/prompts/sage/planner.md` on the first hypothesize
