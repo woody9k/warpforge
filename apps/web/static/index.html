@@ -38,97 +38,7 @@
 
   <section id="view-experiments" class="view hidden">
 
-    <section class="xsection" id="xsec-geometry">
-      <h2>Spacetime Geometry</h2>
-      <p class="viz-meta">Start from a spacetime shape — derive the matter it
-        demands, then ask whether that matter is physically reasonable
-        (energy conditions). Known metrics are validated against published
-        values before anything novel is trusted.</p>
-      <div class="subnav tabstrip" data-group="geometry">
-        <button data-pane="library" class="active">Library</button>
-        <button data-pane="new-run">New Run</button>
-        <button data-pane="results">Runs &amp; Results</button>
-      </div>
-
-      <div class="pane" data-group="geometry" id="pane-geometry-library">
-        <div id="metric-list"></div>
-      </div>
-
-      <div class="pane hidden" data-group="geometry" id="pane-geometry-new-run">
-        <form id="exp-form">
-          <label>Metric
-            <select id="b-metric"></select>
-          </label>
-          <fieldset id="b-params"><legend>Parameters</legend></fieldset>
-          <fieldset><legend>Grid (2-D slice)</legend>
-            <div id="b-grid"></div>
-            <label>Resolution <input id="b-res" type="number" value="32" min="4" max="256"></label>
-          </fieldset>
-          <fieldset><legend>Energy conditions</legend>
-            <label title="Null energy condition — the weakest requirement: light-ray observers never measure negative energy flux. Violating it requires exotic matter."><input type="checkbox" id="b-nec" checked> NEC</label>
-            <label title="Weak energy condition — every observer measures non-negative energy density. Implies NEC."><input type="checkbox" id="b-wec" checked> WEC</label>
-            <label title="Strong energy condition — gravity is attractive on average. The least fundamental: ordinary dark energy already violates it."><input type="checkbox" id="b-sec" checked> SEC</label>
-            <label title="Dominant energy condition — energy never flows faster than light. Implies WEC."><input type="checkbox" id="b-dec" checked> DEC</label>
-          </fieldset>
-          <button type="submit">Submit experiment</button>
-          <span id="b-status"></span>
-        </form>
-      </div>
-
-      <div class="pane hidden" data-group="geometry" id="pane-geometry-results">
-        <label>Experiment <select id="r-select"></select></label>
-        <button id="r-refresh">Refresh</button>
-        <a id="r-export" href="#" download>Download bundle</a>
-        <div id="r-meta"></div>
-        <div id="r-verdict" class="hidden"></div>
-        <h3>Validations</h3>
-        <table id="r-validations"><thead>
-          <tr><th>check</th><th>status</th><th title="reproduced by the independent frame backend (same CAS, independent implementation)">independent</th><th>residual</th><th>tolerance</th><th>evidence</th></tr>
-        </thead><tbody></tbody></table>
-        <h3>Energy conditions</h3>
-        <table id="r-ec"><thead>
-          <tr><th>condition</th><th>status</th><th>min value</th><th>violating samples</th><th>tolerance</th></tr>
-        </thead><tbody></tbody></table>
-        <h3 title="Energy density measured by observers at rest in the spatial grid (the Eulerian frame) — negative values are the signature of exotic matter.">Eulerian energy density</h3>
-        <div id="r-viz-meta" class="viz-meta"></div>
-        <canvas id="r-heatmap" width="640" height="500"></canvas>
-        <div id="r-hover" class="viz-meta">&nbsp;</div>
-        <div id="r-warnings"></div>
-      </div>
-    </section>
-
-    <section class="xsection" id="xsec-matter">
-      <h2>Matter Configurations</h2>
-      <p class="viz-meta">Start from real matter — predict its effect on
-        spacetime. Physically parameterized configurations → stress-energy →
-        predicted effects. Gates 0–2 (schema, engineering, fast physics) are
-        live; gates 3–5 and search campaigns are explicitly gated — see
-        docs/matter-forge-design.md.</p>
-      <div class="subnav tabstrip" data-group="matter">
-        <button data-pane="configurations" class="active">Configurations</button>
-        <button data-pane="casimir">Casimir Tool</button>
-      </div>
-
-      <div class="pane" data-group="matter" id="pane-matter-configurations">
-        <button id="mc-demo">Create demo plate stack</button>
-        <table id="mc-list"><thead>
-          <tr><th>id</th><th>name</th><th>gen</th><th>state</th><th>actions</th></tr>
-        </thead><tbody></tbody></table>
-        <div id="mc-detail"></div>
-      </div>
-
-      <div class="pane hidden" data-group="matter" id="pane-matter-casimir">
-        <h3>Casimir analyzer (ideal parallel plates, T = 0)</h3>
-        <form id="casimir-form">
-          <label>Separation (m) <input id="cz-sep" type="text" value="1e-7"></label>
-          <label>Plate area (m²) <input id="cz-area" type="text" value="1e-4"></label>
-          <label>Plates <input id="cz-count" type="number" value="2" min="2"></label>
-          <label>Temperature (K) <input id="cz-temp" type="text" value="0"></label>
-          <button type="submit">Analyze</button>
-        </form>
-        <div id="cz-result"></div>
-      </div>
-    </section>
+    <!-- Plugin sections are injected here by their UI modules. -->
   </section>
 
   <section id="view-sage" class="view hidden">
@@ -279,9 +189,8 @@
 </footer>
 <script src="js/shell.js"></script>
 <script src="js/views-core.js"></script>
-<!-- experiment-domain sections; destined to be served by their plugins -->
-<script src="js/plugins/geometry.js"></script>
-<script src="js/plugins/matter.js"></script>
+<!-- Plugin view modules are fetched from /api/v1/ui/plugin-modules at boot;
+     installing a plugin is what puts its section on the page. -->
 <script src="js/boot.js"></script>
 </body>
 </html>

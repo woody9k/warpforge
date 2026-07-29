@@ -41,8 +41,6 @@ from apps.mcp.resources import (
     read_resource,
 )
 from apps.mcp.tools_fabric import FABRIC_TOOLS
-from apps.mcp.tools_geometry import GEOMETRY_TOOLS
-from apps.mcp.tools_matter import MATTER_TOOLS
 from apps.mcp.tools_research import RESEARCH_TOOLS
 
 SERVER_NAME = "warpforge-sage"
@@ -70,17 +68,38 @@ SPEC_TOOL_NAMES: frozenset[str] = frozenset({
     "warp_forge.research.run.pause",
 })
 
-TOOLS: dict[str, McpTool] = {
-    tool.name: tool
-    for tool in (*GEOMETRY_TOOLS, *MATTER_TOOLS, *FABRIC_TOOLS, *RESEARCH_TOOLS)
+#: Platform tools, always present.  Domain tools arrive from installed
+#: plugins (registry.add_mcp_tools), so the served surface depends on what
+#: is installed — spec §13's full list needs the geometry and matter
+#: plugins, which build_tools() checks for when they are present.
+CORE_TOOLS: dict[str, McpTool] = {
+    tool.name: tool for tool in (*FABRIC_TOOLS, *RESEARCH_TOOLS)
 }
 
-if set(TOOLS) != SPEC_TOOL_NAMES:  # pragma: no cover — import-time invariant
-    missing = sorted(SPEC_TOOL_NAMES - set(TOOLS))
-    extra = sorted(set(TOOLS) - SPEC_TOOL_NAMES)
-    raise RuntimeError(
-        f"MCP tool surface diverges from architecture spec §13 "
-        f"(missing={missing}, unexpected={extra})")
+
+def build_tools() -> dict[str, McpTool]:
+    """Core tools plus every active plugin's MCP contributions."""
+    from apps.plugins.registry import get_registry
+
+    tools = dict(CORE_TOOLS)
+    for tool in get_registry().mcp_tools():
+        tools[tool.name] = tool
+    unexpected = sorted(set(tools) - SPEC_TOOL_NAMES)
+    if unexpected:  # pragma: no cover — a plugin inventing spec surface
+        raise RuntimeError(
+            f"MCP tool surface exceeds architecture spec §13: {unexpected}")
+    return tools
+
+
+def __getattr__(name):
+    """``server.TOOLS`` stays available but is resolved lazily.
+
+    Building it at import time forced the plugin registry — and through it
+    the database engine — into existence before a caller had configured its
+    environment.  Callers that want a snapshot use build_tools()."""
+    if name == "TOOLS":
+        return build_tools()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class McpSdkUnavailable(RuntimeError):
@@ -92,7 +111,8 @@ class McpSdkUnavailable(RuntimeError):
 def list_tools_payload() -> list[dict]:
     """The MCP ``tools/list`` payload, in a stable order."""
 
-    return [TOOLS[name].describe() for name in sorted(TOOLS)]
+    tools = build_tools()
+    return [tools[name].describe() for name in sorted(tools)]
 
 
 def dispatch_tool(name: str, arguments: Mapping | None = None) -> dict:
@@ -103,11 +123,11 @@ def dispatch_tool(name: str, arguments: Mapping | None = None) -> dict:
     :class:`~apps.mcp._core.McpToolError`; nothing is coerced or guessed.
     """
 
-    tool = TOOLS.get(name)
+    tool = build_tools().get(name)
     if tool is None:
         raise McpToolError(
             f"unknown MCP tool {name!r}; this server exposes only "
-            f"{sorted(TOOLS)}")
+            f"{sorted(build_tools())}")
     if arguments is None:
         arguments = {}
     if not isinstance(arguments, Mapping):

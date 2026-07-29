@@ -95,6 +95,32 @@ for _router in plugin_registry.api_routers():
 app.state.plugin_registry = plugin_registry
 
 
+# Plugin UI: each active plugin's browser module is served from its own
+# package, and the shell fetches this list at boot.  index.html therefore
+# carries no plugin script tags — installing a plugin is what puts its
+# views on the page.
+_PLUGIN_UI_MODULES = {name: path for _pid, path, name
+                      in plugin_registry.ui_modules()}
+
+
+@app.get("/api/v1/ui/plugin-modules")
+def get_plugin_ui_modules() -> list[dict]:
+    return [{"plugin": pid, "url": f"/plugin-ui/{name}"}
+            for pid, _path, name in plugin_registry.ui_modules()]
+
+
+@app.get("/plugin-ui/{name}")
+def get_plugin_ui_module(name: str):
+    from fastapi.responses import FileResponse as _FileResponse
+    from fastapi import HTTPException as _HTTPException
+
+    path = _PLUGIN_UI_MODULES.get(name)
+    if path is None:
+        raise _HTTPException(404, f"no plugin UI module {name!r}")
+    return _FileResponse(path, media_type="application/javascript",
+                         headers={"cache-control": "no-cache"})
+
+
 # ------------------------------------------------------------ worker fabric
 
 from apps.api.agents import router as agents_router  # noqa: E402

@@ -32,6 +32,7 @@ import json
 from contextlib import contextmanager
 
 from apps.coordinator import sage_evidence, sage_gateway, store
+from apps.coordinator.domain_store import matter_store
 from apps.coordinator.sage_policy import PolicyDenied, authorize
 from apps.coordinator.sage_tools import ToolExecutionError, call_tool
 from forge_domain.entities import content_hash, new_id, utcnow
@@ -415,14 +416,14 @@ def _h_execute(run: ResearchRun, program: ResearchProgram):
         return _submit_once(program.id, f"plan:{plan.id}:{name}",
                             object_type, load, work)
 
-    _submit("analysis:baseline", "matter_analysis", store.load_matter_analysis,
+    _submit("analysis:baseline", "matter_analysis", matter_store().load_matter_analysis,
             lambda aid: call_tool(
                 program, Role.DESIGNER, "submit_matter_analysis",
                 {"configuration_id": steps["baseline"]["configuration_id"],
                  "seed": seed, "analysis_id": aid}))
 
     child_id = _submit(
-        "mutation", "matter_configuration", store.load_matter_configuration,
+        "mutation", "matter_configuration", matter_store().load_matter_configuration,
         lambda cid: call_tool(
             program, Role.DESIGNER, "mutate_matter_configuration",
             {"configuration_id": m["configuration_id"],
@@ -433,7 +434,7 @@ def _h_execute(run: ResearchRun, program: ResearchProgram):
              "child_id": cid,
              "reason": f"plan {plan.id} mutation step"}))
 
-    _submit("analysis:mutation", "matter_analysis", store.load_matter_analysis,
+    _submit("analysis:mutation", "matter_analysis", matter_store().load_matter_analysis,
             lambda aid: call_tool(
                 program, Role.DESIGNER, "submit_matter_analysis",
                 {"configuration_id": child_id, "seed": seed,
@@ -463,7 +464,7 @@ def _h_wait_for_results(run: ResearchRun, program: ResearchProgram):
     plan = _load_plan(run)
     ids = _analysis_ids(run, plan)
     for step, aid in ids.items():
-        if store.load_matter_analysis(aid) is None:
+        if matter_store().load_matter_analysis(aid) is None:
             return "results"  # still pending (non-eager path)
     return R.VALIDATE, "both analyses present"
 
@@ -492,8 +493,8 @@ def _h_interpret(run: ResearchRun, program: ResearchProgram):
     plan = _load_plan(run)
     ids = _analysis_ids(run, plan)
     if _pointer(run, "analysis_model_run") is None:
-        parent = MatterAnalysis.model_validate(store.load_matter_analysis(ids["baseline"]))
-        child = MatterAnalysis.model_validate(store.load_matter_analysis(ids["mutation"]))
+        parent = MatterAnalysis.model_validate(matter_store().load_matter_analysis(ids["baseline"]))
+        child = MatterAnalysis.model_validate(matter_store().load_matter_analysis(ids["mutation"]))
         comparison = compare_with_parent(parent, child)
         model_run, program = sage_gateway.invoke_role(
             program, Role.ANALYST,

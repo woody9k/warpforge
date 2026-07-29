@@ -270,6 +270,18 @@ def _register(registry):
     for spec, handler in _SAGE_TOOLS:
         registry.add_sage_tool(spec, handler)
     registry.add_persistence_metadata(MatterBase.metadata)
+    from pathlib import Path as _Path
+
+    def _mcp_tools():
+        # Lazy: these bind SAGE tool names, which exist only after the
+        # registry has synced every plugin's specs into the allowlist.
+        from apps.mcp.tools_matter import MATTER_TOOLS
+
+        return MATTER_TOOLS
+
+    registry.add_mcp_tools(_mcp_tools)
+    registry.add_ui_module(
+        _Path(__file__).resolve().parents[2] / "apps" / "web" / "static" / "js/plugins/matter.js")
     registry.add_sage_pack(_load_pack("matter"))
 
 
