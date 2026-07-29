@@ -10,6 +10,7 @@ the packs.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -17,12 +18,17 @@ import pytest
 from forge_sage import Role
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "tests"))
 
 
 @pytest.fixture(autouse=True)
-def _clean_registry():
+def _widget_plugin(monkeypatch):
+    """Compose against the synthetic plugin: the platform's pack contract
+    must hold with no domain plugin in this repository."""
+    import plugin_fixture
     from apps.plugins.registry import reset_registry
-    reset_registry()
+
+    plugin_fixture.install(monkeypatch, plugin_fixture.sample_plugin())
     yield
     reset_registry()
 
@@ -38,10 +44,9 @@ def test_packs_compose_into_instruction_half():
     path, prompt, prompt_hash = _compose(Role.DESIGNER)
     assert path == "prompts/sage/designer.md"
     instructions, context = split_prompt(prompt)
-    assert "Domain expertise — geometry pack" in instructions
-    assert "Domain expertise — matter pack" in instructions
+    assert "Domain expertise — widget pack" in instructions
     # packs come after the role's own rules and never inside the fenced context
-    assert instructions.index("Your boundaries") < instructions.index("geometry pack")
+    assert instructions.index("Your boundaries") < instructions.index("widget pack")
     assert "Domain expertise" not in context
     assert prompt_hash
 
@@ -58,16 +63,13 @@ def test_prompt_hash_covers_pack_content():
 def test_disabled_plugin_pack_not_composed(monkeypatch):
     from apps.plugins import registry as plug
 
-    monkeypatch.setenv("FORGE_PLUGINS_DISABLE", "matter")
+    _, prompt_all, full_hash = _compose(Role.DESIGNER)
+    assert "widget pack" in prompt_all
+
+    monkeypatch.setenv("FORGE_PLUGINS_DISABLE", "widget")
     plug.reset_registry()
     _, prompt, disabled_hash = _compose(Role.DESIGNER)
-    assert "matter pack" not in prompt
-    assert "geometry pack" in prompt
-
-    monkeypatch.delenv("FORGE_PLUGINS_DISABLE")
-    plug.reset_registry()
-    _, prompt_all, full_hash = _compose(Role.DESIGNER)
-    assert "matter pack" in prompt_all
+    assert "widget pack" not in prompt
     assert disabled_hash != full_hash  # pack set is part of provenance
 
 
@@ -89,11 +91,13 @@ def test_role_prompts_are_domain_neutral():
             assert term not in text, f"{md.name} still says {term!r}"
 
 
-def test_pack_files_carry_the_domain_vocabulary():
-    geometry = (REPO / "prompts/sage/packs/geometry.md").read_text().lower()
-    matter = (REPO / "prompts/sage/packs/matter.md").read_text().lower()
-    assert "metric" in geometry and "energy condition" in geometry
-    assert "mutation" in matter and "casimir" in matter
+def test_pack_content_reaches_the_prompt_verbatim():
+    """Whatever a plugin puts in its pack is what the role sees — the
+    platform composes, it does not edit."""
+    import plugin_fixture
+
+    _, prompt, _ = _compose(Role.PLANNER)
+    assert plugin_fixture.PACK.content.strip() in prompt
 
 
 def test_pack_name_collision_disables_second_plugin():

@@ -9,62 +9,44 @@ boundary, not new DDL.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import pytest
 
 from forge_sdk import PluginManifest, PluginRegistry, SimplePlugin
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-@pytest.fixture(autouse=True)
-def _clean_registry():
-    from apps.plugins.registry import reset_registry
-    reset_registry()
-    yield
-    reset_registry()
+#: Tables the synthetic plugin owns.  Domain tables are asserted in the
+#: experiments repository, where the domains live.
+PLUGIN_TABLES = {"widget_samples"}
 
 
-GEOMETRY_TABLES = {"metrics", "experiments", "computation_results",
-                   "validation_results", "candidate_scores"}
-MATTER_TABLES = {"matter_configurations", "matter_analyses"}
-
-
-def test_core_metadata_has_no_domain_tables():
+def test_core_metadata_holds_only_platform_tables():
     from apps.coordinator.store import Base
+    import plugin_fixture
 
     core = set(Base.metadata.tables)
-    assert not (core & GEOMETRY_TABLES)
-    assert not (core & MATTER_TABLES)
-    # the platform's own tables are still here
+    assert plugin_fixture.TABLE_NAME not in core
     assert {"workers", "fabric_worker_hosts", "sage_programs"} <= core
 
 
 def test_plugin_metadata_owns_its_tables():
-    from apps.coordinator.store_geometry import GeometryBase
-    from apps.coordinator.store_matter import MatterBase
+    import plugin_fixture
 
-    assert set(GeometryBase.metadata.tables) == GEOMETRY_TABLES
-    assert set(MatterBase.metadata.tables) == MATTER_TABLES
+    assert set(plugin_fixture.WidgetBase.metadata.tables) == PLUGIN_TABLES
 
 
-def test_all_metadata_covers_every_table():
+def test_all_metadata_covers_core_plus_active_plugins(monkeypatch):
+    import plugin_fixture
     from apps.coordinator.store import all_metadata
 
+    plugin_fixture.install(monkeypatch, plugin_fixture.sample_plugin())
     names = set()
     for m in all_metadata():
         names |= set(m.tables)
-    assert GEOMETRY_TABLES | MATTER_TABLES <= names
+    assert PLUGIN_TABLES <= names
     assert "sage_programs" in names
-
-
-def test_compat_shims_route_to_owning_module():
-    from apps.coordinator import store, store_geometry, store_matter
-
-    assert store.save_experiment is store_geometry.save_experiment
-    assert store.ExperimentRow is store_geometry.ExperimentRow
-    assert store.save_matter_configuration is store_matter.save_matter_configuration
-    assert store.MatterAnalysisRow is store_matter.MatterAnalysisRow
-    with pytest.raises(AttributeError):
-        store.not_a_store_function
 
 
 def _fresh_store(monkeypatch, tmp_path, extra_env=None):
@@ -73,6 +55,9 @@ def _fresh_store(monkeypatch, tmp_path, extra_env=None):
         monkeypatch.setenv(k, v)
     for mod in [m for m in list(sys.modules) if m.startswith("apps.")]:
         del sys.modules[mod]
+    import plugin_fixture
+
+    plugin_fixture.install(monkeypatch, plugin_fixture.sample_plugin())
     from apps.coordinator import store
     return store
 
@@ -82,7 +67,7 @@ def test_sqlite_bootstrap_creates_plugin_tables(monkeypatch, tmp_path):
 
     store = _fresh_store(monkeypatch, tmp_path)
     tables = set(inspect(store.engine()).get_table_names())
-    assert GEOMETRY_TABLES | MATTER_TABLES <= tables
+    assert PLUGIN_TABLES <= tables
     assert "sage_programs" in tables
 
 
@@ -92,10 +77,9 @@ def test_disabled_plugin_tables_not_bootstrapped(monkeypatch, tmp_path):
     from sqlalchemy import inspect
 
     store = _fresh_store(monkeypatch, tmp_path,
-                         {"FORGE_PLUGINS_DISABLE": "matter"})
+                         {"FORGE_PLUGINS_DISABLE": "widget"})
     tables = set(inspect(store.engine()).get_table_names())
-    assert not (tables & MATTER_TABLES)
-    assert GEOMETRY_TABLES <= tables
+    assert not (tables & PLUGIN_TABLES)
     assert "sage_programs" in tables
 
 
