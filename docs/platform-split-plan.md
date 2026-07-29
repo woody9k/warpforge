@@ -1,11 +1,13 @@
 # Platform split plan: Forge Platform / Forge Experiments
 
-Status: **Phase 1 deliverable — discovery, classification, and plan. No code has
-moved.** This document is the architecture assessment, migration map, dependency
-rules, plugin contract proposal, and risk register for separating the platform
-(Forge Core + SAGE + SDK) from the experiment domains (Geometry, Matter). It is
-grounded in an import-level inventory of the repository as of 2026-07-27
-(v0.4, 509 tests).
+Status: **Phases 1–2 complete (2026-07-27, PRs #47–#60); Phase 3 not
+started.** Originally the Phase 1 deliverable — architecture assessment,
+migration map, dependency rules, plugin contract proposal, and risk register
+for separating the platform (Forge Core + SAGE + SDK) from the experiment
+domains (Geometry, Matter), grounded in an import-level inventory as of
+2026-07-27 (v0.4, 509 tests; 590 after Phase 2). §6 records per-phase
+outcomes and deviations; the P-series in docs/backlog.md tracks Phase 3+
+work.
 
 Guiding rule for every classification below:
 
@@ -423,7 +425,14 @@ after every phase. Temporary adapters are named `_compat_*` and tracked in
 
 **Phase 1 — Discovery and classification** (this document). No code moves.
 
-**Phase 2 — Boundaries in place (current repo keeps running)**
+**Phase 2 — Boundaries in place — COMPLETE (2026-07-27, PRs #47–#60):**
+plan+decisions #47; steps 1–10 below landed as #48 (geometry router), #49
+(domain-entity split), #50 (forge_sdk + parser), #52 (plugin wiring), #53
+(SAGE tools), #54 (fabric selftests), #55 (pipeline/task types), #56 (UI
+shell), #58 (persistence ownership), #59 (SAGE packs), #60 (dependency
+contracts); #51 was a stacked-PR merge recovery. Suite grew 509 → 590
+not-slow, all boundaries live-verified (compose queue path, CDP UI
+scenarios, real PostgreSQL, governed-loop demos).**
 1. Extract geometry endpoints from `apps/api/main.py` into a router (pure
    mechanical move; routes unchanged).
 2. Split `forge_domain.entities`: introduce `forge_geometry` package in-repo;

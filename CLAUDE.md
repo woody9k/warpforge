@@ -98,6 +98,9 @@ output), `FORGE_DATA_DIR` (fabric CA key + artifact secret + staging),
 `FORGE_PORT` (compose host port), `FORGE_BIND` (compose bind interface;
 defaults to `0.0.0.0` — the stack is reachable off-box with no auth unless
 set to `127.0.0.1`), `FORGE_DISABLE_LOCAL_WORKER=1`,
+`FORGE_PLUGINS_DISABLE=<id,…>` (disable installed plugins — e.g.
+`geometry,matter` runs the bare platform; routes 404, tools/suites/tables/UI
+sections withdraw cleanly),
 `FORGE_FABRIC_SWEEP_S` (background fabric dispatch interval in seconds,
 default 15; set `FORGE_DISABLE_FABRIC_SWEEP=1` to turn it off),
 `FORGE_SAGE_PROVIDER` (SAGE model provider: `mock` (default, keyless — the CI
@@ -128,7 +131,14 @@ Packages are pure (no service/DB imports).
 
 ```
 packages/
-  forge_domain      Pydantic entities, hashing, ResultQuality taxonomy
+  forge_domain      domain-neutral platform entities + hashing (geometry
+                    entities moved to forge_geometry; lazy compat shims remain)
+  forge_sdk         plugin SDK: manifest, entry-point registry w/ failure
+                    isolation, contribution points, restricted expression
+                    parser (expressions.py — the security boundary),
+                    selftest + task-type + SAGE-pack contracts
+  forge_geometry    geometry domain entities + worker selftest suites
+                    (plugin-owned; destined for forge-experiments)
   forge_metrics     restricted expression parser (security boundary), YAML loader
   forge_math        symbolic tensor pipeline + numeric grid evaluation
   forge_validation  energy conditions + known-answer validation suites +
@@ -156,7 +166,10 @@ apps/
   mcp        SAGE MCP adapter (S-5): server.py + tools_{geometry,matter,
              fabric,research}.py + resources.py; optional `mcp` SDK
   agent      apps/agent/main.py (outbound-only worker agent), preflight.py
-  worker_symbolic / worker_numerical   Celery workers (legacy queue path)
+  worker_symbolic / worker_numerical   generic Celery queue workers running
+             plugin-registered task types (differ only by -Q queue)
+  plugins    process-wide plugin registry accessor (get_registry) — the one
+             view of installed plugins shared by API, MCP, workers, tests
   web/static  vanilla-JS SPA (index.html, app.js, style.css)
 scripts/     run_experiment.py, run_matter_demo.py, run_fabric_demo.py,
              agent-install.sh, agent-install.ps1
@@ -297,6 +310,30 @@ point at the gating list. That framing is explicitly out of scope.
   next migration was going to add. The second is what actually produced
   `relation "sage_approvals" already exists` at `afd4a495a7c7`.
 
+- **A git worktree tests the main checkout's `packages/` unless you pin
+  PYTHONPATH.** The venv's editable install resolves `forge_*` from the main
+  checkout path while `apps/` resolves from cwd — a worktree run can
+  green-light stale package code. Run
+  `PYTHONPATH="$PWD/packages" .venv/bin/python -m pytest …` from the
+  worktree and verify with `python -c "import forge_domain; print(forge_domain.__file__)"`.
+- **Stacked PRs merge into their base *branch*, not main, unless retargeted.**
+  Merging a stack whose PRs are based on each other (without branch
+  auto-delete) landed only the bottom PR on main; the rest sat merged into
+  stale branches and needed a cherry-pick recovery (#51). Retarget each PR's
+  base to main right after its predecessor merges, and verify main's *tree*
+  after merging — not the PR state.
+- **The plugin registry is process-wide and memoized**
+  (`apps/plugins/registry.get_registry()`); `sage_policy.authorize`,
+  fabric verification, and the store bootstrap all ensure it lazily, so any
+  entry path sees synced tool specs/suites/metadata. Tests that change
+  `FORGE_PLUGINS_DISABLE` must `reset_registry()` (the app-module purge
+  pattern does this implicitly); forge_sage/fabric registries re-sync from
+  core-only on every rebuild, so disabled plugins leave no stale entries.
+- **Mock-provider behavior keys off *context*, not prompt text** — composing
+  SAGE domain packs into role prompts changed every prompt hash and zero
+  mock-script goldens, by design. Prompt-text edits are cheap; context-shape
+  edits are the ones that break the §21 loop.
+
 **Fabric / agent**
 - Enrollment tokens are **hex**, not `token_urlsafe` — a leading `-` was parsed
   as an argparse flag when passed on the CLI.
@@ -422,6 +459,21 @@ stack, including driving the full SAGE §21 loop through the browser.
 Same session closed two SAGE/experiment footguns on main: the mock designer now
 adopts the program allowlist (#44), and bundled metrics ship per-metric default
 grids from YAML (#43).
+
+**Platform split, Phase 2 complete (2026-07-27, PRs #47–#60).** The
+platform/plugin boundary from `docs/platform-split-plan.md` is in place and
+CI-enforced: geometry and matter are plugins contributing routers, SAGE
+tools, selftest suites, queue task types, persistence metadata, SAGE domain
+packs, and UI sections through `forge_sdk`; the platform runs with zero
+plugins (API, fabric baseline selftests, UI shell, store bootstrap, SAGE
+prompts all verified); dependency direction is law in
+`tests/unit/test_dependency_contracts.py` with a TRACKED_DEBT ledger for the
+two remaining core→matter edges (the v0.1 matter-path loop handlers). Suite:
+**590 pass not-slow** (595 with a PostgreSQL for the postgres-marked tests).
+Golden-hash tests pin that the forge_domain split changed no provenance
+hashes. Phase 3 (physical extraction to the forge-experiments repo) has not
+started; the move list is the PLUGIN_OWNED_APPS set in the dependency
+contracts.
 
 **Known open threads, as of 2026-07-27** — read these before assuming
 something is broken:

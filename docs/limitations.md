@@ -425,3 +425,46 @@ S6d. **A quorum decision has no dedicated storage or UI.** The report is
     is a JSON scan, not a query. A `sage_quorum_reports` table with indexed
     `outcome`/`role` columns, and a director-facing view of a divided panel,
     are the natural follow-ons.
+
+## Platform split (Phase 2, 2026-07)
+
+P1. **The SAGE output schemas are still domain-shaped.** `PlannerOutput` /
+`DesignerOutput` carry `metric_hash` / `matter_version` /
+`mutation_operator` fields even though the prompts and tools are
+plugin-contributed. Generalizing them is observation-envelope work
+(platform-split plan §5.3), deferred to Phase 3 — until then a third domain
+cannot express plans without schema changes.
+
+P2. **The run state machine executes the matter path directly.**
+`sage_runtime` / `sage_repeat` import `forge_matter` in their loop handlers
+(interpret/compare steps). This is the v0.1 matter-path-only design showing
+through; the edges are counted in the dependency contracts' TRACKED_DEBT
+ledger and generalize together with P1.
+
+P3. **Agents assemble their selftest suites and job executors by explicit
+import**, not through the plugin registry (`apps/agent/suites.py`; the job
+path imports the geometry runner lazily). Building the coordinator's
+registry on a worker host would drag FastAPI onto agents. How a remote agent
+obtains *plugin* code after the Phase 3 physical split is an open design
+question (backlog P-3).
+
+P4. **Plugin UI section markup still lives in `index.html`.** The JS is
+split and registration-driven, and disabled plugins' sections hide, but the
+HTML fragments are statically co-located with the shell until plugin-served
+fragments exist (Phase 3).
+
+P5. **The Alembic history is deliberately unified.** Model classes and
+metadata are plugin-owned, but all tables share one migration chain and one
+`alembic_version`. Splitting version tables requires a stamp-bootstrapping
+migration and lands with Phase 3 (platform-split plan §6 step 8 records the
+deviation and rationale).
+
+P6. **`apps/mcp/resources.py` still reads geometry records directly**
+(via `apps.api.geometry` handlers and the bundle-manifest compat shim). The
+MCP tool modules are classified plugin-owned; the resource surface follows
+them in Phase 3.
+
+P7. **External plugins are honored but unproven.** `forge.plugins` entry
+points are discovered with failure isolation, but no out-of-repo plugin has
+ever been installed against the platform — that proof is the Phase 3/4
+example plugin + conformance harness.
