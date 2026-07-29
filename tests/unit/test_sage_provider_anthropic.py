@@ -298,7 +298,7 @@ def test_missing_sdk_fails_loud_and_does_not_fall_back(monkeypatch):
     monkeypatch.setitem(sys.modules, "anthropic", None)
     monkeypatch.delitem(sys.modules, "anthropic")
     monkeypatch.setattr("builtins.__import__", _no_anthropic)
-    with pytest.raises(sage_gateway.GatewayError, match=r"metric-forge\[llm\]"):
+    with pytest.raises(sage_gateway.GatewayError, match=r"forge-platform\[llm\]"):
         sage_gateway.get_provider()
     assert "anthropic" not in sage_gateway._provider_cache
 

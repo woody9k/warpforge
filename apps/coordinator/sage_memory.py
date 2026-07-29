@@ -293,7 +293,7 @@ class VoyageEmbedder:
 
     Present so the interface has a second implementation and the plug point is
     real, not so that anything depends on it.  It requires the optional
-    ``voyageai`` SDK (``pip install 'metric-forge[embeddings]'``), a
+    ``voyageai`` SDK (``pip install 'forge-platform[embeddings]'``), a
     ``VOYAGE_API_KEY``, and an explicit ``FORGE_SAGE_EMBED_MODEL`` — there is
     deliberately no default model id, because a guessed default would silently
     pick the similarity semantics for the operator.
@@ -313,7 +313,7 @@ class VoyageEmbedder:
         except ModuleNotFoundError as exc:
             raise EmbedderUnavailable(
                 "embedder 'voyage' requires the optional 'voyageai' SDK; "
-                "install it with: pip install 'metric-forge[embeddings]' "
+                "install it with: pip install 'forge-platform[embeddings]' "
                 "(the default keyless embedder is FORGE_SAGE_EMBEDDER=local)"
             ) from exc
         self.model = os.environ.get("FORGE_SAGE_EMBED_MODEL", "").strip()

@@ -31,12 +31,19 @@ PLUGIN_ENTRY_POINT_GROUP = "forge.plugins"
 DISABLE_ENV = "FORGE_PLUGINS_DISABLE"
 
 
+#: Distribution name, with the pre-platform-split name accepted as a
+#: fallback so an environment still holding the old dist keeps working.
+PLATFORM_DISTRIBUTIONS = ("forge-platform", "metric-forge")
+
+
 def platform_version() -> str:
     """Version plugins are compatibility-checked against."""
-    try:
-        return metadata.version("metric-forge")
-    except metadata.PackageNotFoundError:  # source checkout without install
-        return "0.4.0"
+    for dist in PLATFORM_DISTRIBUTIONS:
+        try:
+            return metadata.version(dist)
+        except metadata.PackageNotFoundError:
+            continue
+    return "0.4.0"  # source checkout without an install
 
 
 @runtime_checkable

@@ -345,7 +345,7 @@ def test_hosted_embedder_never_degrades_to_the_local_one(memory, monkeypatch):
     memory.reset_embedder_cache()
     with pytest.raises(memory.EmbedderUnavailable) as exc:
         memory.get_embedder()
-    assert "metric-forge[embeddings]" in str(exc.value)
+    assert "forge-platform[embeddings]" in str(exc.value)
 
 
 # ------------------------------------------------------- unchanged contract

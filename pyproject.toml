@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "metric-forge"
+name = "forge-platform"
 version = "0.4.0"
-description = "Computational general relativity platform for defining, validating, and exploring candidate spacetime metrics."
+description = "Forge platform: governed investigation machinery (core + SAGE + plugin SDK). Experiment domains ship as plugins — see the forge-experiments repository."
 requires-python = ">=3.12"
 license = { text = "MIT" }
 dependencies = [
@@ -60,11 +60,16 @@ mcp = [
     "mcp>=1.0",
 ]
 
-[tool.setuptools]
-package-dir = { "" = "packages" }
-
+# Two source roots: the reusable packages (importable as forge_*) and the
+# service/application layer (importable as apps.*).  apps is part of the
+# distribution because plugins call platform services — the coordinator
+# store, bundle machinery, and plugin registry — through it.  When the
+# observation envelope lands (backlog P-4) that surface shrinks to the SDK
+# and forge-sdk can become its own dist (decision D1, deferred).
 [tool.setuptools.packages.find]
-where = ["packages"]
+where = ["packages", "."]
+include = ["forge_*", "apps", "apps.*"]
+namespaces = false
 
 [tool.setuptools.package-data]
 forge_matter = ["data/*.yaml"]
