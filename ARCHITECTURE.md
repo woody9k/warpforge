@@ -385,6 +385,15 @@ the error surfaced in `/api/v1/health` and Admin) and never blocks startup.
 | `add_persistence_metadata` | SQLite dev bootstrap + Alembic autogenerate (table names and the unified migration history are unchanged) |
 | `add_sage_pack` | role-prompt composition: domain expertise joins the instruction half, covered by the recorded prompt hash |
 
+**Conformance.** `python -m forge_sdk.testing --all` checks installed
+plugins against the contract: manifest validity, platform-range
+compatibility, registration in isolation, well-formed contributions of every
+kind, and — checked on a throwaway registry — that disabling the plugin
+withdraws everything it added. Failures mean the platform will disable or
+mis-handle the plugin; warnings are legal-but-suspect (no owner, an
+unnamespaced queue name, a generic table name, a tool declared without a
+handler). Exit status is non-zero only for failures unless `--strict`.
+
 **UI.** The SPA is a shell (`js/shell.js` router + `ForgeUI` registration,
 `js/views-core.js` Home/Admin/SAGE) plus plugin view modules
 (`js/plugins/*.js`) that register sections, panes, and legacy hashes;

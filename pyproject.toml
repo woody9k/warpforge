@@ -70,7 +70,7 @@ mcp = [
 # and forge-sdk can become its own dist (decision D1, deferred).
 [tool.setuptools.packages.find]
 where = ["packages", "."]
-include = ["forge_*", "apps", "apps.*"]
+include = ["forge_*", "forge_*.*", "apps", "apps.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
