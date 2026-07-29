@@ -346,6 +346,34 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   Bobrick–Martire-class shell) with its own known-answer suite — the spec's
   deferred fifth family, blocked on B-5/B-16 for honest evaluation.
 
+## Platform split tier — the P-series (Phase 3+, see docs/platform-split-plan.md)
+
+* **P-1 Repository extraction.** Create the forge-experiments repository
+  (git filter-repo over the plugin-owned paths so history travels), move the
+  geometry/matter plugin modules + their tests, stand up the two-dist
+  packaging (`forge-platform` + `forge-sdk` / `forge-experiments`, decision
+  D1), and switch the in-repo explicit plugin registration to
+  `forge.plugins` entry points. The move list is pinned in
+  `tests/unit/test_dependency_contracts.py` (PLUGIN_OWNED_APPS).
+* **P-2 Example plugin + conformance harness.** A small pendulum-lab
+  reference plugin exercising every contribution point, plus
+  `forge_sdk.testing` so a plugin author runs one command to learn whether
+  their plugin satisfies the contracts (plan §5.4).
+* **P-3 Agent-side plugin distribution.** How a remote worker host obtains
+  plugin selftest suites and task executors once plugins are separate dists
+  (limitations P3): plugin dists installed on agents, coordinator-verified
+  known-answer jobs, or bundle extension — needs a design decision.
+* **P-4 Observation envelope + schema generalization.** The core
+  observation envelope (plan §5.3) that lets Planner/Designer output and the
+  run state machine work over plugin-declared payloads; retires limitations
+  P1/P2 and the TRACKED_DEBT ledger entries.
+* **P-5 Per-plugin Alembic version tables.** The deferred half of the
+  persistence split (limitations P5): plugin migration branches with a
+  stamp-bootstrapping migration for existing deployments.
+* **P-6 Scoring contract.** Move the warp scoring function/weights into the
+  geometry plugin per decision D4; core keeps score-vector storage
+  invariants and applies plugin-declared rules without interpreting them.
+
 ## Unresolved decisions (need human/scientific input)
 
 * **U-1** Sign-convention configurability: support (+,−,−,−) and

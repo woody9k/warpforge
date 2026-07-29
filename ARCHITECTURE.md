@@ -44,7 +44,9 @@ broker-less development, never a silent fallback.
 
 | path | role |
 |---|---|
-| `packages/forge_domain` | Pydantic domain entities, hashing, result-quality taxonomy |
+| `packages/forge_domain` | domain-neutral platform entities: `ResultQuality`, lifecycle enums, hashing. The geometry entities that lived here moved to `forge_geometry` (platform split); lazy `_compat_` re-exports remain until Phase 5 |
+| `packages/forge_sdk` | plugin SDK (platform split): `PluginManifest` + entry-point registry with per-plugin failure isolation, contribution points (API routers, SAGE tools, selftest suites, queue task types, persistence metadata, SAGE domain packs), the restricted expression parser (`expressions.py`, a security boundary shared by domains), and the instrument selftest contract |
+| `packages/forge_geometry` | spacetime-geometry domain entities (`MetricDefinition`, `Experiment`, grids, observers, results, `SolverBackend`, `CandidateScore`) + geometry worker selftest suites. Plugin-owned; destined for the forge-experiments repository |
 | `packages/forge_math` | symbolic tensor pipeline, numeric grid evaluation, units |
 | `packages/forge_metrics` | restricted parser, JSON-Schema validation, metric loader |
 | `packages/forge_validation` | energy conditions, known-answer validation suites, cross-backend verification records (`cross_backend.py`) |
@@ -57,7 +59,8 @@ broker-less development, never a silent fallback.
 | `apps/mcp` | SAGE MCP adapter (v0.4): spec §13 tools/resources/prompts over stdio; statically bound to the closed tool registry, dispatched through `sage_tools.call_tool`, and structurally unable to reach the admin surface. Optional `mcp` SDK, imported lazily |
 | `apps/coordinator` | experiment + matter-analysis + fabric runtimes, CA, provenance, persistence |
 | `apps/agent` | Warp Forge Worker Agent (outbound-only fabric client) |
-| `apps/worker_symbolic`, `apps/worker_numerical` | Celery workers (legacy queue path) |
+| `apps/worker_symbolic`, `apps/worker_numerical` | generic Celery queue workers: identical bootstraps that install plugin-registered task types and differ only by subscribed queue |
+| `apps/plugins` | process-wide plugin registry accessor (`get_registry()`): registers the built-in geometry/matter plugins, discovers external `forge.plugins` entry points, and syncs SAGE tool specs + selftest suites into the policy/fabric registries |
 | `metrics/` | trusted metric library (YAML definitions) |
 | `schemas/` | metric-definition JSON Schema |
 | `tests/` | unit, integration, validation, convergence suites |
@@ -65,6 +68,14 @@ broker-less development, never a silent fallback.
 Dependencies flow strictly downward: `apps → packages`, never the reverse.
 `forge_math` knows nothing about persistence; `forge_domain` knows nothing
 about SymPy internals beyond expression strings.
+
+Since the platform split (§14) the direction rules are finer-grained and
+CI-enforced by `tests/unit/test_dependency_contracts.py`: `forge_domain`
+imports nothing; `forge_sdk` only `forge_domain`; `forge_sage` and
+`forge_fabric` only `forge_domain` + `forge_sdk`; the geometry packages form
+one plugin family; `forge_matter` touches no geometry package; and
+`forge_verify` never imports `forge_math` (the B-2 independence invariant,
+stated as a test).
 
 ## 2. Domain model
 
@@ -345,7 +356,48 @@ in [docs/fabric-runbook.md](docs/fabric-runbook.md). Architectural summary:
   `fabric_attempts`, `fabric_leases`, `fabric_events`,
   `fabric_enrollment_tokens` (Alembic revision `c2608b583cd3`).
 
-## 13. Substitution decisions (spec allows, rationale required)
+## 14. Plugin architecture (platform split, 2026-07)
+
+Phase 2 of the platform split (`docs/platform-split-plan.md`, PRs #47–#60)
+separated the platform from its experiment domains *in place*: Forge provides
+the universal machinery for structured investigation, SAGE provides governed
+planning and reasoning, and the geometry/matter domains are plugins that
+contribute capabilities through `forge_sdk`.
+
+**Registry.** `apps/plugins/registry.get_registry()` builds one process-wide
+`PluginRegistry`: the two in-repo plugins register explicitly, external
+plugins arrive via `forge.plugins` entry points. Every per-plugin step runs
+under failure isolation — a broken manifest, incompatible version range,
+raising register hook, or refused contribution disables that plugin (with
+the error surfaced in `/api/v1/health` and Admin) and never blocks startup.
+`FORGE_PLUGINS_DISABLE=<id,…>` is the operator override.
+
+**Contribution points** (each collision-checked, withdrawn on disable):
+
+| contribution | consumed by |
+|---|---|
+| `add_api_router` | API shell mounts active plugins' routers |
+| `add_sage_tool` | SAGE dispatch; specs sync into the closed server-side allowlist before any policy decision (a plugin can add tools, never shadow a core tool or another plugin's) |
+| `add_selftest_suite` | fabric worker validation; the core baseline suite (`baseline-cpu-v1`) keeps a pluginless fabric able to validate workers |
+| `add_task_type` | generic Celery workers + registry-driven queue routing |
+| `add_persistence_metadata` | SQLite dev bootstrap + Alembic autogenerate (table names and the unified migration history are unchanged) |
+| `add_sage_pack` | role-prompt composition: domain expertise joins the instruction half, covered by the recorded prompt hash |
+
+**UI.** The SPA is a shell (`js/shell.js` router + `ForgeUI` registration,
+`js/views-core.js` Home/Admin/SAGE) plus plugin view modules
+(`js/plugins/*.js`) that register sections, panes, and legacy hashes;
+`ForgeUI.boot()` hides sections whose plugin is disabled.
+
+**Behavioral requirement, tested end to end:** the platform starts and
+serves its shell, health, fabric, SAGE, and persistence with *no* domain
+plugin active, across API (`test_plugin_wiring.py`), fabric selftests, UI
+(CDP scenarios), and the store bootstrap.
+
+Phase 3 (not started) extracts the plugin-owned modules into the
+forge-experiments repository; the move list is pinned in
+`tests/unit/test_dependency_contracts.py`.
+
+## 15. Substitution decisions (spec allows, rationale required)
 
 | spec suggestion | v0.1 choice | rationale |
 |---|---|---|
