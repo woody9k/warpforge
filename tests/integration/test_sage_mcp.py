@@ -169,7 +169,7 @@ def test_module_imports_and_fails_loud_without_the_mcp_sdk(env):
     server = _server()  # imported fine without the SDK
     with pytest.raises(server.McpSdkUnavailable) as exc:
         server.build_server()
-    assert "metric-forge[mcp]" in str(exc.value)
+    assert "forge-platform[mcp]" in str(exc.value)
 
 
 # ------------------------------------------------------ reads mirror the REST

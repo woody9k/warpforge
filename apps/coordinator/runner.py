@@ -74,7 +74,9 @@ CROSS_VERIFY_OP_BUDGET = SIMPLIFY_OP_BUDGET
 
 
 def metrics_dir() -> Path:
-    return Path(os.environ.get("METRICS_DIR", Path(__file__).resolve().parents[2] / "metrics"))
+    from apps.paths import data_dir
+    override = os.environ.get("METRICS_DIR")
+    return Path(override) if override else data_dir("metrics")
 
 
 def _op_count(matrix: sp.Matrix) -> int:

@@ -39,6 +39,9 @@ git clone git@github.com:woody9k/warpforge.git
 cd warpforge   # directory may be named WarpForge
 python3.12 -m venv .venv
 .venv/bin/pip install -e ".[service,dev]"   # or just ".[dev]" for math-only work
+# dist name is `forge-platform` (was `metric-forge` before the platform split);
+# it ships both packages/ and apps/, so plugins can consume platform services.
+# Non-editable wheel installs need FORGE_DATA_ROOT=<checkout> (limitations P8).
 .venv/bin/python -m pytest -q                # expect 492 passing
 ```
 

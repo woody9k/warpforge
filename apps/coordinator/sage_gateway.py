@@ -89,7 +89,9 @@ from forge_sage import (
 )
 from forge_sage.states import ModelRunStatus
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+#: Where prompts/ lives (repo root in a source checkout; see apps.paths).
+from apps.paths import data_root as _data_root
+REPO_ROOT = _data_root()
 
 #: Consecutive failures after which a provider's circuit opens.
 CIRCUIT_THRESHOLD = 3
@@ -551,7 +553,7 @@ class AnthropicProvider:
     """Hosted Anthropic provider (backlog S-1 remainder).
 
     All SDK I/O is confined here.  The SDK is an *optional* dependency
-    (``pip install 'metric-forge[llm]'``): it is imported inside the
+    (``pip install 'forge-platform[llm]'``): it is imported inside the
     constructor so this module imports cleanly without it, and a missing SDK
     or credential raises :class:`GatewayError` rather than degrading to the
     mock.
@@ -569,7 +571,7 @@ class AnthropicProvider:
         except ModuleNotFoundError as exc:
             raise GatewayError(
                 "model provider 'anthropic' requires the optional 'anthropic' "
-                "SDK; install it with: pip install 'metric-forge[llm]'"
+                "SDK; install it with: pip install 'forge-platform[llm]'"
             ) from exc
         self._sdk = anthropic
 
@@ -771,7 +773,7 @@ class LocalOpenAIProvider:
         except ModuleNotFoundError as exc:  # pragma: no cover - always present
             raise GatewayError(
                 "model provider 'local' requires 'httpx'; install the service "
-                "extra with: pip install 'metric-forge[service]'") from exc
+                "extra with: pip install 'forge-platform[service]'") from exc
         self._httpx = httpx
 
         # Precedence: environment wins over the admin-UI store, same as the

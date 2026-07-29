@@ -186,7 +186,7 @@ def test_test_endpoint_reports_failure_without_leaking_or_writing_a_run(env):
     body = r.json()
     assert body["ok"] is False           # SDK not installed in CI
     assert SECRET not in r.text
-    assert "metric-forge[llm]" in body["error"]
+    assert "forge-platform[llm]" in body["error"]
 
 
 def test_mock_provider_tests_ok_with_no_configuration(env):

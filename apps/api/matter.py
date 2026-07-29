@@ -256,10 +256,10 @@ from forge_sdk import PluginManifest, SimplePlugin  # noqa: E402
 
 
 def _load_pack(name):
-    from pathlib import Path
+    from apps.paths import data_dir
     from forge_sdk import SagePack
 
-    path = Path(__file__).resolve().parents[2] / "prompts" / "sage" / "packs" / f"{name}.md"
+    path = data_dir("prompts") / "sage" / "packs" / f"{name}.md"
     return SagePack(name=name, version="1", content=path.read_text())
 
 def _register(registry):

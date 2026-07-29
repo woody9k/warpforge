@@ -2,7 +2,7 @@
 
 Run it over stdio with::
 
-    pip install 'metric-forge[mcp]'
+    pip install 'forge-platform[mcp]'
     DATABASE_URL=... python -m apps.mcp.server
 
 The MCP SDK is an **optional** dependency, imported lazily inside
@@ -151,7 +151,7 @@ def _load_sdk():
     except ModuleNotFoundError as exc:
         raise McpSdkUnavailable(
             "the SAGE MCP server requires the optional 'mcp' SDK; install it "
-            "with: pip install 'metric-forge[mcp]'") from exc
+            "with: pip install 'forge-platform[mcp]'") from exc
     return types, Server
 
 
