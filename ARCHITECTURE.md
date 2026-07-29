@@ -46,13 +46,6 @@ broker-less development, never a silent fallback.
 |---|---|
 | `packages/forge_domain` | domain-neutral platform entities: `ResultQuality`, lifecycle enums, hashing. The geometry entities that lived here moved to `forge_geometry` (platform split); lazy `_compat_` re-exports remain until Phase 5 |
 | `packages/forge_sdk` | plugin SDK (platform split): `PluginManifest` + entry-point registry with per-plugin failure isolation, contribution points (API routers, SAGE tools, selftest suites, queue task types, persistence metadata, SAGE domain packs), the restricted expression parser (`expressions.py`, a security boundary shared by domains), and the instrument selftest contract |
-| `packages/forge_geometry` | spacetime-geometry domain entities (`MetricDefinition`, `Experiment`, grids, observers, results, `SolverBackend`, `CandidateScore`) + geometry worker selftest suites. Plugin-owned; destined for the forge-experiments repository |
-| `packages/forge_math` | symbolic tensor pipeline, numeric grid evaluation, units |
-| `packages/forge_metrics` | restricted parser, JSON-Schema validation, metric loader |
-| `packages/forge_validation` | energy conditions, known-answer validation suites, cross-backend verification records (`cross_backend.py`) |
-| `packages/forge_verify` | independent verification backend (B-2): orthonormal-tetrad/Cartan curvature path derived independently of `forge_math.pipeline`, the equivalence ladder that decides symbolic agreement (and records *which* rung decided), and cross-backend comparison records. Same CAS, independent implementation — see docs/validation-report.md §9 |
-| `packages/forge_scoring` | versioned candidate scoring (framework only in v0.1) |
-| `packages/forge_matter` | Matter Forge (v0.2): configuration compiler, material DB, Casimir + classical models, solver funnel, mutations (§11) |
 | `packages/forge_fabric` | Worker Fabric (v0.3): entities + state machines, enrollment tokens, Ed25519 identity/CA, resource accounting, scheduler, self-tests, rate limiting (§13) |
 | `packages/forge_sage` | SAGE (v0.4): research-orchestration domain — entities + state machines, autonomy/risk policy, hard budgets, 1–6 claim ladder, evidence rules, closed tool allowlist, model-output schemas. App-side: model gateway (deterministic mock + hosted Anthropic + local OpenAI-compatible providers; all SDK/HTTP I/O app-side), policy engine, tool dispatch + audit, evidence re-verification, append-only version history for the four versioned scientific entities (`sage_entity_versions`), research-memory similarity search over hypotheses/claims/critiques/decisions (`sage_memory.py`: pluggable embedder, deterministic keyless lexical default, derived index with no authority over the source rows), and the persisted research loop with human gates (`apps/coordinator/sage_*.py`, `apps/api/sage.py` + `sage_admin.py`). Two protocol surfaces — native REST and the MCP adapter (`apps/mcp/`) — share those services exactly. See `docs/sage-design.md`; the UI is backlog S-series, and no HTTP provider has yet made a live request (`docs/limitations.md` S1a, S1c) |
 | `apps/api` | FastAPI service (`/api/v1` + `/matter` + fabric admin + `/agents` routers) + static web UI |
@@ -61,21 +54,20 @@ broker-less development, never a silent fallback.
 | `apps/agent` | Warp Forge Worker Agent (outbound-only fabric client) |
 | `apps/worker_symbolic`, `apps/worker_numerical` | generic Celery queue workers: identical bootstraps that install plugin-registered task types and differ only by subscribed queue |
 | `apps/plugins` | process-wide plugin registry accessor (`get_registry()`): registers the built-in geometry/matter plugins, discovers external `forge.plugins` entry points, and syncs SAGE tool specs + selftest suites into the policy/fabric registries |
-| `metrics/` | trusted metric library (YAML definitions) |
-| `schemas/` | metric-definition JSON Schema |
+| `apps/prompts/` | SAGE role prompts, shipped as package data |
 | `tests/` | unit, integration, validation, convergence suites |
 
 Dependencies flow strictly downward: `apps → packages`, never the reverse.
-`forge_math` knows nothing about persistence; `forge_domain` knows nothing
-about SymPy internals beyond expression strings.
+No package knows about persistence; `forge_domain` knows nothing about any
+domain's representation.
 
-Since the platform split (§14) the direction rules are finer-grained and
-CI-enforced by `tests/unit/test_dependency_contracts.py`: `forge_domain`
-imports nothing; `forge_sdk` only `forge_domain`; `forge_sage` and
-`forge_fabric` only `forge_domain` + `forge_sdk`; the geometry packages form
-one plugin family; `forge_matter` touches no geometry package; and
-`forge_verify` never imports `forge_math` (the B-2 independence invariant,
-stated as a test).
+Since the platform split completed (§14) the rules are simpler still, and
+CI-enforced by `tests/unit/test_dependency_contracts.py`: **this repository
+contains no domain package at all**. `forge_domain` imports nothing;
+`forge_sdk` only `forge_domain`; `forge_sage` and `forge_fabric` only
+`forge_domain` + `forge_sdk`. Where the platform must reach an installed
+plugin it does so by *name at runtime* through one of three listed seams,
+never by import.
 
 ## 2. Domain model
 
@@ -160,7 +152,17 @@ sequenceDiagram
     UI->>API: GET /experiments/{id}/validations, /visualizations, /export
 ```
 
-## 4. Mathematical pipeline
+## 4. Mathematical pipeline (geometry plugin)
+
+> **These sections describe the experiment domains, which since the Phase 3
+> cutover live in
+> [forge-experiments](https://github.com/woody9k/forge-experiments), not in
+> this repository.** They are kept here because they document how the
+> platform's contracts are used in anger — pipeline stages, selftest suites,
+> confidence ladders — and because the physics rationale predates the split.
+> The authoritative, maintained versions belong with their plugins; when
+> they diverge, the plugin repository wins.
+
 
 Implemented in `forge_math.pipeline` with MTW sign conventions, documented in
 the module docstring:
@@ -305,7 +307,7 @@ structure. Workers run as non-root in containers with task time/memory
 limits. `srepr` expressions are only ever loaded from bundles written by this
 deployment's own symbolic worker.
 
-## 11. Matter Forge (v0.2)
+## 11. Matter Forge (matter plugin — see the note at §4)
 
 The physically parameterized configuration subsystem — full design in
 [docs/matter-forge-design.md](docs/matter-forge-design.md). Summary of its
@@ -393,9 +395,27 @@ serves its shell, health, fabric, SAGE, and persistence with *no* domain
 plugin active, across API (`test_plugin_wiring.py`), fabric selftests, UI
 (CDP scenarios), and the store bootstrap.
 
-Phase 3 (not started) extracts the plugin-owned modules into the
-forge-experiments repository; the move list is pinned in
-`tests/unit/test_dependency_contracts.py`.
+**Phase 3 (complete, 2026-07-29).** The domains live in
+[forge-experiments](https://github.com/woody9k/forge-experiments) as the
+`forge-experiments` distribution, which depends on `forge-platform` and
+declares its plugins as `forge.plugins` entry points. This repository ships
+no physics: no metric library, no tensor pipeline, no matter models. A
+platform install with no plugin serves its shell, API, fabric, SAGE and
+persistence; installing the plugins adds the domains with no platform
+change.
+
+Three seams let platform code reach an installed plugin, all resolved by
+name at runtime and all failing loudly when the plugin is absent:
+
+| seam | why it exists |
+|---|---|
+| `apps/coordinator/domain_store.py` | the v0.1 governed loop executes the matter path and evidence verification reads both domains (limitations P2); retired by the observation envelope (backlog P-4) |
+| `apps/mcp/resources.py` | the MCP resource surface reads geometry records through the plugin that owns them |
+| `apps/agent/{suites,main}.py` | a worker host runs whatever plugin suites and pipelines are installed beside it (backlog P-3) |
+
+Installing plugins is currently an operator act (pip install). Doing it
+from the UI is designed but unbuilt — see `docs/plugin-installation-design.md`,
+which explains why that feature is gated on authentication.
 
 ## 15. Substitution decisions (spec allows, rationale required)
 

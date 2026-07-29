@@ -21,6 +21,21 @@ It has grown in three layers:
 | v0.3 | **Worker Fabric** | managed, heterogeneous, secure distributed execution across enrolled worker hosts |
 | v0.4 | **SAGE** | governed research orchestration: hypotheses → human-gated approved plans → executed + re-verified evidence → level-1 claims, with skeptic veto, hard budgets, policy outside the model, and a full audit trail. SAGE chooses what to investigate; Warp Forge decides what is valid. Mock model provider only; see `docs/sage-design.md` |
 
+### Two repositories (as of 2026-07-29)
+
+The platform and its science are now separate systems:
+
+| repo | dist | contains |
+|---|---|---|
+| `woody9k/warpforge` (this one) | `forge-platform` | Forge Core, SAGE, the plugin SDK, fabric, API/UI shell, CLI, persistence. **No physics.** |
+| `woody9k/forge-experiments` | `forge-experiments` | the geometry and matter domains as plugins, their tests, and (soon) plugin templates + authoring docs |
+
+They meet only through `forge.plugins` entry points. Installing the
+experiments dist beside the platform is what puts metrics, experiments and
+matter configurations back on the page; a platform with no plugin still
+serves its shell, API, fabric, SAGE and persistence. Anything domain-shaped
+you are asked to change almost certainly belongs in the other repository.
+
 ### Naming (do not be confused)
 
 - The **git repo / directory** is `WarpForge`; the **remote** is
@@ -38,11 +53,15 @@ tooling — the UI is dependency-free vanilla JS). On a new machine:
 git clone git@github.com:woody9k/warpforge.git
 cd warpforge   # directory may be named WarpForge
 python3.12 -m venv .venv
-.venv/bin/pip install -e ".[service,dev]"   # or just ".[dev]" for math-only work
-# dist name is `forge-platform` (was `metric-forge` before the platform split);
-# it ships both packages/ and apps/, so plugins can consume platform services.
-# Non-editable wheel installs need FORGE_DATA_ROOT=<checkout> (limitations P8).
-.venv/bin/python -m pytest -q                # expect 492 passing
+.venv/bin/pip install -e ".[service,dev]"
+
+# The platform alone has no domains. For the full product, install the
+# experiment plugins beside it (editable, so plugin edits need no publish):
+git clone git@github.com:woody9k/forge-experiments.git ../forge-experiments
+.venv/bin/pip install -e ../forge-experiments
+
+.venv/bin/python -m pytest -q                # platform: expect 415 passing
+cd ../forge-experiments && pytest -q         # plugins: expect 148 passing
 ```
 
 The venv lives at `.venv/` in the repo root; all commands below assume
@@ -71,9 +90,10 @@ FORGE_TEST_POSTGRES_URL=postgresql+psycopg2://forge:forge@localhost:55432/forge 
 #   ./scripts/gh-runner-install.sh --daemon
 # Re-run failed workflows from the Actions tab once the runner is online.
 
-# run experiments / demos without the service stack
-.venv/bin/python scripts/run_experiment.py schwarzschild -p mass=1.0
-.venv/bin/python scripts/run_matter_demo.py     # §34 Casimir vertical path
+# run experiments / demos without the service stack.  The experiment
+# scripts live with their plugins now (forge-experiments):
+#   plugins/geometry/scripts/run_experiment.py schwarzschild -p mass=1.0
+#   plugins/matter/scripts/run_matter_demo.py       # §34 Casimir vertical path
 .venv/bin/python scripts/run_fabric_demo.py     # §36 heterogeneous fleet
 FORGE_EAGER=1 .venv/bin/python scripts/run_sage_demo.py  # SAGE governed loop
 
@@ -140,20 +160,6 @@ packages/
                     isolation, contribution points, restricted expression
                     parser (expressions.py — the security boundary),
                     selftest + task-type + SAGE-pack contracts
-  forge_geometry    geometry domain entities + worker selftest suites
-                    (plugin-owned; destined for forge-experiments)
-  forge_metrics     restricted expression parser (security boundary), YAML loader
-  forge_math        symbolic tensor pipeline + numeric grid evaluation
-  forge_validation  energy conditions + known-answer validation suites +
-                    cross-backend verification records (cross_backend.py)
-  forge_verify      independent verification backend (B-2): orthonormal
-                    tetrad/Cartan curvature route derived independently of
-                    forge_math.pipeline, symbolic-equivalence ladder, and
-                    cross-backend comparison records. Same CAS, independent
-                    implementation — never import forge_math here
-  forge_scoring     versioned candidate scoring (framework)
-  forge_matter      genome→phenotype compiler, materials DB, Casimir, classical
-                    models, solver funnel, mutations  (v0.2)
   forge_fabric      worker/job/lease entities + state machines, Ed25519 CA +
                     signed requests, enrollment tokens, scheduler, self-tests,
                     rate limiting  (v0.3)
@@ -174,10 +180,9 @@ apps/
   plugins    process-wide plugin registry accessor (get_registry) — the one
              view of installed plugins shared by API, MCP, workers, tests
   web/static  vanilla-JS SPA (index.html, app.js, style.css)
-scripts/     run_experiment.py, run_matter_demo.py, run_fabric_demo.py,
-             agent-install.sh, agent-install.ps1
-metrics/     bundled metric definitions (minkowski, schwarzschild, alcubierre, natario)
-schemas/     JSON Schemas (metric-definition, matter-configuration, matter-campaign)
+scripts/     run_fabric_demo.py, run_sage_demo.py, agent-install.sh,
+             agent-install.ps1, forge-*.sh
+prompts/     SAGE role prompts — shipped as package data under apps/prompts/
 docs/        design docs, specs, threat model, runbook, validation report, backlog
 tests/       unit / validation / convergence / integration
 ```
@@ -205,7 +210,7 @@ what makes the platform scientifically credible.
    versions, hashes, and seeds. Same spec ⇒ byte-identical symbolic artifacts
    (tested).
 5. **Untrusted input.** Metric/config files are hostile input: they go through
-   the restricted parser (`forge_metrics.parser`) — a token-level allowlist
+   the restricted parser (`forge_sdk.expressions`) — a token-level allowlist
    that runs before SymPy sees the string. Never `eval`, never `yaml.load`
    (use `safe_load`).
 6. **Worker results are evidence, not verdict.** The coordinator re-verifies
@@ -234,7 +239,10 @@ point at the gating list. That framing is explicitly out of scope.
 
 ## 7. Hard-won gotchas (I hit every one of these)
 
-**Math / physics**
+**Math / physics** — these live in the geometry plugin now
+(forge-experiments); kept here because they are expensive lessons and the
+plugin's docs inherit them.
+
 - SymPy's `Matrix.inv()` (Gaussian elimination) takes **minutes to hours** on
   warp metrics. Use adjugate + per-entry `cancel` (already in
   `forge_math/pipeline.py`). This is why `SIMPLIFY_OP_BUDGET=40` in
@@ -336,6 +344,30 @@ point at the gating list. That framing is explicitly out of scope.
   SAGE domain packs into role prompts changed every prompt hash and zero
   mock-script goldens, by design. Prompt-text edits are cheap; context-shape
   edits are the ones that break the §21 loop.
+
+- **A multi-root `[tool.setuptools.packages.find] where = [...]` silently
+  breaks editable installs.** Two source roots pushed setuptools into a
+  copy-based editable install that omitted subpackages *and* package data,
+  so the plugin registered and then failed on first use. Use an explicit
+  `package-dir` map; it also keeps editable installs pointing at the source
+  tree, which is what makes plugin development a no-publish loop.
+- **Anything a plugin needs at runtime must be package data, not a
+  repo-root directory.** The SAGE prompts were read from the repo root, so
+  an installed platform could not run its own governed loop until they
+  moved under `apps/prompts/` and resolved through `importlib.resources`.
+  The recorded `prompt_path` stayed the same string — it is provenance on
+  every ModelRun.
+- **The `del sys.modules["apps.*"]` fresh-environment pattern must purge
+  plugin modules too.** Plugin modules bind platform services (store
+  session, bundle paths) at import; dropping only `apps.*` leaves them
+  pointing at the previous test's engine — silent cross-test contamination,
+  not an error. Same trap for a test that does `import x.store as s` at
+  module level: resolve per call instead.
+- **Verify a boundary by installing across it.** Every real bug in the
+  cutover (unpackaged prompts, geometry capability names hardcoded in
+  fabric, the agent bundle shipping a domain, the packaging fault above)
+  was invisible to a green in-repo suite and obvious within minutes of
+  `pip install`-ing the platform wheel next to the plugins.
 
 **Fabric / agent**
 - Enrollment tokens are **hex**, not `token_urlsafe` — a leading `-` was parsed
@@ -463,7 +495,24 @@ Same session closed two SAGE/experiment footguns on main: the mock designer now
 adopts the program allowlist (#44), and bundled metrics ship per-metric default
 grids from YAML (#43).
 
-**Platform split, Phase 2 complete (2026-07-27, PRs #47–#60).** The
+**Platform split COMPLETE (Phase 3, 2026-07-29, PRs #62–#66 +
+forge-experiments #1–#2).** The domains are gone from this repository:
+`git grep metric` finds contracts and comments, not physics. The platform
+runs standalone (415 tests, no plugin installed); with `forge-experiments`
+installed beside it, 148 plugin + integration tests pass including the full
+§21 governed loop, with plugins discovered purely through `forge.plugins`
+entry points. Doing the install for real is what found the last four bugs —
+unpackaged SAGE prompts, geometry capability names hardcoded in fabric, a
+domain shipped in the agent bundle, and a packaging fault that omitted
+subpackages (all fixed; see §7).
+
+Consequences to know: the Docker image ships **platform-only**, so a
+compose stack has no domains until plugin installation into the image is
+decided; and installing plugins is an operator act (`pip install`) — doing
+it from the UI is designed but unbuilt, gated on authentication, in
+`docs/plugin-installation-design.md`.
+
+**Platform split, Phase 2 (2026-07-27, PRs #47–#60).** The
 platform/plugin boundary from `docs/platform-split-plan.md` is in place and
 CI-enforced: geometry and matter are plugins contributing routers, SAGE
 tools, selftest suites, queue task types, persistence metadata, SAGE domain
@@ -474,9 +523,7 @@ prompts all verified); dependency direction is law in
 two remaining core→matter edges (the v0.1 matter-path loop handlers). Suite:
 **590 pass not-slow** (595 with a PostgreSQL for the postgres-marked tests).
 Golden-hash tests pin that the forge_domain split changed no provenance
-hashes. Phase 3 (physical extraction to the forge-experiments repo) has not
-started; the move list is the PLUGIN_OWNED_APPS set in the dependency
-contracts.
+hashes. Phase 3 then extracted the domains (above).
 
 **Known open threads, as of 2026-07-27** — read these before assuming
 something is broken:

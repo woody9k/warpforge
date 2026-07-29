@@ -348,21 +348,20 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
 
 ## Platform split tier — the P-series (Phase 3+, see docs/platform-split-plan.md)
 
-* **P-1 Repository extraction.** Create the forge-experiments repository
-  (git filter-repo over the plugin-owned paths so history travels), move the
-  geometry/matter plugin modules + their tests, stand up the two-dist
-  packaging (`forge-platform` + `forge-sdk` / `forge-experiments`, decision
-  D1), and switch the in-repo explicit plugin registration to
-  `forge.plugins` entry points. The move list is pinned in
-  `tests/unit/test_dependency_contracts.py` (PLUGIN_OWNED_APPS).
+* ~~**P-1 Repository extraction.**~~ **Done 2026-07-29** (PRs #62–#66,
+  forge-experiments #1–#2). History-preserving extraction, two-dist
+  packaging, entry-point discovery, and the cutover that removed the
+  domains from the platform.
 * **P-2 Example plugin + conformance harness.** A small pendulum-lab
   reference plugin exercising every contribution point, plus
   `forge_sdk.testing` so a plugin author runs one command to learn whether
   their plugin satisfies the contracts (plan §5.4).
 * **P-3 Agent-side plugin distribution.** How a remote worker host obtains
-  plugin selftest suites and task executors once plugins are separate dists
-  (limitations P3): plugin dists installed on agents, coordinator-verified
-  known-answer jobs, or bundle extension — needs a design decision.
+  plugin selftest suites and task executors (limitations P3). Now concrete:
+  the agent bundle ships the platform only, so a fresh agent can validate
+  (baseline suite) and take core work but cannot execute a domain job.
+  Options: plugin dists installed on agents by the installer, plugin code
+  shipped in the job bundle, or a container runtime per capability (F-5).
 * **P-4 Observation envelope + schema generalization.** The core
   observation envelope (plan §5.3) that lets Planner/Designer output and the
   run state machine work over plugin-declared payloads; retires limitations
@@ -370,9 +369,24 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
 * **P-5 Per-plugin Alembic version tables.** The deferred half of the
   persistence split (limitations P5): plugin migration branches with a
   stamp-bootstrapping migration for existing deployments.
-* **P-6 Scoring contract.** Move the warp scoring function/weights into the
-  geometry plugin per decision D4; core keeps score-vector storage
-  invariants and applies plugin-declared rules without interpreting them.
+* **P-6 Scoring contract.** The warp scoring function left with the
+  geometry plugin in the cutover; what remains is the *core* half of D4 —
+  a score-vector storage contract and a way for the platform to apply
+  plugin-declared rules without interpreting them.
+* **P-7 Plugin installation from the UI ("Science as Code").** Point Forge
+  at a plugin repository or upload an archive and have it ingest the
+  domain, with no pre-boot configuration. Design and staging in
+  `docs/plugin-installation-design.md`; **the installation half is gated on
+  the platform having authentication**, because installing a plugin is
+  executing code as the Forge process and the default deployment binds
+  0.0.0.0 with no auth. The first step — an Admin → Plugins page showing
+  installed plugins, contributions, health and disable reasons — carries no
+  new risk and should land first.
+* **P-8 Plugin installation into the Docker image.** The image ships
+  platform-only (limitations P9), so a compose stack has no domains.
+  Needs a decision: build arg with a credential for the private repo, a
+  wheel drop into the build context, or a mounted editable checkout for
+  development stacks.
 
 ## Unresolved decisions (need human/scientific input)
 
