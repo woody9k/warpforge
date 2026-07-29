@@ -15,7 +15,11 @@ x-app: &app
     DATABASE_URL: postgresql+psycopg2://forge:forge@postgres:5432/forge
     REDIS_URL: redis://redis:6379/0
     EXPERIMENTS_DIR: /data/experiments
-    METRICS_DIR: /app/metrics
+    # METRICS_DIR is deliberately unset: the bundled metric library is
+    # package data of the geometry plugin now, and the plugin resolves it
+    # from its own installation. Pointing it at a path that left with the
+    # domain is how the workers came to report "unknown metric" while the
+    # API happily listed all four (caught in a live stack, 2026-07-29).
     # SAGE model provider. Defaults to the deterministic mock so the stack
     # comes up with no keys and no egress. Override in the shell, or .env
     # (which .gitignore now excludes — it is where a real key would land).

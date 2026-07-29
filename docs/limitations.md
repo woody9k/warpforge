@@ -444,12 +444,15 @@ Python packages. This is why plugin installation is an operator act
 `docs/plugin-installation-design.md` for the design that would change that
 and the authentication work it depends on.
 
-P9. **The Docker image ships platform-only.** Since the cutover, a default
-compose stack has no geometry or matter: the image installs
-`forge-platform`, and nothing installs the plugins into it. Running the
-full product in Docker needs a decision about how plugin distributions get
-into the image (build arg with a credential, a wheel drop, or a mounted
-editable checkout). Backlog P-8.
+P9. **The Docker image contains only the plugins you bundle into it.**
+Resolved 2026-07-29 by a wheel drop: `scripts/forge-plugins.sh
+../forge-experiments` stages a plugin wheel into `docker/plugins/`, and the
+image installs whatever it finds there (with dependencies, so a plugin
+brings its own science stack). An empty directory is a valid platform-only
+build and the build log says so. What is *not* solved: plugin wheels are
+build inputs an operator produces, so there is no published index to
+install from and no upgrade path short of a rebuild; and the wheel is not
+signature-verified (same trust position as P0).
 
 P1. **The SAGE output schemas are still domain-shaped.** `PlannerOutput` /
 `DesignerOutput` carry `metric_hash` / `matter_version` /

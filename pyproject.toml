@@ -9,12 +9,14 @@ description = "Forge platform: governed investigation machinery (core + SAGE + p
 requires-python = ">=3.12"
 license = { text = "MIT" }
 dependencies = [
+    # sympy: the restricted expression parser in forge_sdk (a security
+    # boundary, so it is platform code even though only domains parse).
+    # numpy: SAGE research-memory similarity search.
+    # scipy / pyyaml / jsonschema left with the domains that use them —
+    # experiment plugins declare their own science dependencies.
     "sympy>=1.14",
     "numpy>=2.0",
-    "scipy>=1.14",
     "pydantic>=2.7",
-    "pyyaml>=6.0",
-    "jsonschema>=4.21",
     # forge_fabric.identity (Ed25519 CA, agent request signing) and the SAGE
     # provider-credential store (Fernet) both need this. It is a *base*
     # dependency, not a service extra: `pip install -e ".[dev]"` must be able

@@ -11,16 +11,31 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 COPY pyproject.toml README.md ./
 COPY packages ./packages
-# SAGE role prompts. These are hashed into every ModelRun (prompt_hash), so
-# they are load-bearing, not documentation: without them sage_gateway fails
-# loud on the first hypothesize step.
-COPY prompts ./prompts
+# SAGE role prompts now live under apps/prompts as package data, so they
+# arrive with the apps COPY below rather than needing their own line.
 COPY apps ./apps
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY scripts ./scripts
 COPY docker/requirements-agent.txt ./docker/requirements-agent.txt
 RUN pip install --no-cache-dir --no-deps -e .
+
+# Experiment plugins. The platform ships no physics, so a stack gets its
+# domains from wheels dropped in docker/plugins/ (see that README, and
+# scripts/forge-plugins.sh which builds one from a sibling checkout).
+# Installed *with* dependencies: a plugin brings its own science stack.
+# An empty directory is a valid "platform only" build and says so; a wheel
+# that will not install fails the build rather than yielding an image whose
+# domains are silently missing.
+COPY docker/plugins ./docker/plugins
+RUN set -eu; \
+    wheels="$(find ./docker/plugins -name '*.whl' -o -name '*.tar.gz' | sort)"; \
+    if [ -n "$wheels" ]; then \
+        echo "installing bundled experiment plugins:"; echo "$wheels"; \
+        pip install --no-cache-dir $wheels; \
+    else \
+        echo "no plugin wheels in docker/plugins — building a platform-only image"; \
+    fi
 
 # capture the source commit at build time for provenance
 ARG FORGE_SOURCE_COMMIT=unknown
