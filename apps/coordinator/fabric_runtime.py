@@ -16,7 +16,8 @@ import secrets
 from datetime import timedelta
 from pathlib import Path
 
-from apps.coordinator import runner, store
+from apps.coordinator import store
+from apps.coordinator.bundles import experiments_dir
 from apps.coordinator.provenance import file_checksum
 from forge_domain.entities import utcnow
 from forge_fabric.entities import (
@@ -285,7 +286,7 @@ def verify_completed_attempt(attempt: ExecutionAttempt, staging_dir: Path) -> tu
             and manifest["experiment"]["id"] != attempt.provenance["experiment_id"]:
         problems.append("bundle experiment id does not match attempt")
     if not problems:
-        dest = runner.experiments_dir() / manifest["experiment"]["id"]
+        dest = experiments_dir() / manifest["experiment"]["id"]
         if not dest.exists():
             import shutil
             shutil.copytree(staging_dir, dest)

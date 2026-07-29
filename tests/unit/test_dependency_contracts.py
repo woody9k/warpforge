@@ -76,6 +76,25 @@ TRACKED_DEBT = {
     "apps/coordinator/sage_runtime.py": {"forge_matter"},
 }
 
+#: Core modules that still reference plugin-owned *modules*.  Every entry is
+#: expected to disappear in the Phase 3 cutover PR (the plugins move to
+#: forge-experiments and are discovered as entry points), so this doubles as
+#: the cutover work list.  New entries are not allowed; removing one when the
+#: cutover lands is the point.
+CUTOVER_DEBT = {
+    # _compat_ re-export shims introduced by the Phase 2 splits.
+    "apps/coordinator/store.py",
+    "apps/coordinator/sage_tools.py",
+    # In-repo plugin registration; becomes pure entry-point discovery.
+    "apps/plugins/registry.py",
+    # MCP surfaces that follow their tool modules to the plugins.
+    "apps/mcp/server.py",
+    "apps/mcp/resources.py",
+    # Agent-side suite/executor assembly — the open design question is how a
+    # remote host obtains plugin code at all (backlog P-3).
+    "apps/agent/main.py",
+}
+
 
 def _imports(path: Path) -> set[str]:
     """Top-level names imported anywhere in the file, lazy imports included."""
@@ -147,6 +166,51 @@ def test_tracked_debt_entries_still_exist():
             f"exemption so the contract tightens")
 
 
+def test_core_apps_do_not_import_plugin_owned_modules():
+    """The contract above catches core→domain *packages*; this catches
+    core→plugin-owned *app modules*, which is how the platform kept a
+    geometry dependency that only surfaced when the plugins were installed
+    from the experiments repository (fabric_runtime → the geometry runner,
+    for a bundle path that core already owns)."""
+    plugin_modules = {rel[len("apps/"):-len(".py")].replace("/", ".")
+                      for rel in PLUGIN_OWNED_APPS if rel.endswith(".py")}
+    names = {m.rsplit(".", 1)[-1] for m in plugin_modules}
+    violations = []
+    for path in sorted((REPO / "apps").rglob("*.py")):
+        rel = path.relative_to(REPO).as_posix()
+        if rel in PLUGIN_OWNED_APPS or rel in TRACKED_DEBT or rel in CUTOVER_DEBT:
+            continue
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and \
+                    node.module.startswith("apps."):
+                # `from apps.coordinator import runner, store`
+                hit = {a.name for a in node.names} & names
+                if node.module == "apps.coordinator" and hit:
+                    violations.append(f"{rel} imports {sorted(hit)}")
+                # `from apps.coordinator.runner import x`
+                if node.module[len("apps."):] in plugin_modules:
+                    violations.append(f"{rel} imports {node.module}")
+    assert not violations, (
+        "core app modules import plugin-owned modules — they vanish when the "
+        "plugin moves to forge-experiments:\n" + "\n".join(violations))
+
+
 def test_plugin_owned_apps_list_is_current():
     for rel in PLUGIN_OWNED_APPS:
         assert (REPO / rel).exists(), f"{rel} moved or was deleted; update the list"
+
+
+def test_cutover_debt_entries_still_reference_plugins():
+    """Same ratchet as TRACKED_DEBT: once the cutover removes a reference,
+    its entry must go, so the list cannot outlive the work it describes."""
+    plugin_modules = {rel[len("apps/"):-len(".py")].replace("/", ".")
+                      for rel in PLUGIN_OWNED_APPS if rel.endswith(".py")}
+    names = {m.rsplit(".", 1)[-1] for m in plugin_modules}
+    for rel in CUTOVER_DEBT:
+        path = REPO / rel
+        assert path.exists(), f"{rel} is gone; remove its CUTOVER_DEBT entry"
+        text = path.read_text()
+        assert any(n in text for n in names | plugin_modules), (
+            f"{rel} no longer references a plugin-owned module — remove its "
+            f"CUTOVER_DEBT entry")
