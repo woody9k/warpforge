@@ -8,6 +8,7 @@ expressions shouldn't pay for.
 from forge_sdk.instruments import SelftestSuite, environment_fingerprint
 from forge_sdk.manifest import CapabilityDecl, PluginManifest
 from forge_sdk.pipelines import QueueTaskType
+from forge_sdk.protocols import ExperimentArm, ExperimentProtocol
 from forge_sdk.sage_packs import SagePack
 from forge_sdk.registry import (
     PLUGIN_ENTRY_POINT_GROUP,
@@ -21,6 +22,8 @@ from forge_sdk.registry import (
 __all__ = [
     "PLUGIN_ENTRY_POINT_GROUP",
     "CapabilityDecl",
+    "ExperimentArm",
+    "ExperimentProtocol",
     "ForgePlugin",
     "PluginManifest",
     "PluginRecord",

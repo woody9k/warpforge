@@ -454,18 +454,20 @@ build inputs an operator produces, so there is no published index to
 install from and no upgrade path short of a rebuild; and the wheel is not
 signature-verified (same trust position as P0).
 
-P1. **The SAGE output schemas are still domain-shaped.** `PlannerOutput` /
-`DesignerOutput` carry `metric_hash` / `matter_version` /
-`mutation_operator` fields even though the prompts and tools are
-plugin-contributed. Generalizing them is observation-envelope work
-(platform-split plan §5.3), deferred to Phase 3 — until then a third domain
-cannot express plans without schema changes.
+P1. ~~The SAGE output schemas are still domain-shaped.~~ **Resolved
+2026-07-29 (P-4).** `PlanStepSpec` carries `kind` (`baseline` |
+`candidate`), an optional `domain`, and a domain-opaque `payload` the
+platform never reads inside. The old top-level fields remain as accepted
+`_compat_` input so plans stored before the change still execute; they can
+go once no stored plan uses them.
 
-P2. **The run state machine executes the matter path directly.**
-`sage_runtime` / `sage_repeat` import `forge_matter` in their loop handlers
-(interpret/compare steps). This is the v0.1 matter-path-only design showing
-through; the edges are counted in the dependency contracts' TRACKED_DEBT
-ledger and generalize together with P1.
+P2. ~~The run state machine executes the matter path directly.~~
+**Resolved 2026-07-29 (P-4).** The loop drives a plugin-supplied
+`ExperimentProtocol` (submit / exists / verify / compare), so no platform
+module is typed against a domain — the TRACKED_DEBT ledger is empty. What
+remains true, and is a *property* rather than a limitation: a research
+program needs an installed plugin that supplies a protocol, and says so
+loudly when none is installed.
 
 P3. **Worker agents have no way to obtain plugin code.** The agent loads
 whatever plugin suites and pipelines happen to be installed beside it, and

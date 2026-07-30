@@ -28,11 +28,12 @@ Design rules:
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import json
 from contextlib import contextmanager
 
-from apps.coordinator import sage_evidence, sage_gateway, store
-from apps.coordinator.domain_store import matter_runner, matter_store
+from apps.coordinator import sage_evidence, sage_gateway, sage_protocol, store
 from apps.coordinator.sage_policy import PolicyDenied, authorize
 from apps.coordinator.sage_tools import ToolExecutionError, call_tool
 from forge_domain.entities import content_hash, new_id, utcnow
@@ -400,108 +401,105 @@ def _h_execute(run: ResearchRun, program: ResearchProgram):
         hyp.status = transition(hyp.status, HypothesisStatus.TESTING)
         store.save_hypothesis(hyp)
 
-    steps = {s["kind"]: s for s in plan.experiment_specs}
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan))
+    arms = sage_protocol.arms_from_plan(plan)
     seed = _plan_seed(plan)
 
     # Reserve-first execution: every ledger key is written BEFORE its side
-    # effect, holding the id the artifact WILL get, and the reservation is held
-    # for the duration of that side effect.  A crash at any point resumes by
-    # re-checking whether the reserved artifact exists and, if not, completing
-    # it under the same id — a submission can never duplicate, and a concurrent
-    # stepper of the same plan waits rather than submitting a second time.
+    # effect, holding the id the artifact WILL get, and the reservation is
+    # held for the duration of that side effect.  A crash at any point
+    # resumes by re-checking whether the reserved artifact exists and, if
+    # not, completing it under the same id — a submission can never
+    # duplicate, and a concurrent stepper of the same plan waits rather than
+    # submitting a second time.  The platform owns all of that; the protocol
+    # only knows how to make one arm's artifact.
+    artifact_ids: dict[str, str] = {}
+    baseline_id: str | None = None
+    for arm in arms:
+        key = sage_protocol.arm_key(plan.id, arm)
 
-    m = steps["mutation"]
+        def _work(object_id: str, arm=arm) -> None:
+            ctx = sage_protocol.Context(
+                program=program, reserved_id=object_id, seed=seed,
+                _reserve=_submit_once, _call_tool=call_tool)
+            protocol.submit(
+                ctx,
+                arm if arm.baseline_artifact_id or arm.kind == "baseline"
+                else replace(arm, baseline_artifact_id=baseline_id))
 
-    def _submit(name: str, object_type: str, load, work) -> str:
-        return _submit_once(program.id, f"plan:{plan.id}:{name}",
-                            object_type, load, work)
-
-    _submit("analysis:baseline", "matter_analysis", matter_store().load_matter_analysis,
-            lambda aid: call_tool(
-                program, Role.DESIGNER, "submit_matter_analysis",
-                {"configuration_id": steps["baseline"]["configuration_id"],
-                 "seed": seed, "analysis_id": aid}))
-
-    child_id = _submit(
-        "mutation", "matter_configuration", matter_store().load_matter_configuration,
-        lambda cid: call_tool(
-            program, Role.DESIGNER, "mutate_matter_configuration",
-            {"configuration_id": m["configuration_id"],
-             "operator": m["mutation_operator"],
-             "target": m["mutation_target"],
-             "parameters": m.get("parameters", {}),
-             "seed": seed,
-             "child_id": cid,
-             "reason": f"plan {plan.id} mutation step"}))
-
-    _submit("analysis:mutation", "matter_analysis", matter_store().load_matter_analysis,
-            lambda aid: call_tool(
-                program, Role.DESIGNER, "submit_matter_analysis",
-                {"configuration_id": child_id, "seed": seed,
-                 "analysis_id": aid}))
+        artifact_id = _submit_once(program.id, key, protocol.artifact_type,
+                                   lambda oid: protocol.exists(oid) or None,
+                                   _work)
+        artifact_ids[f"{arm.kind}:{arm.index}"] = artifact_id
+        if arm.kind == "baseline":
+            baseline_id = artifact_id
 
     _decide(run, DecisionType.EXECUTE,
-            "submitted exactly two analyses (baseline + mutation)",
-            evidence_ids=[
-                store.idempotent_object_id(program.id, f"plan:{plan.id}:analysis:baseline"),
-                store.idempotent_object_id(program.id, f"plan:{plan.id}:analysis:mutation")],
-            action=plan.id)
-    return R.WAIT_FOR_RESULTS, "two analyses submitted"
+            f"submitted {len(arms)} arm(s) through the {protocol.domain!r} "
+            f"experiment protocol",
+            evidence_ids=list(artifact_ids.values()), action=plan.id)
+    return R.WAIT_FOR_RESULTS, f"{len(arms)} arm(s) submitted"
 
 
-def _analysis_ids(run: ResearchRun, plan: ExperimentPlan) -> dict[str, str]:
+def _arm_artifact_ids(run: ResearchRun, plan: ExperimentPlan) -> dict[str, str]:
+    """The artifact each arm produced, keyed "<kind>:<index>"."""
     ids = {}
-    for step in ("baseline", "mutation"):
-        aid = store.idempotent_object_id(run.program_id,
-                                         f"plan:{plan.id}:analysis:{step}")
+    for arm in sage_protocol.arms_from_plan(plan):
+        key = sage_protocol.arm_key(plan.id, arm)
+        aid = store.idempotent_object_id(run.program_id, key)
         if aid is None:
-            raise RuntimeError_(f"analysis pointer for {step!r} lost")
-        ids[step] = aid
+            raise RuntimeError_(
+                f"artifact pointer for arm {arm.kind}:{arm.index} lost")
+        ids[f"{arm.kind}:{arm.index}"] = aid
     return ids
 
 
 def _h_wait_for_results(run: ResearchRun, program: ResearchProgram):
     plan = _load_plan(run)
-    ids = _analysis_ids(run, plan)
-    for step, aid in ids.items():
-        if matter_store().load_matter_analysis(aid) is None:
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan))
+    ids = _arm_artifact_ids(run, plan)
+    for aid in ids.values():
+        if not protocol.exists(aid):
             return "results"  # still pending (non-eager path)
-    return R.VALIDATE, "both analyses present"
+    return R.VALIDATE, f"all {len(ids)} arm artifact(s) present"
 
 
 def _h_validate(run: ResearchRun, program: ResearchProgram):
     plan = _load_plan(run)
-    ids = _analysis_ids(run, plan)
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan))
+    ids = _arm_artifact_ids(run, plan)
     try:
-        for step, aid in ids.items():
-            sage_evidence.verify_matter_analysis(program, aid,
-                                                 plan_id=plan.id, step=step)
-    except sage_evidence.EvidenceError as exc:
+        for arm_key, aid in ids.items():
+            # The submitter never certifies its own output: the domain
+            # re-derives the artifact's evidence and may reject it.
+            protocol.verify(aid, program=program, plan_id=plan.id,
+                            arm=arm_key)
+    except Exception as exc:
         _decide(run, DecisionType.POLICY_CHECK, f"validation failed: {exc}",
                 action="reject")
         return R.REJECT, f"evidence verification failed: {exc}"
     _decide(run, DecisionType.POLICY_CHECK,
-            "both bundles re-verified (checksums, status, ownership)",
+            f"all {len(ids)} arm artifact(s) re-verified "
+            f"(checksums, status, ownership)",
             evidence_ids=list(ids.values()), action="validate")
     return R.INTERPRET, "evidence verified"
 
 
 def _h_interpret(run: ResearchRun, program: ResearchProgram):
-    from forge_matter import MatterAnalysis
-
-    compare_with_parent = matter_runner().compare_with_parent
-
     plan = _load_plan(run)
-    ids = _analysis_ids(run, plan)
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan))
+    ids = _arm_artifact_ids(run, plan)
     if _pointer(run, "analysis_model_run") is None:
-        parent = MatterAnalysis.model_validate(matter_store().load_matter_analysis(ids["baseline"]))
-        child = MatterAnalysis.model_validate(matter_store().load_matter_analysis(ids["mutation"]))
-        comparison = compare_with_parent(parent, child)
+        ctx = sage_protocol.Context(
+            program=program, reserved_id="", seed=_plan_seed(plan),
+            _reserve=_submit_once, _call_tool=call_tool)
+        comparison = protocol.compare(ctx, ids, mode="arms", tolerances=None)
+        baseline_id = ids["baseline:0"]
         model_run, program = sage_gateway.invoke_role(
             program, Role.ANALYST,
             {"comparison": json.loads(json.dumps(comparison, default=str)),
-             "baseline_analysis_id": ids["baseline"],
-             "mutation_analysis_id": ids["mutation"],
+             "baseline_artifact_id": baseline_id,
+             "arm_artifact_ids": ids,
              "hypothesis": _load_hypothesis(run).statement},
             research_run_id=run.id)
         if model_run.status.value != "succeeded":
@@ -517,11 +515,11 @@ def _h_interpret(run: ResearchRun, program: ResearchProgram):
 def _h_challenge_result(run: ResearchRun, program: ResearchProgram):
     if _pointer(run, "critique:result") is None:
         plan = _load_plan(run)
-        ids = _analysis_ids(run, plan)
+        ids = _arm_artifact_ids(run, plan)
         model_run, program = sage_gateway.invoke_role(
             program, Role.SKEPTIC,
             {"target": "result",
-             "analysis_ids": ids,
+             "arm_artifact_ids": ids,
              "hypothesis": _load_hypothesis(run).statement},
             research_run_id=run.id)
         if model_run.status.value != "succeeded":
@@ -564,20 +562,22 @@ def _h_update_memory(run: ResearchRun, program: ResearchProgram):
     vetoed = _result_vetoed(run)
 
     if not vetoed and _pointer(run, "claim") is None:
-        ids = _analysis_ids(run, plan)
+        ids = _arm_artifact_ids(run, plan)
+        # Build links whose every field was just re-verified in code: the
+        # baseline is what the candidates are measured against, and each
+        # candidate is what the claim rests on.
         claim_id = new_id()
         claim_id = _set_pointer(run, "claim", "claim", claim_id)
-        # Build links whose every field was just re-verified in code.
         links = [
             sage_evidence.build_verified_link(
-                program, claim_id, ids["baseline"],
-                EvidenceRelationship.BASELINE_FOR,
-                plan_id=plan.id, step="baseline"),
-            sage_evidence.build_verified_link(
-                program, claim_id, ids["mutation"],
-                EvidenceRelationship.SUPPORTS,
-                plan_id=plan.id, step="mutation"),
+                program, claim_id, artifact_id,
+                EvidenceRelationship.BASELINE_FOR if arm_key.startswith("baseline")
+                else EvidenceRelationship.SUPPORTS,
+                plan_id=plan.id, step=arm_key)
+            for arm_key, artifact_id in ids.items()
         ]
+        supporting = [link.id for link, arm_key in zip(links, ids)
+                      if not arm_key.startswith("baseline")]
         # The ladder is enforced in code: a new claim starts at OBSERVATION
         # and only with a verified supporting link.
         assert_can_promote(None, ClaimLevel.OBSERVATION,
@@ -586,7 +586,7 @@ def _h_update_memory(run: ResearchRun, program: ResearchProgram):
             id=claim_id, program_id=program.id, hypothesis_id=hyp.id,
             statement=f"Observed (level 1): {hyp.statement}",
             level=ClaimLevel.OBSERVATION,
-            supporting_evidence_ids=[links[1].id],
+            supporting_evidence_ids=supporting,
             counterevidence_ids=[],
             limitations=["single run", "no convergence study",
                          "no independent reproduction"],

@@ -52,7 +52,8 @@ def test_plugin_routes_served_and_reported(client):
     assert widget["display_name"] == "Widget Lab"
     assert widget["contributions"] == {
         "api_routers": 1, "sage_tools": 2, "selftest_suites": 1,
-        "task_types": 1, "persistence_metadata": 1, "sage_packs": 1}
+        "task_types": 1, "persistence_metadata": 1, "sage_packs": 1,
+        "experiment_protocols": 1}
 
 
 def test_operator_disable_withdraws_plugin(tmp_path, monkeypatch):
