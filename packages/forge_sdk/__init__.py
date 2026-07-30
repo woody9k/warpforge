@@ -9,6 +9,11 @@ from forge_sdk.instruments import SelftestSuite, environment_fingerprint
 from forge_sdk.manifest import CapabilityDecl, PluginManifest
 from forge_sdk.pipelines import QueueTaskType
 from forge_sdk.protocols import ExperimentArm, ExperimentProtocol
+from forge_sdk.worker import (
+    JobResult,
+    WorkerContribution,
+    discover_worker_contributions,
+)
 from forge_sdk.sage_packs import SagePack
 from forge_sdk.registry import (
     PLUGIN_ENTRY_POINT_GROUP,
@@ -24,6 +29,9 @@ __all__ = [
     "CapabilityDecl",
     "ExperimentArm",
     "ExperimentProtocol",
+    "JobResult",
+    "WorkerContribution",
+    "discover_worker_contributions",
     "ForgePlugin",
     "PluginManifest",
     "PluginRecord",

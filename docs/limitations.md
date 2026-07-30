@@ -489,13 +489,26 @@ What remains true, and is a *property* rather than a limitation: a research
 program needs an installed plugin that supplies a protocol, and says so
 loudly when none is installed.
 
-P3. **Worker agents have no way to obtain plugin code.** The agent loads
-whatever plugin suites and pipelines happen to be installed beside it, and
-the source bundle the installer ships now carries the platform only. So a
-freshly installed agent validates on the baseline suite and can run core
-work, but cannot execute a domain job unless an operator installed the
-plugin distribution on that host too. How plugin code should reach the
-fleet is an open design question (backlog P-3).
+P3. ~~**Worker agents have no way to obtain plugin code.**~~ **Resolved
+2026-07-30 (P-3), by deciding rather than by automating.** Plugin code
+reaches a host the same way it reaches a coordinator: an operator installs
+the distribution. `agent-install.sh --plugin <spec>` (repeatable, anything
+pip accepts) and `$env:WARP_FORGE_PLUGINS` on Windows do it during install.
+The alternatives were rejected on purpose — shipping plugin code inside the
+job bundle makes the coordinator a code-distribution channel and needs
+signing and staged rollback to be safe (F-11), and a container runtime per
+capability is F-5's job, not a stopgap.
+
+What *is* now automatic is everything downstream of that choice: an agent
+discovers suites and job executors from the `forge.worker` entry point of
+whatever is installed, reports which distributions it carries (including one
+that failed to import) in its inventory, and refuses a job type no installed
+plugin owns with a message naming the type and what the host can run.
+
+What remains true: a host with no plugin installed validates on the baseline
+suite and takes core work only. That is a property, not a gap — and the
+compose `local-agent` sidesteps it entirely by running the same image as the
+API, so it always has exactly the same plugins.
 
 P4. ~~Plugin UI section markup lives in `index.html`.~~ **Closed
 2026-07-29.** Plugin UI modules are served from their own distribution and

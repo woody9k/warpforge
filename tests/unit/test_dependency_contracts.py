@@ -44,15 +44,18 @@ PACKAGE_RULES = {
 }
 
 #: Modules allowed to name a domain package, and only as a *string* resolved
-#: at runtime (importlib) — never a real import.  Two seams remain where the
-#: platform reaches installed plugins by name: the MCP resource surface, and
-#: the agent's suite/executor lookup (P-3).  The third, ``domain_store``, was
-#: deleted by P-4 — the governed loop and evidence verification now go
-#: through the plugin-supplied experiment protocol and name no domain at all.
+#: at runtime (importlib) — never a real import.  One seam remains: the MCP
+#: resource surface.
+#:
+#: Two left recently, and both were real bugs rather than tidy-ups.
+#: ``domain_store`` went with P-4 (the governed loop and evidence
+#: verification drive a plugin-supplied ``ExperimentProtocol``), and the
+#: agent's pair went with P-3 — it named ``forge_geometry`` in two literal
+#: strings, so a new plugin's self-test suites were invisible to every agent
+#: and *every* fabric job was assumed to be a geometry experiment.  The agent
+#: reads the ``forge.worker`` entry point now and names no domain.
 RUNTIME_RESOLUTION_ALLOWED = {
     "apps/mcp/resources.py",
-    "apps/agent/suites.py",
-    "apps/agent/main.py",
 }
 
 #: Empty since P-4 (2026-07-29): the governed loop drives a plugin-supplied

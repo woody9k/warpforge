@@ -27,7 +27,7 @@ from pathlib import Path
 from forge_fabric.entities import WorkerHostState
 from forge_fabric.identity import generate_keypair, sign_request
 from forge_fabric.resources import collect_inventory
-from apps.agent.suites import AGENT_SUITES
+from apps.agent.suites import AGENT_SUITES, JOB_EXECUTORS, plugin_report
 
 log = logging.getLogger("forge.agent")
 AGENT_VERSION = "0.3.0"
@@ -158,8 +158,16 @@ class WorkerAgent:
     # ------------------------------------------------------------ lifecycle
 
     def push_inventory(self) -> None:
-        self._call("POST", "/api/v1/agents/inventory",
-                   collect_inventory(str(self.scratch)))
+        """Report hardware *and* which plugins this host actually carries.
+
+        Without the second half, "why was this job never placed?" is only
+        answerable by SSH-ing to each host: capabilities show what a host
+        proved, but not which plugin distribution it has, nor that one
+        failed to import (backlog P-3).
+        """
+        inv = collect_inventory(str(self.scratch))
+        inv["plugins"] = plugin_report()
+        self._call("POST", "/api/v1/agents/inventory", inv)
 
     def run_selftests(self) -> dict[str, str]:
         results = {}
@@ -237,36 +245,44 @@ class WorkerAgent:
         self.emit_event("job.progress", {"phase": "starting",
                                          "progress_fraction": 0.0}, attempt_id)
 
-        # execute in an attempt-scoped scratch bundle dir
-        # The pipeline that executes this job belongs to a plugin; resolve
-        # it from what is installed on this host (backlog P-3 decides how
-        # plugin code gets here in the first place).
-        import importlib
-
-        try:
-            exp_runner = importlib.import_module("forge_geometry.app.runner")
-            from forge_geometry.entities import Experiment
-        except ModuleNotFoundError as exc:
+        # The pipeline that executes this job belongs to a plugin.  Which
+        # one is decided by the job's *type*, resolved against whatever is
+        # installed on this host — the agent used to import
+        # forge_geometry.app.runner unconditionally, so every fabric job was
+        # assumed to be a geometry experiment and no other domain's work
+        # could run on the fleet at all (backlog P-3).
+        job_type = job.get("job_type", "")
+        executor = JOB_EXECUTORS.get(job_type)
+        if executor is None:
             raise RuntimeError(
-                "this job needs the geometry plugin, which is not installed "
-                "on this worker host") from exc
-        exp = Experiment.model_validate(job["payload"]["experiment"])
+                f"this host cannot run a {job_type!r} job: no installed "
+                f"plugin provides an executor for it. Installed job types: "
+                f"{sorted(JOB_EXECUTORS) or 'none'}. Install the plugin "
+                f"distribution that owns this job type on this host.")
+
         with tempfile.TemporaryDirectory(dir=self.scratch) as tmp:
-            old = os.environ.get("EXPERIMENTS_DIR")
+            # EXPERIMENTS_DIR is where a domain pipeline writes its bundle;
+            # scope it to this attempt so concurrent work cannot collide,
+            # and restore it whatever happens.
+            previous = os.environ.get("EXPERIMENTS_DIR")
             os.environ["EXPERIMENTS_DIR"] = tmp
             try:
-                run, manifest = exp_runner.execute_experiment(exp)
+                outcome = executor(job["payload"], tmp)
             finally:
-                if old is None:
+                if previous is None:
                     os.environ.pop("EXPERIMENTS_DIR", None)
                 else:
-                    os.environ["EXPERIMENTS_DIR"] = old
+                    os.environ["EXPERIMENTS_DIR"] = previous
             self.emit_event("job.progress", {"phase": "uploading",
                                              "progress_fraction": 0.8}, attempt_id)
             self._call("POST", f"/api/v1/agents/attempts/{attempt_id}/status",
                        {"status": "uploading"})
 
-            bundle_dir = Path(tmp) / exp.id
+            bundle_dir = Path(outcome.bundle_dir)
+            if not bundle_dir.is_dir():
+                raise RuntimeError(
+                    f"{job_type!r} executor reported a bundle at "
+                    f"{bundle_dir}, which does not exist")
             files = sorted(p for p in bundle_dir.rglob("*") if p.is_file())
             file_specs = []
             for p in files:
@@ -288,19 +304,25 @@ class WorkerAgent:
                     raise AgentError(f"upload {spec['path']} failed: {resp.text}")
 
             inv = collect_inventory(str(self.scratch))
+            # An attempt carries a provenance *snapshot*, not a pointer:
+            # what the host was, plus whatever the domain reported about the
+            # run. The domain's half is passed through, not interpreted —
+            # solver versions and validation summaries mean different things
+            # in different domains, and the coordinator re-verifies the
+            # bundle regardless of what is claimed here.
             result = self._call(
                 "POST", f"/api/v1/agents/attempts/{attempt_id}/status", {
                     "status": "completed",
                     "provenance": {
-                        "experiment_id": exp.id,
+                        "experiment_id": outcome.entity_id,
+                        "job_type": job_type,
                         "worker_host_id": self.worker_id,
                         "agent_version": AGENT_VERSION,
                         "architecture": inv["architecture"],
                         "cpu_model": inv["cpu"]["model"],
                         "runtime_profile_hash": job["runtime_profile_hash"],
-                        "solver_versions": manifest["dependency_versions"],
                         "precision": "float64",
-                        "validation_summary": manifest["validation_summary"],
+                        **outcome.provenance,
                     },
                     "peak_usage": {"memory_gb": None},
                 })
