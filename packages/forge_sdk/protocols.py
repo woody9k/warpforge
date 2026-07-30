@@ -29,6 +29,10 @@ Four operations, deliberately:
     the platform's "worker results are evidence, not verdict" rule expressed
     per domain: the submitter never certifies its own output.
 
+``claims_undomained_plan(steps)`` *(optional, compat)*
+    Recognise a pre-P-4 plan as this domain's own, so stored plans keep
+    running in a deployment that has since installed a second domain.
+
 ``validate_arm(program, arm)`` *(optional)*
     Reject an arm at design time — before approval, before execution — when
     the program's policy does not permit it.
@@ -106,6 +110,16 @@ class ExperimentProtocol:
     exists: Callable[[str], bool]
     verify: Callable[..., dict]
     compare: Callable[..., dict]
+    #: Optional _compat_: does this domain recognise a plan that names no
+    #: domain?  Plans stored before P-4 have no ``domain`` field, and with
+    #: more than one protocol installed the platform cannot guess — guessing
+    #: would mean running someone else's experiment.  Rather than teach the
+    #: platform a domain's shape, each domain is asked whether the steps are
+    #: its own (matter: "these name a configuration_id").  Exactly one
+    #: protocol must claim them, or resolution stays ambiguous and fails.
+    #:
+    #: Delete this when no stored plan predates P-4.
+    claims_undomained_plan: Callable[[list], bool] | None = None
     #: Optional: pre-validate one arm against the program's policy at design
     #: time, raising to reject the plan before anything runs.
     #:

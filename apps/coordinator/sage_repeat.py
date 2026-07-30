@@ -185,7 +185,8 @@ def run_repeat(program: ResearchProgram, claim: Claim, plan: ExperimentPlan, *,
 
     _check_preconditions(program, claim, plan)
 
-    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan))
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan),
+                                     plan.experiment_specs)
     arms = sage_protocol.arms_from_plan(plan)
     original = {
         sage_protocol.arm_key(plan.id, arm).rsplit(":", 1)[-1]:
@@ -332,7 +333,8 @@ def _submit_repeat_analyses(program: ResearchProgram, plan: ExperimentPlan,
     it would only add a duplicate lineage row (see docs/sage-design.md §5).
     """
 
-    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan))
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan),
+                                     plan.experiment_specs)
     arms = sage_protocol.arms_from_plan(plan)
     seed = _plan_seed(plan)
 

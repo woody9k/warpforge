@@ -275,7 +275,8 @@ def _materialize_plan(program: ResearchProgram, hyp: Hypothesis,
         status=PlanStatus.DRAFT,
     )
     try:
-        protocol = sage_protocol.resolve(sage_protocol.plan_domain(draft))
+        protocol = sage_protocol.resolve(sage_protocol.plan_domain(draft),
+                                         draft.experiment_specs)
         arms = sage_protocol.arms_from_plan(draft)
     except sage_protocol.NoExperimentProtocol as exc:
         raise ToolExecutionError(str(exc)) from exc
@@ -417,7 +418,8 @@ def _h_execute(run: ResearchRun, program: ResearchProgram):
         hyp.status = transition(hyp.status, HypothesisStatus.TESTING)
         store.save_hypothesis(hyp)
 
-    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan))
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan),
+                                     plan.experiment_specs)
     arms = sage_protocol.arms_from_plan(plan)
     seed = _plan_seed(plan)
 
@@ -472,7 +474,8 @@ def _arm_artifact_ids(run: ResearchRun, plan: ExperimentPlan) -> dict[str, str]:
 
 def _h_wait_for_results(run: ResearchRun, program: ResearchProgram):
     plan = _load_plan(run)
-    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan))
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan),
+                                     plan.experiment_specs)
     ids = _arm_artifact_ids(run, plan)
     for aid in ids.values():
         if not protocol.exists(aid):
@@ -482,7 +485,8 @@ def _h_wait_for_results(run: ResearchRun, program: ResearchProgram):
 
 def _h_validate(run: ResearchRun, program: ResearchProgram):
     plan = _load_plan(run)
-    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan))
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan),
+                                     plan.experiment_specs)
     ids = _arm_artifact_ids(run, plan)
     try:
         for arm_key, aid in ids.items():
@@ -503,7 +507,8 @@ def _h_validate(run: ResearchRun, program: ResearchProgram):
 
 def _h_interpret(run: ResearchRun, program: ResearchProgram):
     plan = _load_plan(run)
-    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan))
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan),
+                                     plan.experiment_specs)
     ids = _arm_artifact_ids(run, plan)
     if _pointer(run, "analysis_model_run") is None:
         ctx = sage_protocol.Context(

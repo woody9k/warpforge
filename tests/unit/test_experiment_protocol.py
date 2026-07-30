@@ -311,3 +311,64 @@ def test_a_plan_for_an_uninstalled_domain_is_refused_at_design_time(program):
             {"kind": "baseline", "domain": "astronomy", "payload": {}},
             {"kind": "candidate", "domain": "astronomy", "payload": {}},
         ])
+
+
+# ------------------------------------------------- undomained legacy plans
+
+def _claiming_plugin(plugin_id, domain, marker):
+    """A protocol that recognises steps carrying ``marker``."""
+    protocol = ExperimentProtocol(
+        domain=domain, artifact_type=f"{domain}_artifact",
+        submit=lambda *a, **k: "x", exists=lambda i: True,
+        verify=lambda i, **k: {}, compare=lambda *a, **k: {},
+        claims_undomained_plan=lambda steps: any(marker in s for s in steps))
+    return SimplePlugin(
+        PluginManifest(id=plugin_id, display_name=plugin_id, version="1.0.0"),
+        register=lambda r: r.add_experiment_protocol(protocol))
+
+
+def test_a_domain_can_claim_its_own_pre_p4_plan(monkeypatch):
+    """Two domains installed, a stored plan naming neither: the domain that
+    recognises the steps takes it, so upgrading does not strand in-flight
+    programs."""
+    import plugin_fixture
+    from apps.coordinator import sage_protocol
+
+    plugin_fixture.install(
+        monkeypatch,
+        _claiming_plugin("alpha", "alpha", "configuration_id"),
+        _claiming_plugin("beta", "beta", "metric_hash"))
+
+    steps = [{"kind": "baseline", "configuration_id": "cfg"},
+             {"kind": "mutation", "configuration_id": "cfg"}]
+    assert sage_protocol.resolve(None, steps).domain == "alpha"
+
+    steps = [{"kind": "baseline", "metric_hash": "abc"},
+             {"kind": "mutation", "metric_hash": "abc"}]
+    assert sage_protocol.resolve(None, steps).domain == "beta"
+
+
+def test_two_claimants_stay_ambiguous(monkeypatch):
+    """Guessing would mean running the wrong domain's experiment."""
+    import plugin_fixture
+    from apps.coordinator import sage_protocol
+
+    plugin_fixture.install(
+        monkeypatch,
+        _claiming_plugin("alpha", "alpha", "configuration_id"),
+        _claiming_plugin("beta", "beta", "configuration_id"))
+    steps = [{"kind": "baseline", "configuration_id": "cfg"}]
+    with pytest.raises(sage_protocol.NoExperimentProtocol, match="each claim it"):
+        sage_protocol.resolve(None, steps)
+
+
+def test_an_unclaimed_plan_still_fails_loudly(monkeypatch):
+    import plugin_fixture
+    from apps.coordinator import sage_protocol
+
+    plugin_fixture.install(
+        monkeypatch,
+        _claiming_plugin("alpha", "alpha", "configuration_id"),
+        _claiming_plugin("beta", "beta", "metric_hash"))
+    with pytest.raises(sage_protocol.NoExperimentProtocol, match="must say which domain"):
+        sage_protocol.resolve(None, [{"kind": "baseline", "mystery": 1}])
