@@ -489,11 +489,15 @@ def _h_validate(run: ResearchRun, program: ResearchProgram):
                                      plan.experiment_specs)
     ids = _arm_artifact_ids(run, plan)
     try:
-        for arm_key, aid in ids.items():
+        arm_steps = {f"{a.kind}:{a.index}": sage_protocol.arm_step_name(a)
+                     for a in sage_protocol.arms_from_plan(plan)}
+        for arm_label, aid in ids.items():
             # The submitter never certifies its own output: the domain
-            # re-derives the artifact's evidence and may reject it.
+            # re-derives the artifact's evidence and may reject it.  The
+            # step name is the one the artifact was filed under, so
+            # ownership can be proven from the ledger.
             protocol.verify(aid, program=program, plan_id=plan.id,
-                            arm=arm_key)
+                            arm=arm_steps[arm_label])
     except Exception as exc:
         _decide(run, DecisionType.POLICY_CHECK, f"validation failed: {exc}",
                 action="reject")
@@ -548,7 +552,10 @@ def _h_challenge_result(run: ResearchRun, program: ResearchProgram):
         out = model_run.structured_output
         critique = Critique(
             program_id=program.id, target_type="result",
-            target_id=ids["mutation"],
+            # A critique targets one artifact; the first candidate is the
+            # result under challenge (the skeptic is shown every arm).
+            target_id=next(aid for label, aid in ids.items()
+                           if not label.startswith("baseline")),
             critique_type=(out["findings"][0]["category"] if out["findings"]
                            else "none"),
             statement=(out["findings"][0]["statement"] if out["findings"]
@@ -584,6 +591,8 @@ def _h_update_memory(run: ResearchRun, program: ResearchProgram):
 
     if not vetoed and _pointer(run, "claim") is None:
         ids = _arm_artifact_ids(run, plan)
+        arm_steps = {f"{a.kind}:{a.index}": sage_protocol.arm_step_name(a)
+                     for a in sage_protocol.arms_from_plan(plan)}
         # Build links whose every field was just re-verified in code: the
         # baseline is what the candidates are measured against, and each
         # candidate is what the claim rests on.
@@ -592,13 +601,13 @@ def _h_update_memory(run: ResearchRun, program: ResearchProgram):
         links = [
             sage_evidence.build_verified_link(
                 program, claim_id, artifact_id,
-                EvidenceRelationship.BASELINE_FOR if arm_key.startswith("baseline")
+                EvidenceRelationship.BASELINE_FOR if label.startswith("baseline")
                 else EvidenceRelationship.SUPPORTS,
-                plan_id=plan.id, step=arm_key)
-            for arm_key, artifact_id in ids.items()
+                plan_id=plan.id, step=arm_steps[label])
+            for label, artifact_id in ids.items()
         ]
-        supporting = [link.id for link, arm_key in zip(links, ids)
-                      if not arm_key.startswith("baseline")]
+        supporting = [link.id for link, label in zip(links, ids)
+                      if not label.startswith("baseline")]
         # The ladder is enforced in code: a new claim starts at OBSERVATION
         # and only with a verified supporting link.
         assert_can_promote(None, ClaimLevel.OBSERVATION,

@@ -189,7 +189,7 @@ def run_repeat(program: ResearchProgram, claim: Claim, plan: ExperimentPlan, *,
                                      plan.experiment_specs)
     arms = sage_protocol.arms_from_plan(plan)
     original = {
-        sage_protocol.arm_key(plan.id, arm).rsplit(":", 1)[-1]:
+        sage_protocol.arm_step_name(arm):
             _require_pointer(program.id, sage_protocol.arm_key(plan.id, arm),
                              f"original {arm.kind} artifact")
         for arm in arms}
@@ -340,7 +340,7 @@ def _submit_repeat_analyses(program: ResearchProgram, plan: ExperimentPlan,
 
     ids: dict[str, str] = {}
     for arm in arms:
-        step = sage_protocol.arm_key(plan.id, arm).rsplit(":", 1)[-1]
+        step = sage_protocol.arm_step_name(arm)
         # Reserve-first: the key holds the id the artifact WILL get, so a
         # crash between reserving and submitting resumes by completing it
         # under the same id instead of submitting a second time.
