@@ -82,14 +82,29 @@ def fresh_store(monkeypatch):
     The module memoises its engine in a global, so every test needs its own
     import — same pattern as the other store suites.
     """
+    loaded = []
+
     def _load(url: str):
         monkeypatch.setenv("DATABASE_URL", url)
         for mod in [m for m in list(sys.modules) if m.startswith("apps.")]:
             del sys.modules[mod]
         from apps.coordinator import store as store_mod
+        loaded.append(store_mod)
         return store_mod
 
-    return _load
+    yield _load
+
+    # Dispose and purge: the scratch database is dropped WITH (FORCE) right
+    # after this, and a memoised engine pointing at a database that no longer
+    # exists is inherited by whatever test imports the store next — which
+    # fails far from here, in a module that never touched PostgreSQL.
+    for store_mod in loaded:
+        try:
+            store_mod.engine().dispose()
+        except Exception:                      # never mask the real failure
+            pass
+    for mod in [m for m in list(sys.modules) if m.startswith("apps.")]:
+        del sys.modules[mod]
 
 
 def _alembic(url: str, revision: str) -> None:
