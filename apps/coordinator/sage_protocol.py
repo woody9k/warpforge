@@ -23,8 +23,14 @@ class NoExperimentProtocol(RuntimeError):
     """No installed plugin supplies the experiment protocol a plan needs."""
 
 
-def resolve(domain: str | None):
+def resolve(domain: str | None, steps: list | None = None):
     """The protocol for ``domain``, or the only one installed if unnamed.
+
+    When a plan names no domain and several protocols are installed, each is
+    asked whether it recognises the steps as its own (``steps`` is passed
+    only from that path).  Exactly one claimant resolves; none or several
+    leaves it ambiguous, and ambiguity fails rather than guessing — running
+    the wrong domain's experiment would be worse than not running one.
 
     Fails loudly and specifically: an operator seeing this needs to know
     whether the plugin is missing, disabled, or simply ambiguous.
@@ -35,6 +41,19 @@ def resolve(domain: str | None):
     protocol = registry.experiment_protocol(domain)
     if protocol is not None:
         return protocol
+
+    if domain is None and steps:
+        claimants = [p for _pid, p in registry.experiment_protocols()
+                     if p.claims_undomained_plan is not None
+                     and p.claims_undomained_plan(steps)]
+        if len(claimants) == 1:
+            return claimants[0]
+        if len(claimants) > 1:
+            raise NoExperimentProtocol(
+                "this plan names no domain and "
+                + ", ".join(sorted(p.domain for p in claimants))
+                + " each claim it; the plan must say which domain it "
+                  "belongs to")
 
     available = [p.domain for _pid, p in registry.experiment_protocols()]
     if domain is None:
