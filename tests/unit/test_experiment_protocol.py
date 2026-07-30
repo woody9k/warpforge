@@ -164,6 +164,23 @@ def test_pre_p4_plans_still_execute():
     assert sage_protocol.arm_key("p", arms[1]).endswith(":analysis:mutation")
 
 
+def test_every_arm_is_filed_under_one_key_shape():
+    """Ownership is proven by rebuilding an arm's ledger key from its step
+    name, so every arm — not just the first two — must be filed under
+    ``plan:<id>:analysis:<step>``.  A third arm under a different shape
+    submitted fine and then failed verification with nothing to explain it."""
+    from apps.coordinator import sage_protocol
+
+    plan = _Plan([{"kind": "baseline"}, {"kind": "candidate"},
+                  {"kind": "candidate"}, {"kind": "candidate"}])
+    arms = sage_protocol.arms_from_plan(plan)
+    steps = [sage_protocol.arm_step_name(a) for a in arms]
+    assert steps == ["baseline", "mutation", "arm2", "arm3"]
+    assert len(set(steps)) == len(steps)          # one artifact each
+    for arm, step in zip(arms, steps):
+        assert sage_protocol.arm_key("p", arm) == f"plan:p:analysis:{step}"
+
+
 def test_a_plan_needs_one_baseline_and_a_candidate():
     from apps.coordinator import sage_protocol
 

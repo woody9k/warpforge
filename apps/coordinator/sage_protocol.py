@@ -142,16 +142,28 @@ def arms_from_plan(plan) -> list:
     return baselines + candidates
 
 
+def arm_step_name(arm) -> str:
+    """The name one arm is filed under, in the ledger and in evidence.
+
+    "baseline" and "mutation" keep the pre-P-4 spellings for the first two
+    arms, so a plan mid-flight across the upgrade resumes onto its existing
+    reservations instead of submitting again; further candidates are
+    "arm2", "arm3", …
+    """
+    if arm.kind == "baseline":
+        return "baseline"
+    if arm.index == 1:
+        return "mutation"
+    return f"arm{arm.index}"
+
+
 def arm_key(plan_id: str, arm) -> str:
     """Idempotency-ledger key for one arm's artifact.
 
-    Includes the arm index so N candidates each get their own reservation,
-    and keeps the pre-P-4 spelling for the first two arms so a plan that was
-    mid-flight across the upgrade resumes onto its existing reservations
-    instead of submitting again.
+    One shape for every arm — ``plan:<id>:analysis:<step>`` — because
+    evidence verification proves ownership by rebuilding this key from the
+    step name.  An arm filed under a different shape could not be proven to
+    belong to its plan, which is how the third arm of a plan silently
+    failed verification.
     """
-    if arm.kind == "baseline":
-        return f"plan:{plan_id}:analysis:baseline"
-    if arm.index == 1:
-        return f"plan:{plan_id}:analysis:mutation"
-    return f"plan:{plan_id}:arm:{arm.index}"
+    return f"plan:{plan_id}:analysis:{arm_step_name(arm)}"
