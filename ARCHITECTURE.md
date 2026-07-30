@@ -422,12 +422,14 @@ platform install with no plugin serves its shell, API, fabric, SAGE and
 persistence; installing the plugins adds the domains with no platform
 change.
 
-Three seams let platform code reach an installed plugin, all resolved by
-name at runtime and all failing loudly when the plugin is absent:
+Two seams let platform code reach an installed plugin *by name*, both
+resolved at runtime and both failing loudly when the plugin is absent. (A
+third, `apps/coordinator/domain_store.py`, was deleted by backlog P-4: the
+governed loop and evidence verification go through the plugin-supplied
+`ExperimentProtocol` and name no domain at all.)
 
 | seam | why it exists |
 |---|---|
-| `apps/coordinator/domain_store.py` | the v0.1 governed loop executes the matter path and evidence verification reads both domains (limitations P2); retired by the observation envelope (backlog P-4) |
 | `apps/mcp/resources.py` | the MCP resource surface reads geometry records through the plugin that owns them |
 | `apps/agent/{suites,main}.py` | a worker host runs whatever plugin suites and pipelines are installed beside it (backlog P-3) |
 

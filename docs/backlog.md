@@ -370,6 +370,20 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   envelope (typed envelope + payload persisted per observation) was
   deliberately deferred — with three domains now driving the loop, we will
   have real examples to generalise from if it is ever needed.
+  **Completed 2026-07-30**: evidence verification, the execution policy gate
+  and the level-2 repeat path were still domain-shaped after the first pass
+  (see limitations P2 for what each one was and how it survived a green
+  suite). All three now go through the protocol, `domain_store.py` is
+  deleted, and the platform drives the whole loop in its own tests against
+  the synthetic widget plugin.
+* **P-8 An experiment protocol for the geometry domain.** Geometry
+  contributes tools, UI, queue task types and a SAGE pack, but no
+  `ExperimentProtocol` — so it cannot be the subject of a governed research
+  program, and its experiments cannot support a SAGE claim. The four
+  operations are straightforward; what needs deciding is what `compare`
+  should *say* about two spacetimes (energy-condition summaries? the
+  `forge_verify` equivalence ladder?), which is a physics question, not a
+  plumbing one. Lives in forge-experiments.
 * **P-5 Per-plugin Alembic version tables.** The deferred half of the
   persistence split (limitations P5): plugin migration branches with a
   stamp-bootstrapping migration for existing deployments.

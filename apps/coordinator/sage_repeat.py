@@ -80,11 +80,6 @@ DECISION_KIND = "repeat_within_tolerance"
 #: multi-repeat design is additive rather than a migration.
 REPEAT_INDEX = 1
 
-#: _compat_: the pre-P-4 arm labels this module's ledger keys were written
-#: with.  Repeat keys must keep matching the originals or a claim promoted
-#: before the upgrade would re-submit instead of resuming.
-_STEPS = ("baseline", "mutation")
-
 
 class RepeatNotPossible(RuntimeError):
     """The repeat cannot be attempted at all (bad state, missing prerequisite).
@@ -362,16 +357,21 @@ def _submit_repeat_analyses(program: ResearchProgram, plan: ExperimentPlan,
 def _build_links(program: ResearchProgram, claim: Claim, plan: ExperimentPlan,
                  repeat_ids: dict[str, str],
                  relationship: EvidenceRelationship) -> list[str]:
-    """Persist one re-verified link per repeat analysis, reserve-first."""
+    """Persist one re-verified link per repeat artifact, reserve-first.
 
+    One per *arm* the plan actually has — a two-arm assumption here would
+    silently drop the evidence for a third arm's repeat.
+    """
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan),
+                                     plan.experiment_specs)
     link_ids: list[str] = []
-    for step in _STEPS:
+    for step, artifact_id in repeat_ids.items():
         reserved = store.record_idempotent(
             program.id, _link_key(plan.id, step), "evidence_link", new_id())
         if store.load_evidence_link(reserved) is None:
             link = sage_evidence.build_verified_link(
-                program, claim.id, repeat_ids[step], relationship,
-                plan_id=plan.id, step=_step_name(step))
+                program, claim.id, artifact_id, relationship,
+                protocol=protocol, plan_id=plan.id, step=_step_name(step))
             link.id = reserved
             store.save_evidence_link(link)
         link_ids.append(reserved)

@@ -462,10 +462,24 @@ platform never reads inside. The old top-level fields remain as accepted
 go once no stored plan uses them.
 
 P2. ~~The run state machine executes the matter path directly.~~
-**Resolved 2026-07-29 (P-4).** The loop drives a plugin-supplied
-`ExperimentProtocol` (submit / exists / verify / compare), so no platform
-module is typed against a domain — the TRACKED_DEBT ledger is empty. What
-remains true, and is a *property* rather than a limitation: a research
+**Resolved 2026-07-29, completed 2026-07-30 (P-4).** The loop drives a
+plugin-supplied `ExperimentProtocol` (submit / exists / verify / compare),
+so no platform module is typed against a domain — the TRACKED_DEBT ledger is
+empty and `apps/coordinator/domain_store.py` is deleted.
+
+The first pass claimed this too early, and it is worth recording why: the
+*state machine* was domain-neutral while three things around it were not —
+the evidence layer held matter's and geometry's verifiers in a `_SOURCES`
+table, the policy gate authorized the literal tool name
+`submit_matter_analysis`, and the level-2 repeat path iterated a hardcoded
+`(baseline, mutation)` pair. All three passed this repository's tests,
+because until 2026-07-30 nothing here drove the loop past `validate`; they
+surfaced when a *second* domain ran a *three-arm* program. Evidence
+verification, the policy gate and the repeat path are now protocol-driven,
+and `tests/integration/test_governed_loop.py` drives the whole loop against
+the synthetic widget plugin so the platform tests its own machinery.
+
+What remains true, and is a *property* rather than a limitation: a research
 program needs an installed plugin that supplies a protocol, and says so
 loudly when none is installed.
 

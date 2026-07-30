@@ -265,14 +265,24 @@ multi-model quorum in this repo has ever contacted a live API — see
 4. links store the manifest checksum and are re-verified again on demand, so
    post-link tampering is detected.
 
-Two evidence sources exist, verified identically and registered in one table
-(`sage_evidence._SOURCES`) so adding a third means adding a verifier, never a
-"trust it" branch:
+Steps 1 and part of 3 are the **domain's** to answer — what "completed"
+means, where its bundles live, which manifest field names the artifact — and
+they used to be answered here, by two hardcoded verifiers in a `_SOURCES`
+table. A claim in any third domain could not be built at all. Since P-4 the
+domain's `ExperimentProtocol.verify` answers them, running coordinator-side
+so the submitter still never certifies its own output, and returning the two
+fields the platform refuses to invent on its behalf: `manifest_checksum` and
+`artifact_path`. The platform supplies what every domain needs —
+`sage_evidence.verify_bundle` (re-read the manifest, re-derive every
+checksum) and `sage_evidence.assert_owned` (prove the ledger).
 
-| `source_type` | produced by | verifier | ledger key |
-|---|---|---|---|
-| `matter_analysis` | `submit_matter_analysis` | `verify_matter_analysis` | `plan:<id>:analysis:<step>` |
-| `experiment` | `submit_geometry_experiment` | `verify_geometry_experiment` | `plan:<id>:experiment:<step>` |
+Every arm's artifact is filed under one ledger-key shape,
+`plan:<plan_id>:analysis:<arm>`, which is what lets ownership be proven in
+both directions: forward from (plan, arm) when a link is built, and in
+reverse from the artifact when a stored link is re-verified. An evidence
+link's `source_type` is the protocol's `artifact_type`, so a stored claim
+finds the protocol that can re-verify it — and says so plainly when that
+plugin is not installed.
 
 `submit_geometry_experiment` submits through the same
 `runner.execute_experiment` path the human API uses — SAGE cannot skip a

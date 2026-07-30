@@ -384,6 +384,17 @@ plugin's docs inherit them.
   pointing at the previous test's engine — silent cross-test contamination,
   not an error. Same trap for a test that does `import x.store as s` at
   module level: resolve per call instead.
+- **A test suite that stops where the plugins begin will bless a broken
+  platform.** After the split, nothing in this repository drove SAGE past
+  `validate` — the loop's later states were only ever exercised by the
+  matter slice, which lives in forge-experiments. So three domain-shaped
+  remnants (a `_SOURCES` table of hardcoded verifiers, a policy gate
+  authorizing `submit_matter_analysis` by name, a repeat path iterating
+  `(baseline, mutation)`) sat behind a green 456-test suite, and one of them
+  was a plain `KeyError` in *every* domain. The fix is not more mocking: it
+  is `tests/plugin_fixture.py`, a synthetic domain complete enough to drive
+  the real machinery end to end. When platform behavior can only be reached
+  through a plugin, make the fixture reach it.
 - **Verify a boundary by installing across it.** Every real bug in the
   cutover (unpackaged prompts, geometry capability names hardcoded in
   fabric, the agent bundle shipping a domain, the packaging fault above)
@@ -519,10 +530,19 @@ grids from YAML (#43).
 **Platform split COMPLETE (Phase 3, 2026-07-29, PRs #62–#66 +
 forge-experiments #1–#2).** The domains are gone from this repository:
 `git grep metric` finds contracts and comments, not physics. The platform
-runs standalone (415 tests, no plugin installed); with `forge-experiments`
-installed beside it, 148 plugin + integration tests pass including the full
+runs standalone (463 tests, no plugin installed); with `forge-experiments`
+installed beside it, 173 plugin + integration tests pass including the full
 §21 governed loop, with plugins discovered purely through `forge.plugins`
-entry points. Doing the install for real is what found the last four bugs —
+entry points.
+
+**P-4 closed the loop's last domain assumptions (2026-07-30, PRs #76–#77 +
+forge-experiments #5).** The governed loop drives a plugin-supplied
+`ExperimentProtocol`; evidence verification, the execution policy gate and
+the level-2 repeat path go through it too, and `domain_store.py` is gone.
+`tests/integration/test_governed_loop.py` now drives the whole loop against
+the synthetic widget plugin — before that, nothing in this repository ran
+SAGE past `validate`, which is exactly how three domain-shaped remnants
+survived a green suite (limitations P2 records each one). Doing the install for real is what found the last four bugs —
 unpackaged SAGE prompts, geometry capability names hardcoded in fabric, a
 domain shipped in the agent bundle, and a packaging fault that omitted
 subpackages (all fixed; see §7).

@@ -357,15 +357,24 @@ def _h_policy_check(run: ResearchRun, program: ResearchProgram):
     plan = _load_plan(run)
     if plan is None:
         return R.STOP, "plan pointer lost"
-    decision = authorize(program, Role.DESIGNER, "submit_matter_analysis")
-    if not decision.allowed:
-        _decide(run, DecisionType.POLICY_CHECK, f"denied: {decision.reason}",
-                policy_checks=decision.to_payload(), action="deny")
-        return R.STOP, f"policy denied execution: {decision.reason}"
+    # Authorize the tools *this domain's protocol* will call, not a tool name
+    # the platform happens to know: asking about "submit_matter_analysis"
+    # here meant a program in any other domain was refused before it began.
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan),
+                                     plan.experiment_specs)
+    decisions = [authorize(program, Role.DESIGNER, tool)
+                 for tool in getattr(protocol, "required_tools", ()) or ()]
+    checks = {"domain": protocol.domain,
+              "tools": [d.to_payload() for d in decisions]}
+    denied = next((d for d in decisions if not d.allowed), None)
+    if denied is not None:
+        _decide(run, DecisionType.POLICY_CHECK, f"denied: {denied.reason}",
+                policy_checks=checks, action="deny")
+        return R.STOP, f"policy denied execution: {denied.reason}"
     _decide(run, DecisionType.POLICY_CHECK, "execution permitted by policy",
-            policy_checks=decision.to_payload(), action="allow")
+            policy_checks=checks, action="allow")
 
-    if plan.approval_required or decision.requires_approval:
+    if plan.approval_required or any(d.requires_approval for d in decisions):
         if _pointer(run, "approval") is None:
             approval = ApprovalRequest(
                 program_id=program.id, action="execute_plan",
@@ -590,6 +599,8 @@ def _h_update_memory(run: ResearchRun, program: ResearchProgram):
     vetoed = _result_vetoed(run)
 
     if not vetoed and _pointer(run, "claim") is None:
+        protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan),
+                                         plan.experiment_specs)
         ids = _arm_artifact_ids(run, plan)
         arm_steps = {f"{a.kind}:{a.index}": sage_protocol.arm_step_name(a)
                      for a in sage_protocol.arms_from_plan(plan)}
@@ -603,7 +614,7 @@ def _h_update_memory(run: ResearchRun, program: ResearchProgram):
                 program, claim_id, artifact_id,
                 EvidenceRelationship.BASELINE_FOR if label.startswith("baseline")
                 else EvidenceRelationship.SUPPORTS,
-                plan_id=plan.id, step=arm_steps[label])
+                protocol=protocol, plan_id=plan.id, step=arm_steps[label])
             for label, artifact_id in ids.items()
         ]
         supporting = [link.id for link, label in zip(links, ids)

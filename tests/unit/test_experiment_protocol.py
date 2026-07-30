@@ -205,30 +205,66 @@ def test_a_plan_may_not_mix_domains():
 
 # ---------------------------------------------------------------- operations
 
-def test_protocol_operations_round_trip():
+@pytest.fixture()
+def bundles(tmp_path, monkeypatch):
+    """Somewhere for a domain to write its provenance bundles."""
+    monkeypatch.setenv("EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    (tmp_path / "experiments").mkdir()
+    yield tmp_path
+
+
+def test_protocol_operations_round_trip(bundles):
     """submit → exists → verify → compare, with the platform supplying the
     reserved id and the domain supplying everything else."""
     import plugin_fixture
     from apps.coordinator import sage_protocol
+    from forge_domain.entities import new_id
 
     protocol = sage_protocol.resolve("widget")
-    ctx = sage_protocol.Context(program=None, reserved_id="artifact-1", seed=7,
+    first, second = new_id(), new_id()
+    ctx = sage_protocol.Context(program=None, reserved_id=first, seed=7,
                                 _reserve=lambda *a: "", _call_tool=lambda *a: {})
     baseline = ExperimentArm(kind="baseline", index=0, payload={"value": 10.0})
-    assert protocol.submit(ctx, baseline) == "artifact-1"
-    assert protocol.exists("artifact-1")
-    assert protocol.verify("artifact-1")["verified"] is True
+    assert protocol.submit(ctx, baseline) == first
+    assert protocol.exists(first)
+    verified = protocol.verify(first)
+    assert verified["verified"] is True
+    # and it returns the two fields an evidence link is built from
+    assert verified["manifest_checksum"]
+    assert verified["artifact_path"] == f"widget-{first}/manifest.json"
 
-    ctx2 = sage_protocol.Context(program=None, reserved_id="artifact-2", seed=7,
+    ctx2 = sage_protocol.Context(program=None, reserved_id=second, seed=7,
                                  _reserve=lambda *a: "", _call_tool=lambda *a: {})
     candidate = ExperimentArm(kind="candidate", index=1, payload={"value": 12.5},
-                              baseline_artifact_id="artifact-1")
+                              baseline_artifact_id=first)
     protocol.submit(ctx2, candidate)
 
     comparison = protocol.compare(
-        ctx, {"baseline:0": "artifact-1", "candidate:1": "artifact-2"},
+        ctx, {"baseline:0": first, "candidate:1": second},
         mode="arms", tolerances=None)
     assert comparison["deltas"]["candidate:1"] == pytest.approx(2.5)
+
+
+def test_verify_rejects_a_tampered_bundle(bundles):
+    """The domain re-derives checksums from disk, so editing an artifact
+    after the fact invalidates the evidence rather than going unnoticed."""
+    import json
+
+    import plugin_fixture
+    from apps.coordinator import sage_evidence, sage_protocol
+    from forge_domain.entities import new_id
+
+    protocol = sage_protocol.resolve("widget")
+    artifact_id = new_id()
+    ctx = sage_protocol.Context(program=None, reserved_id=artifact_id, seed=7,
+                                _reserve=lambda *a: "", _call_tool=lambda *a: {})
+    protocol.submit(ctx, ExperimentArm(kind="baseline", index=0,
+                                       payload={"value": 10.0}))
+    bundle = bundles / "experiments" / f"widget-{artifact_id}"
+    (bundle / "value.json").write_text(json.dumps({"value": 999.0}))
+
+    with pytest.raises(sage_evidence.EvidenceError, match="checksum mismatch"):
+        protocol.verify(artifact_id)
 
 
 def test_verify_rejects_an_unknown_artifact():

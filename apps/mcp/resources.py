@@ -51,7 +51,6 @@ def _plugin_reader(plugin_id: str, attr: str):
     platform's resource surface holds no domain code.  A missing plugin is
     an explicit resource error, not an import crash.
     """
-    from apps.coordinator.domain_store import DomainPluginRequired  # noqa: PLC0415
     import importlib  # noqa: PLC0415
 
     module = {"geometry": "forge_geometry.app.mcp_tools",
