@@ -387,10 +387,23 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
 * **P-5 Per-plugin Alembic version tables.** The deferred half of the
   persistence split (limitations P5): plugin migration branches with a
   stamp-bootstrapping migration for existing deployments.
-* **P-6 Scoring contract.** The warp scoring function left with the
-  geometry plugin in the cutover; what remains is the *core* half of D4 —
-  a score-vector storage contract and a way for the platform to apply
-  plugin-declared rules without interpreting them.
+* ~~**P-6 Scoring contract.**~~ **Closed 2026-07-30 as premature — not
+  built.** D4 split `forge_scoring` into a domain half (the warp scoring
+  function, which left with the geometry plugin) and a core half: a
+  score-vector storage contract plus a way for the platform to apply
+  plugin-declared rules without interpreting them. The core half has no
+  consumer. Geometry is the only domain that scores anything, it does so
+  entirely inside its own plugin, and nothing in the platform reads a score.
+  Designing the contract now would mean generalising from one example that
+  does not need it — and a storage contract is expensive to change once
+  something has written rows against it.
+
+  What holds the line in the meantime is principle 7 (no aggregate-only
+  scores): score vectors are stored in full, Pareto rather than a single
+  fitness number, and that is enforced where scoring actually happens.
+  Reopen this when a **second** domain wants to score, or when the platform
+  itself needs to rank across domains — the campaign engine (B-22) is the
+  likely trigger, and it is gated behind its own prerequisites anyway.
 * **P-7 Plugin installation from the UI ("Science as Code").** Point Forge
   at a plugin repository or upload an archive and have it ingest the
   domain, with no pre-boot configuration. Design and staging in

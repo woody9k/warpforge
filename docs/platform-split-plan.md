@@ -273,7 +273,7 @@ Format: current path → repo :: destination — reason / notes.
 | `packages/forge_validation/` | experiments | `plugins/geometry/forge_validation/` | Energy conditions, known-answer suites, cross-backend records. |
 | `packages/forge_verify/` | experiments | `plugins/geometry/forge_verify/` | Independent verification backend. Invariant: still never imports `forge_math`. |
 | `packages/forge_matter/` | experiments | `plugins/matter/forge_matter/` | Whole package is matter-domain. Its `forge_metrics.parser` import becomes an SDK import (D3) — no geometry dependency needed for parsing. |
-| `packages/forge_scoring/` | split | invariants → platform; scoring fn → `plugins/geometry/scoring.py` | **Decision D4.** Components/weights are warp-specific. |
+| `packages/forge_scoring/` | split → **moved whole** | scoring fn → `plugins/geometry/scoring.py`; the planned core "invariants" half was never built | **Decision D4**, revised: the core half (backlog P-6) had no consumer and was closed unbuilt on 2026-07-30. |
 | `packages/forge_fabric/` (all but selftests) | platform | unchanged | Domain-clean infra. |
 | `packages/forge_fabric/selftests.py` | split | contract + baseline → platform; geometry suites → geometry plugin | **Refactor-first.** Risk R4; fixes the F-14 generalization. |
 | `packages/forge_sage/` (all but static tool entries) | platform | unchanged | Already imports only `forge_domain`. |
