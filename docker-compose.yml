@@ -53,6 +53,14 @@ x-app: &app
     FORGE_SAGE_CLAIM_POLL_S:
     # Cross-backend independent verification (B-2).
     FORGE_CROSS_VERIFY:
+    # F-14: the coordinator mints a single-use enrollment token into
+    # FORGE_DATA_DIR so the local-agent service below can enrol over the
+    # ordinary agent API. The same volume already holds the fabric CA
+    # *private key*, so anything that can read the token could already mint
+    # certificates; it adds no exposure there. Enrollment still lands in
+    # pending_approval — a human approves what joins the fleet, this host
+    # included. Unset it and the stack simply has no local capacity.
+    FORGE_BOOTSTRAP_ENROLLMENT_TOKEN: ${FORGE_BOOTSTRAP_ENROLLMENT_TOKEN:-1}
   extra_hosts:
     - "host.docker.internal:host-gateway"
   volumes:
@@ -113,6 +121,45 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # The coordinator's own worker. It is an ordinary agent — same binary,
+  # same enrollment API, same self-test evidence as a host on the other side
+  # of the world — because the fabric design normalizes the coordinator host
+  # into the same model rather than special-casing it. It replaces
+  # register_local_host(), which self-enrolled a host nothing ever validated
+  # (F-14). Built from the same image as the API, so it has exactly the same
+  # plugins installed and can run the same domain jobs.
+  #
+  # On first boot it appears on Admin → Workers as pending_approval. Approve
+  # it once; after that its state and its self-test evidence persist.
+  local-agent:
+    <<: *app
+    command: >
+      python -m apps.agent.main
+      --coordinator http://api:8000
+      --name forge-local
+      --enroll-token-file /data/fabric/bootstrap-enrollment-token
+      --connect-retry-s 120
+      --state-dir /data/agent
+    volumes:
+      - experiments:/data/experiments
+      - forgedata:/data/fabric
+      # Identity and scratch. A volume, not a container layer: on a rebuild
+      # the agent must resume as the same enrolled host, not enrol again
+      # against a token that has already been consumed.
+      - agentstate:/data/agent
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 4g
+
   worker-symbolic:
     <<: *app
     command: celery -A apps.worker_symbolic worker -Q symbolic
@@ -149,3 +196,4 @@ volumes:
   pgdata:
   experiments:
   forgedata:
+  agentstate:

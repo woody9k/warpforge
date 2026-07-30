@@ -60,40 +60,74 @@ def job_payload():
 
 # ------------------------------------------------------------ vertical slice
 
-def test_fresh_stack_has_zero_schedulable_fabric_capacity(env):
-    """Confirmed live on 2026-07-26 (F-14, limitations #28): a coordinator
-    started with nothing but the compose default — no external agent
-    enrolled — can never schedule a Worker Fabric job. register_local_host()
-    self-registers the coordinator as a host, but nothing ever runs its
-    self-tests: apply_selftest_evidence is only reachable from the
-    remote-agent HTTP endpoint, and no process plays that role for the
-    coordinator's own host. It sits at `validating` forever.
+def test_a_fresh_stack_has_no_hosts_at_all(env):
+    """F-14, fixed: a coordinator with no agent enrolled has *no* fleet.
 
-    /api/v1/experiments is unaffected by this — it always dispatches through
-    the separate Celery queue regardless of Fabric fleet state — but
-    POST /api/v1/jobs (the Fabric-native submission path) has nowhere to
-    land. This locks the current, undesirable-but-real behavior in place so
-    a fix doesn't silently regress or silently never happen unnoticed.
+    It used to have one — itself, self-enrolled by ``register_local_host()``
+    with a self-issued certificate and stuck at ``validating`` forever,
+    because nothing ever ran its self-tests (confirmed live 2026-07-26).
+    A host that looks half-ready and never becomes ready is worse than no
+    host: it answers "why can't this stack run a job?" with a lie.
+
+    Now the coordinator mints a bootstrap enrollment token instead and a real
+    agent enrols the host over the ordinary API. Until that happens the fleet
+    is honestly empty. ``/api/v1/experiments`` is unaffected either way — it
+    always dispatches through the separate Celery queue.
     """
     client, _WorkerAgent, _tmp_path = env
 
-    local = client.get("/api/v1/workers").json()[0]
-    assert "coordinator_host" in local["tags"]
-    assert local["state"] == "validating"
+    assert client.get("/api/v1/workers").json() == []
 
     job = client.post("/api/v1/jobs", json={"experiment": job_payload()}).json()
     dispatched = client.post("/api/v1/scheduler/dispatch").json()
 
-    # Assert the substance, not the exact response shape: that this job was
-    # refused, and that *every* reason given is the local host being stuck at
-    # `validating`. Pinning the whole dict would also pin the default
-    # placement policy's `fallback:` entry and any future diagnostic field,
-    # breaking this test for reasons that have nothing to do with F-14.
+    # Refused, and refused for the honest reason: there is nobody to ask.
     [result] = [r for r in dispatched if r["job"] == job["id"]]
     assert result["scheduled"] is False
-    assert set(result["reasons"].values()) == {"host state validating"}
-    assert local["display_name"] in result["reasons"]
     assert client.get(f"/api/v1/jobs/{job['id']}").json()["status"] == "pending"
+
+
+def test_the_bootstrap_token_enrols_a_local_agent_end_to_end(env, monkeypatch):
+    """The replacement path, whole: the coordinator writes a single-use token
+    into its data directory, an agent that can read it enrols over the
+    ordinary API, a human approves, self-tests run, and a job lands.
+
+    Every step is one that every remote host takes. Nothing here is
+    coordinator-specific except who reads the token off the shared volume.
+    """
+    from pathlib import Path as _Path
+
+    client, WorkerAgent, tmp_path = env
+    from apps.coordinator import fabric_runtime
+
+    monkeypatch.setenv("FORGE_BOOTSTRAP_ENROLLMENT_TOKEN", "1")
+    path = fabric_runtime.ensure_bootstrap_enrollment_token()
+    assert path and _Path(path).is_file()
+    # idempotent: a restart must not mint a second token
+    assert fabric_runtime.ensure_bootstrap_enrollment_token() == path
+    token = _Path(path).read_text().strip()
+
+    agent = WorkerAgent(client, tmp_path / "local-agent", "forge-local")
+    worker_id = agent.enroll(token)
+    # a human still approves what joins the fleet — including this one
+    assert client.get("/api/v1/workers").json()[0]["state"] == "pending_approval"
+    client.post(f"/api/v1/workers/{worker_id}/approve", json={})
+    assert agent.fetch_certificate()
+    agent.push_inventory()
+    assert set(agent.run_selftests().values()) == {"ready"}
+
+    # With capacity present, create-time auto-dispatch places it immediately.
+    job = client.post("/api/v1/jobs", json={"experiment": job_payload()}).json()
+    assert job["status"] != "pending", job
+
+
+def test_the_bootstrap_token_is_opt_in(env, monkeypatch):
+    """No deployment starts handing out enrollment tokens because it
+    upgraded: the token exists only where an operator asked for it."""
+    from apps.coordinator import fabric_runtime
+
+    monkeypatch.delenv("FORGE_BOOTSTRAP_ENROLLMENT_TOKEN", raising=False)
+    assert fabric_runtime.ensure_bootstrap_enrollment_token() is None
 
 
 def test_create_job_stays_pending_without_ready_worker(env):
@@ -216,7 +250,8 @@ def test_no_eligible_worker_is_explicit(env):
     }).json()
     out = client.post("/api/v1/scheduler/dispatch").json()
     assert out[0]["scheduled"] is False
-    assert "validating" in json.dumps(out[0]["reasons"])  # local host not ready
+    # Refused because the fleet is empty — not because of a phantom host.
+    assert not out[0]["reasons"] or "no " in json.dumps(out[0]["reasons"])
 
 
 # ---------------------------------------------------------------- security

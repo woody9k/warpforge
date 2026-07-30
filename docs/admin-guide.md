@@ -83,12 +83,36 @@ They are independent, and both are live:
               └────────────────────────────┘
 ```
 
-### 1.3 The coordinator host is also a worker
+### 1.3 The coordinator host is also a worker — via a real agent
 
-On startup the API registers its own host as a `WorkerHost` tagged
-`coordinator_host` (idempotent; failure is logged, never fatal). It is not
-schedulable until its capability self-tests pass, exactly like a remote host.
-Set `FORGE_DISABLE_LOCAL_WORKER=1` to skip registration.
+The compose stack runs a `local-agent` service: an ordinary worker agent,
+the same binary a remote host runs, pointed at `http://api:8000`. It enrolls
+over the ordinary agent API, waits for **your approval**, runs its capability
+self-tests, and then heartbeats and takes leases like any other host. Because
+it is built from the same image as the API it has exactly the same plugins
+installed, so it can run the same domain jobs.
+
+It gets its enrollment token from a single-use file the coordinator writes
+into `FORGE_DATA_DIR` at startup when `FORGE_BOOTSTRAP_ENROLLMENT_TOKEN=1`
+(the compose default). That directory already holds the fabric CA *private
+key*, so anything that can read the token could already mint certificates —
+it adds no exposure there. Unset the variable and the stack has no local
+capacity, which is a legitimate choice for a coordinator you want to keep
+purely control-plane.
+
+**On first boot the host appears on Admin → Workers as `pending_approval`.
+Approve it once.** Until you do, the fleet is empty and
+`POST /api/v1/jobs` has nowhere to land — deliberately: a human approves what
+joins the fleet, this host included.
+
+Before 2026-07-30 the API self-registered its own host instead, with a
+self-issued certificate. Nothing ever ran that host's self-tests, so it sat
+at `validating` forever and the default stack had no schedulable capacity at
+all while appearing to have some (F-14). A real agent process is what the
+fabric design meant by "the coordinator host is normalized into the same
+model, not special-cased"; `FORGE_DISABLE_LOCAL_WORKER` is gone with the
+self-registration it disabled. An old deployment's leftover
+`coordinator_host` row is inert — delete it from Admin → Workers.
 
 ### 1.4 Deployment profiles
 
@@ -141,7 +165,7 @@ Every environment variable read by application code, gathered from the source
 | `METRICS_DIR` | `<repo>/metrics` | `apps/coordinator/runner.py` | the trusted metric library used **when executing** an experiment. Note the API's library listing (`GET /api/v1/metrics`) resolves `metrics/` relative to the installed package and ignores this variable — pointing it somewhere else makes listing and execution disagree, so leave it alone unless you know why you are moving it |
 | `FORGE_DATA_DIR` | `<repo>/.forge-data` | `fabric_runtime.py`, `sage_secrets.py` | the secret/state directory: fabric CA key, artifact-upload secret, SAGE provider master key, agent bundle cache, artifact staging. See §3 — losing it is the most expensive failure on this page |
 | `FORGE_EAGER` | unset | `apps/api/main.py` | `1` executes experiments synchronously in the API process (tests, no-broker dev). Anything else queues via Celery |
-| `FORGE_DISABLE_LOCAL_WORKER` | unset | `apps/api/main.py` | `1` skips registering the coordinator host as a `WorkerHost` |
+| `FORGE_BOOTSTRAP_ENROLLMENT_TOKEN` | unset (`1` in compose) | `apps/api/main.py` | `1` mints a single-use enrollment token into `FORGE_DATA_DIR/bootstrap-enrollment-token` so an agent sharing that directory can enrol itself (§1.3). Idempotent; the host still needs human approval |
 | `FORGE_SCRATCH` | `/tmp` | `fabric_runtime.py` | path whose free space is measured when the coordinator host reports its inventory |
 | `FORGE_CROSS_VERIFY` | unset (decided per metric by op count) | `apps/coordinator/runner.py` | forces the independent Cartan backend on (`1`/`true`/…) or off (`0`/`false`/empty) for **every** metric. Left unset, it runs only for metrics the coordinate pipeline also fully simplifies; warp metrics cost tens of seconds and stay opt-in |
 | `FORGE_SOURCE_COMMIT` | git rev of the checkout, else `unknown` | `apps/coordinator/provenance.py` | the commit stamped into every bundle. The Dockerfile sets it at build time from `--build-arg`; if you build without it, bundle provenance says `unknown` |
@@ -460,9 +484,9 @@ you lose is that host's inventory and event history — operational detail, not
 evidence. The number of attempts still referencing the removed host comes
 back as `attempts_retained`.
 
-The coordinator's own host can be deleted too, but it re-registers itself on
-the next API start (`register_local_host()` is idempotent), so it will
-reappear.
+The coordinator's own host can be deleted too. It no longer re-registers
+itself — but the compose `local-agent` will re-enrol on its next restart if
+its state volume is also gone, and will arrive `pending_approval` again.
 
 ### 5.3 The SAGE director's two human gates
 

@@ -31,6 +31,7 @@ from forge_fabric.resources import collect_inventory
 from forge_fabric.scheduler import NoEligibleWorker, schedule_job
 from forge_fabric.selftests import CAPABILITY_SUITES, verify_selftest_evidence
 from forge_fabric.statemachine import transition
+from forge_fabric.tokens import create_token
 
 log = logging.getLogger("forge.fabric")
 
@@ -93,53 +94,53 @@ def audit(host_id: str, category: str, event_type: str, payload: dict | None = N
         event_type=event_type, severity=severity, payload=payload or {}))
 
 
-# -------------------------------------------------------- local registration
+# ----------------------------------------------------- local-agent bootstrap
 
-def register_local_host() -> WorkerHost:
-    """Idempotently register the coordinator host as a WorkerHost with
-    control-plane reservations and self-issued identity."""
+BOOTSTRAP_TOKEN_FILE = "bootstrap-enrollment-token"
+BOOTSTRAP_TOKEN_TTL_S = 86_400
+
+
+def ensure_bootstrap_enrollment_token() -> str | None:
+    """Mint a single-use enrollment token for an agent that shares our data
+    directory, and return the path it was written to.
+
+    This replaces ``register_local_host()``, which self-enrolled the
+    coordinator as a WorkerHost with a self-issued certificate and left it at
+    ``validating`` **forever**: nothing ever ran its self-tests, because
+    ``apply_selftest_evidence`` is only reachable from the remote-agent HTTP
+    endpoint and no process played that role for it (F-14, confirmed live).
+    The design always said the coordinator host is "normalized into the same
+    model, not special-cased" (worker-fabric-design §8) — self-enrollment was
+    the special case, and a real agent process is the normalization.  Now a
+    genuine agent enrolls it, over the same API, with self-test evidence that
+    carries the same weight as any other host's.
+
+    The token is written into ``FORGE_DATA_DIR``, which already holds the CA
+    *private key*: anything that can read this file could already mint
+    certificates directly, so the token adds no exposure there.  It is
+    deliberately opt-in (``FORGE_BOOTSTRAP_ENROLLMENT_TOKEN=1``) so no
+    deployment starts handing out enrollment tokens because it upgraded.
+
+    Enrollment still lands in ``pending_approval``: a human approves what
+    joins the fleet, including this one.  A stack that has never had that
+    approval has no capacity, and now says so honestly instead of showing a
+    host that looks half-ready.
+    """
+    if os.environ.get("FORGE_BOOTSTRAP_ENROLLMENT_TOKEN") != "1":
+        return None
+    path = data_dir() / BOOTSTRAP_TOKEN_FILE
+    if path.exists():
+        return str(path)
+
     _ensure_plugin_suites()  # capability rows record their suite names
-    for payload in store.list_worker_hosts():
-        host = WorkerHost.model_validate(payload)
-        if "coordinator_host" in host.tags:
-            return host
-
-    inv = collect_inventory(scratch_path=os.environ.get("FORGE_SCRATCH", "/tmp"))
-    host = WorkerHost(
-        display_name=inv["hostname"] or "forge-local",
-        state=WorkerHostState.PENDING_APPROVAL,
-        architecture=inv["architecture"],
-        operating_system=inv["operating_system"],
-        agent_version=AGENT_VERSION,
-        tags=["local", "coordinator_host"],
-        roles=["worker", "coordinator"],
-        inventory=inv,
-        reservations=Reservations(control_plane_cpu_threads=4,
-                                  control_plane_memory_gb=8.0),
-    )
-    # self-enrollment: locally generated keypair + immediate approval
-    from forge_fabric.identity import generate_keypair
-    priv, pub = generate_keypair()
-    (data_dir() / f"agent-{host.id}.key").write_text(priv)
-    (data_dir() / f"agent-{host.id}.key").chmod(0o600)
-    host.public_key_pem = pub
-    host.state = transition(host.state, WorkerHostState.APPROVED)
-    cert = ca().issue_worker_certificate(host.id, pub)
-    host.certificate_pem = cert
-    host.cert_fingerprint = certificate_fingerprint(cert)
-    host.certificate_issued = True
-    host.approval_note = "auto-approved local coordinator host"
-    host.state = transition(host.state, WorkerHostState.VALIDATING)
-    store.save_worker_host(host)
-    for cap_name in native_capabilities():
-        store.save_capability(RuntimeCapability(
-            host_id=host.id, name=cap_name, state=CapabilityState.DETECTED,
-            runtime_profile_hash=NATIVE_PROFILE.hash,
-            self_test_suite=CAPABILITY_SUITES.get(cap_name, ""),
-        ))
-    audit(host.id, "enrollment", "local_host_registered",
-          {"tags": host.tags, "fingerprint": host.cert_fingerprint})
-    return host
+    plaintext, record = create_token(ttl_s=BOOTSTRAP_TOKEN_TTL_S)
+    store.save_enrollment_token(record)
+    path.write_text(plaintext)
+    path.chmod(0o600)
+    audit("admin", "enrollment", "bootstrap_token_created",
+          {"token_id": record.id, "ttl_s": BOOTSTRAP_TOKEN_TTL_S,
+           "path": str(path)})
+    return str(path)
 
 
 # ------------------------------------------------------------------- jobs

@@ -308,10 +308,59 @@ class WorkerAgent:
                 "status": result["status"], "problems": result.get("problems", [])}
 
 
+def _read_token_file(path: Path, wait_s: float) -> str:
+    """Read an enrollment token from a file, optionally waiting for it.
+
+    The compose local agent and its coordinator start together, and the
+    coordinator writes the bootstrap token during its own startup — so the
+    file legitimately does not exist yet for the first few seconds.
+    """
+    deadline = time.monotonic() + max(wait_s, 0.0)
+    while True:
+        if path.is_file():
+            token = path.read_text().strip()
+            if token:
+                return token
+        if time.monotonic() >= deadline:
+            raise AgentError(f"no enrollment token at {path}")
+        time.sleep(1.0)
+
+
+def _wait_for_coordinator(transport, wait_s: float) -> bool:
+    """Poll the coordinator's health endpoint until it answers.
+
+    Without this an agent started beside its coordinator dies on the first
+    connection refusal and, under a restart policy, thrashes.  The daemon
+    loop already tolerates a coordinator that goes away later; this is the
+    same tolerance at startup.
+    """
+    deadline = time.monotonic() + max(wait_s, 0.0)
+    while True:
+        try:
+            if transport.request("GET", "/api/v1/health").status_code < 500:
+                return True
+        except Exception:                      # not listening yet
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        log.info("waiting for the coordinator to answer…")
+        time.sleep(2.0)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--coordinator", required=True)
     ap.add_argument("--enroll-token")
+    ap.add_argument("--enroll-token-file",
+                    help="read the enrollment token from a file instead of the "
+                         "command line (how the compose local agent gets its "
+                         "bootstrap token off the shared data volume)")
+    ap.add_argument("--connect-retry-s", type=float, default=0.0,
+                    help="keep retrying a coordinator that is not answering "
+                         "yet, for this many seconds, before enrolling. 0 "
+                         "means fail immediately (the installer's behavior: a "
+                         "human is watching). Set it when the agent may start "
+                         "before its coordinator does.")
     ap.add_argument("--name", default=None)
     ap.add_argument("--state-dir", default="~/.forge-agent")
     ap.add_argument("--scratch-dir", default=None,
@@ -331,8 +380,20 @@ def main() -> int:
                         args.name or collect_inventory()["hostname"],
                         scratch_dir=Path(args.scratch_dir).expanduser()
                         if args.scratch_dir else None)
-    if args.enroll_token and not agent.worker_id:
-        agent.enroll(args.enroll_token)
+
+    token = args.enroll_token
+    if args.enroll_token_file and not token:
+        token = _read_token_file(Path(args.enroll_token_file),
+                                 args.connect_retry_s)
+
+    if args.connect_retry_s and not _wait_for_coordinator(
+            transport, args.connect_retry_s):
+        print(f"coordinator at {args.coordinator} did not answer within "
+              f"{args.connect_retry_s:.0f}s")
+        return 6
+
+    if token and not agent.worker_id:
+        agent.enroll(token)
         print(f"enrolled as {agent.worker_id}")
         print("→ approve this host in the Warp Forge UI (Workers view) or:")
         print(f"  curl -sX POST {args.coordinator}/api/v1/workers/{agent.worker_id}/approve"

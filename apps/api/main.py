@@ -189,18 +189,22 @@ async def _fabric_sweep_loop() -> None:
 
 @asynccontextmanager
 async def _lifespan(app):
-    """Register the coordinator host and start the fabric scheduling sweep.
+    """Mint the local agent's bootstrap token and start the fabric sweep.
 
-    Local-host registration is idempotent; failure is loud but must not
-    block the API.  The sweep task is skipped in eager/test mode so unit
-    tests stay deterministic (they call dispatch explicitly).
+    The coordinator no longer self-enrols as a WorkerHost (F-14): it mints a
+    single-use enrollment token into the shared data directory instead, and a
+    real agent process uses it to enroll the host over the ordinary API.
+    Opt-in, idempotent, and never fatal — an API that cannot write a
+    bootstrap token still serves.  The sweep task is skipped in eager/test
+    mode so unit tests stay deterministic (they call dispatch explicitly).
     """
-    if os.environ.get("FORGE_DISABLE_LOCAL_WORKER") != "1":
-        try:
-            from apps.coordinator.fabric_runtime import register_local_host
-            register_local_host()
-        except Exception:  # pragma: no cover
-            log.exception("local worker registration failed")
+    try:
+        from apps.coordinator.fabric_runtime import ensure_bootstrap_enrollment_token
+        path = ensure_bootstrap_enrollment_token()
+        if path:
+            log.info("bootstrap enrollment token available at %s", path)
+    except Exception:  # pragma: no cover
+        log.exception("bootstrap enrollment token could not be written")
 
     sweep_task = None
     eager = os.environ.get("FORGE_EAGER") == "1"

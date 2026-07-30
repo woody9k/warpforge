@@ -128,7 +128,10 @@ execution — used by tests and no-broker dev), `DATABASE_URL` (defaults to
 output), `FORGE_DATA_DIR` (fabric CA key + artifact secret + staging),
 `FORGE_PORT` (compose host port), `FORGE_BIND` (compose bind interface;
 defaults to `0.0.0.0` — the stack is reachable off-box with no auth unless
-set to `127.0.0.1`), `FORGE_DISABLE_LOCAL_WORKER=1`,
+set to `127.0.0.1`), `FORGE_BOOTSTRAP_ENROLLMENT_TOKEN=1` (mint a
+single-use enrollment token into `FORGE_DATA_DIR` so the compose
+`local-agent` service can enrol itself — the F-14 fix; the host still
+needs one human approval),
 `FORGE_PLUGINS_DISABLE=<id,…>` (disable installed plugins — e.g.
 `geometry,matter` runs the bare platform; routes 404, tools/suites/tables/UI
 sections withdraw cleanly),
