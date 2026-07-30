@@ -44,12 +44,12 @@ PACKAGE_RULES = {
 }
 
 #: Modules allowed to name a domain package, and only as a *string* resolved
-#: at runtime (importlib) — never a real import.  These are the seams where
-#: the platform reaches installed plugins: the domain-store accessor for the
-#: matter-path governed loop (limitations P2, retired by backlog P-4), the
-#: MCP resource surface, and the agent's suite/executor lookup (P-3).
+#: at runtime (importlib) — never a real import.  Two seams remain where the
+#: platform reaches installed plugins by name: the MCP resource surface, and
+#: the agent's suite/executor lookup (P-3).  The third, ``domain_store``, was
+#: deleted by P-4 — the governed loop and evidence verification now go
+#: through the plugin-supplied experiment protocol and name no domain at all.
 RUNTIME_RESOLUTION_ALLOWED = {
-    "apps/coordinator/domain_store.py",
     "apps/mcp/resources.py",
     "apps/agent/suites.py",
     "apps/agent/main.py",

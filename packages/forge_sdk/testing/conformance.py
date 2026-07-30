@@ -256,6 +256,41 @@ def _check_ui_modules(plugin: Any, reg: PluginRegistry) -> Iterator[CheckResult]
                       "; ".join(problems) or f"{len(modules)} module(s)")
 
 
+def _check_experiment_protocol(plugin: Any,
+                               reg: PluginRegistry) -> Iterator[CheckResult]:
+    """A domain that runs research programs must be drivable by the loop.
+
+    The two failures worth catching before a program does: a ``verify`` the
+    evidence layer cannot build a link from, and a ``required_tools`` entry
+    naming a tool nobody registered — which denies every plan at the policy
+    gate, long after a human approved it.
+    """
+    protocols = reg.experiment_protocols()
+    if not protocols:
+        return
+    known = {getattr(spec, "name", None) for _pid, spec, _h in reg.sage_tools()}
+    problems = []
+    for _pid, protocol in protocols:
+        domain = getattr(protocol, "domain", "<unnamed>")
+        if not (getattr(protocol, "artifact_type", "") or "").strip():
+            problems.append(f"{domain}: no artifact_type — evidence links "
+                            f"have no source type to re-verify by")
+        tools = getattr(protocol, "required_tools", ()) or ()
+        if isinstance(tools, str):
+            problems.append(f"{domain}: required_tools is a string; it must "
+                            f"be a tuple of tool names")
+            tools = ()
+        for tool in tools:
+            if tool not in known:
+                problems.append(
+                    f"{domain}: required_tools names {tool!r}, which this "
+                    f"plugin does not register")
+    yield CheckResult("experiment protocol well formed",
+                      FAIL if problems else PASS,
+                      "; ".join(problems)
+                      or f"domain {protocols[0][1].domain!r}")
+
+
 def _check_withdrawal(plugin: Any, reg: PluginRegistry) -> Iterator[CheckResult]:
     """Disabling a plugin must withdraw everything it contributed.
 
@@ -309,6 +344,7 @@ _CHECKS: tuple[Callable[[Any, PluginRegistry], Iterator[CheckResult]], ...] = (
     _check_persistence,
     _check_sage_packs,
     _check_ui_modules,
+    _check_experiment_protocol,
     _check_withdrawal,
 )
 

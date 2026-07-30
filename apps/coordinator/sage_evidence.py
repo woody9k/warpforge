@@ -2,11 +2,20 @@
 
 The trust rule (spec §9, acceptance plan §9): a model's summary of a result is
 never evidence.  Before an EvidenceLink can support a claim, the coordinator
-re-derives every fact the link asserts — the analysis exists and belongs to
+re-derives every fact the link asserts — the artifact exists and belongs to
 this program, its bundle manifest exists, every artifact checksum in the
-manifest re-verifies against the bytes on disk, and the analysis is not
+manifest re-verifies against the bytes on disk, and the artifact is not
 quarantined/failed.  This mirrors ``fabric_runtime.verify_completed_attempt``:
 worker/model output is evidence to be checked, never a verdict.
+
+*What* makes an artifact valid is the domain's to say, and this module used to
+say it for two of them: it held matter's and geometry's verifiers and a
+``_SOURCES`` table naming their bundle layouts, so a claim in any other domain
+could not be built at all.  Now the domain's ``ExperimentProtocol.verify``
+does that part — running coordinator-side, so the submitter still never
+certifies its own output — and this module supplies the machinery every domain
+needs: bundle re-verification, ownership proof from the idempotency ledger,
+and link construction.
 """
 
 from __future__ import annotations
@@ -16,35 +25,36 @@ import re
 from pathlib import Path
 
 from apps.coordinator import store
-from apps.coordinator.domain_store import geometry_store, matter_store
 from apps.coordinator.provenance import file_checksum
 from apps.coordinator.bundles import experiments_dir
 from forge_sage import EvidenceLink, EvidenceRelationship, ResearchProgram
 
 _SAFE_ID = re.compile(r"^[a-f0-9]{32}$")
 
+#: Ledger keys for an arm's artifact all have this shape (see
+#: ``sage_protocol.arm_key``), which is what makes ownership provable in
+#: either direction without knowing the domain.
+_PLAN_ARM_KEY = re.compile(r"^plan:([^:]+):analysis:(.+)$")
+
 
 class EvidenceError(RuntimeError):
     """An evidence assertion failed re-verification.  Always fatal to a claim."""
 
 
-def _resolve_bundle(dir_name: str, entity_id: str, kind: str) -> Path:
+def bundle_dir(bundle_name: str, entity_id: str) -> Path:
+    """Resolve ``<experiments>/<bundle_name>``, refusing to escape the root.
+
+    ``entity_id`` is validated as an opaque 32-hex id (every Forge entity id)
+    and appears in errors; a domain may prefix the directory name, as matter
+    does with ``matter-<id>``.
+    """
     if not _SAFE_ID.fullmatch(entity_id):
-        raise EvidenceError(f"invalid {kind} id {entity_id!r}")
+        raise EvidenceError(f"invalid artifact id {entity_id!r}")
     root = experiments_dir().resolve()
-    bundle = (root / dir_name).resolve()
+    bundle = (root / bundle_name).resolve()
     if not bundle.is_relative_to(root):
-        raise EvidenceError(f"invalid {kind} id {entity_id!r}")
+        raise EvidenceError(f"invalid bundle name {bundle_name!r}")
     return bundle
-
-
-def _bundle_dir(analysis_id: str) -> Path:
-    return _resolve_bundle(f"matter-{analysis_id}", analysis_id, "analysis")
-
-
-def _experiment_bundle_dir(experiment_id: str) -> Path:
-    """Geometry bundles are written to ``<experiments>/<experiment_id>``."""
-    return _resolve_bundle(experiment_id, experiment_id, "experiment")
 
 
 def _verify_checksums(bundle: Path, manifest: dict, label: str) -> None:
@@ -65,182 +75,139 @@ def _verify_checksums(bundle: Path, manifest: dict, label: str) -> None:
                 f"manifest {expected[:12]}… vs disk {actual[:12]}…")
 
 
-def verify_bundle(analysis_id: str) -> dict:
-    """Re-verify a matter-analysis bundle; return its manifest.
+def verify_bundle(bundle_name: str, entity_id: str, *, label: str = "") -> dict:
+    """Re-verify a provenance bundle on disk; return what a link needs.
 
-    Checks: manifest exists, it describes this analysis, and **every**
-    artifact checksum recorded in it matches the bytes on disk.
+    Reads the manifest *from disk* (never from what a submitting agent
+    reported) and re-derives every artifact checksum it records.  Returns the
+    ``manifest``, its own checksum, and the bundle-relative ``artifact_path``
+    — the three fields ``build_verified_link`` requires of a protocol's
+    ``verify``.
+
+    Domains call this from their ``ExperimentProtocol.verify`` and add
+    whatever else "valid" means to them (status, gates, quality).
     """
-
-    bundle = _bundle_dir(analysis_id)
+    label = label or f"artifact {entity_id!r}"
+    bundle = bundle_dir(bundle_name, entity_id)
     manifest_path = bundle / "manifest.json"
     if not manifest_path.is_file():
-        raise EvidenceError(f"no manifest for analysis {analysis_id!r}")
+        raise EvidenceError(f"no manifest for {label}")
     manifest = json.loads(manifest_path.read_text())
-    if manifest.get("analysis_id") != analysis_id:
-        raise EvidenceError(
-            f"manifest analysis_id {manifest.get('analysis_id')!r} does not "
-            f"match {analysis_id!r}")
-    _verify_checksums(bundle, manifest, f"analysis {analysis_id!r}")
-    return manifest
+    _verify_checksums(bundle, manifest, label)
+    return {"manifest": manifest,
+            "manifest_checksum": file_checksum(manifest_path),
+            "artifact_path": f"{bundle_name}/manifest.json"}
 
 
-def verify_geometry_bundle(experiment_id: str) -> dict:
-    """Re-verify a geometry-experiment bundle; return its manifest.
+def assert_owned(program: ResearchProgram, artifact_id: str, *,
+                 plan_id: str, arm: str) -> None:
+    """The artifact must be the one this program's plan submitted.
 
-    The geometry twin of :func:`verify_bundle`: the manifest must exist, name
-    this experiment, and every artifact checksum it records must re-derive from
-    the bytes on disk.  The manifest is *re-read from disk*, so nothing a
-    submitting agent reported about its own run is taken on trust.
+    Proven by the idempotency ledger written at submission time, never by
+    anything a model said.  Domains call this from ``verify`` — passing
+    through the ``program``, ``plan_id`` and ``arm`` they were handed — so
+    that a valid-looking bundle from elsewhere cannot be linked as evidence.
     """
-
-    bundle = _experiment_bundle_dir(experiment_id)
-    manifest_path = bundle / "manifest.json"
-    if not manifest_path.is_file():
-        raise EvidenceError(f"no manifest for experiment {experiment_id!r}")
-    manifest = json.loads(manifest_path.read_text())
-    if manifest.get("experiment", {}).get("id") != experiment_id:
-        raise EvidenceError(
-            f"manifest experiment id {manifest.get('experiment', {}).get('id')!r} "
-            f"does not match {experiment_id!r}")
-    _verify_checksums(bundle, manifest, f"experiment {experiment_id!r}")
-    return manifest
-
-
-def verify_matter_analysis(program: ResearchProgram, analysis_id: str,
-                           *, plan_id: str, step: str) -> dict:
-    """Full verification of one submitted analysis for claim purposes.
-
-    Beyond the bundle checks, requires: the persisted analysis record exists,
-    its funnel status is ``completed`` (no failed/rejected gates), and the
-    analysis is the one *this program's plan* submitted — ownership is proven
-    by the idempotency ledger written at submission time, not by anything the
-    model said.
-    """
-
-    record = matter_store().load_matter_analysis(analysis_id)
-    if record is None:
-        raise EvidenceError(f"analysis {analysis_id!r} does not exist")
-    if record.get("status") != "completed":
-        raise EvidenceError(
-            f"analysis {analysis_id!r} status {record.get('status')!r} is not "
-            f"'completed' — failed or gate-rejected results cannot support claims")
-
-    owner = store.idempotent_object_id(program.id, f"plan:{plan_id}:analysis:{step}")
-    if owner != analysis_id:
-        raise EvidenceError(
-            f"analysis {analysis_id!r} was not submitted by plan {plan_id!r} "
-            f"of program {program.id!r} (ownership check failed)")
-
-    manifest = verify_bundle(analysis_id)
-    return {"record": record, "manifest": manifest,
-            "manifest_checksum": file_checksum(_bundle_dir(analysis_id) / "manifest.json")}
-
-
-def verify_geometry_experiment(program: ResearchProgram, experiment_id: str,
-                               *, plan_id: str, step: str) -> dict:
-    """Full verification of one submitted geometry experiment, for claims.
-
-    The geometry twin of :func:`verify_matter_analysis`, and deliberately the
-    same shape: the persisted experiment must exist, must have finished
-    ``completed`` (a failed pipeline cannot support a claim), must be the one
-    *this program's plan* submitted — proven by the idempotency ledger written
-    at submission time, never by model output — and its bundle must re-verify
-    byte for byte.
-    """
-
-    record = geometry_store().load_experiment(experiment_id)
-    if record is None:
-        raise EvidenceError(f"experiment {experiment_id!r} does not exist")
-    status = record.status.value if hasattr(record.status, "value") else record.status
-    if status != "completed":
-        raise EvidenceError(
-            f"experiment {experiment_id!r} status {status!r} is not 'completed' "
-            f"— failed runs cannot support claims")
-
     owner = store.idempotent_object_id(program.id,
-                                       f"plan:{plan_id}:experiment:{step}")
-    if owner != experiment_id:
+                                       f"plan:{plan_id}:analysis:{arm}")
+    if owner != artifact_id:
         raise EvidenceError(
-            f"experiment {experiment_id!r} was not submitted by plan {plan_id!r} "
+            f"artifact {artifact_id!r} was not submitted by plan {plan_id!r} "
             f"of program {program.id!r} (ownership check failed)")
 
-    manifest = verify_geometry_bundle(experiment_id)
-    return {"record": record.model_dump(mode="json"), "manifest": manifest,
-            "manifest_checksum": file_checksum(
-                _experiment_bundle_dir(experiment_id) / "manifest.json")}
 
+def _verified_fields(verified: object, source_id: str) -> tuple[str, str]:
+    """The two fields a protocol's ``verify`` owes the evidence layer.
 
-#: source_type -> (verifier, bundle-relative manifest path builder).  Adding a
-#: source means adding a verifier here; there is no generic "trust it" branch.
-_SOURCES = {
-    "matter_analysis": (verify_matter_analysis,
-                        lambda i: f"matter-{i}/manifest.json"),
-    "experiment": (verify_geometry_experiment, lambda i: f"{i}/manifest.json"),
-}
+    Missing either is a contract failure, not a default: a link whose checksum
+    the platform invented would be evidence of nothing.
+    """
+    if not isinstance(verified, dict):
+        raise EvidenceError(
+            f"protocol verify() for {source_id!r} returned "
+            f"{type(verified).__name__}, not a mapping")
+    try:
+        return str(verified["manifest_checksum"]), str(verified["artifact_path"])
+    except KeyError as exc:
+        raise EvidenceError(
+            f"protocol verify() for {source_id!r} returned no {exc.args[0]!r}; "
+            f"a claim cannot rest on an artifact the domain will not "
+            f"checksum (see forge_sdk.protocols)") from exc
 
 
 def build_verified_link(program: ResearchProgram, claim_id: str,
                         source_id: str, relationship: EvidenceRelationship,
-                        *, plan_id: str, step: str,
-                        source_type: str = "matter_analysis") -> EvidenceLink:
-    """Construct an EvidenceLink whose every field has just been re-verified."""
+                        *, protocol, plan_id: str, step: str) -> EvidenceLink:
+    """Construct an EvidenceLink whose every field has just been re-verified.
 
-    try:
-        verifier, manifest_path = _SOURCES[source_type]
-    except KeyError as exc:
-        raise EvidenceError(f"unknown evidence source type {source_type!r}") from exc
-    verified = verifier(program, source_id, plan_id=plan_id, step=step)
+    The domain re-derives the artifact's evidence here, coordinator-side; the
+    platform records what came back and nothing it was told.
+    """
+    verified = protocol.verify(source_id, program=program, plan_id=plan_id,
+                               arm=step)
+    checksum, artifact_path = _verified_fields(verified, source_id)
     return EvidenceLink(
         program_id=program.id,
         claim_id=claim_id,
-        source_type=source_type,
+        source_type=protocol.artifact_type,
         source_id=source_id,
-        artifact_path=manifest_path(source_id),
-        artifact_checksum=verified["manifest_checksum"],
+        artifact_path=artifact_path,
+        artifact_checksum=checksum,
         relationship=relationship,
     )
+
+
+def _protocol_for_link(link: EvidenceLink):
+    from apps.plugins.registry import get_registry
+
+    for _plugin_id, protocol in get_registry().experiment_protocols():
+        if protocol.artifact_type == link.source_type:
+            return protocol
+    raise EvidenceError(
+        f"no installed plugin verifies evidence of type {link.source_type!r}; "
+        f"the domain that produced this claim is not installed (see "
+        f"/api/v1/plugins)")
 
 
 def verify_evidence_link(program: ResearchProgram, link: EvidenceLink) -> None:
     """Re-verify a persisted link from scratch (used before any promotion).
 
-    Never trusts the stored fields: ownership, existence, status, and the
-    manifest checksum are all re-derived and compared.  Ownership is re-proven
-    from the ledger — the analysis must be one this program's own plan
-    submission registered, so a link cannot smuggle foreign work in through a
-    valid-looking bundle.
+    Never trusts the stored fields.  Ownership is re-proven *in reverse* —
+    from the artifact back to a plan key of this program — so a link cannot
+    smuggle foreign work in through a valid-looking bundle; then the domain
+    re-verifies the artifact under that plan and step, and the checksum it
+    returns must still equal the one stored when the link was made.
     """
-
     if link.program_id != program.id:
         raise EvidenceError("evidence link belongs to a different program")
-    if link.source_type not in _SOURCES:
-        raise EvidenceError(f"unknown evidence source type {link.source_type!r}")
-    geometry = link.source_type == "experiment"
-    marker = ":experiment:" if geometry else ":analysis:"
-    keys = store.ledger_keys_for_object(program.id, link.source_id)
-    if not any(k.startswith("plan:") and marker in k for k in keys):
+    protocol = _protocol_for_link(link)
+
+    owning = [m for m in (_PLAN_ARM_KEY.match(k) for k in
+                          store.ledger_keys_for_object(program.id, link.source_id))
+              if m]
+    if not owning:
         raise EvidenceError(
             f"{link.source_type} {link.source_id!r} was not submitted by any "
             f"plan of program {program.id!r} (ownership check failed)")
-    if geometry:
-        record = geometry_store().load_experiment(link.source_id)
-        status = None if record is None else (
-            record.status.value if hasattr(record.status, "value") else record.status)
-        if status != "completed":
+
+    # An artifact is submitted under exactly one plan+step; if several keys
+    # somehow point at it, any one of them proving out is enough — but the
+    # checksum must match for the one that does.
+    errors = []
+    for match in owning:
+        try:
+            verified = protocol.verify(link.source_id, program=program,
+                                       plan_id=match.group(1),
+                                       arm=match.group(2))
+        except Exception as exc:                    # domain rejection
+            errors.append(str(exc))
+            continue
+        checksum, _path = _verified_fields(verified, link.source_id)
+        if link.artifact_checksum != checksum:
             raise EvidenceError(
-                f"experiment {link.source_id!r} is missing or not 'completed'")
-        bundle = _experiment_bundle_dir(link.source_id)
-        verify_geometry_bundle(link.source_id)
-    else:
-        record = matter_store().load_matter_analysis(link.source_id)
-        if record is None or record.get("status") != "completed":
-            raise EvidenceError(
-                f"analysis {link.source_id!r} is missing or not 'completed'")
-        bundle = _bundle_dir(link.source_id)
-        verify_bundle(link.source_id)
-    actual = file_checksum(bundle / "manifest.json")
-    if link.artifact_checksum != actual:
-        raise EvidenceError(
-            f"stored evidence checksum no longer matches manifest for "
-            f"{link.source_id!r} — evidence has changed since linking")
+                f"stored evidence checksum no longer matches the artifact for "
+                f"{link.source_id!r} — evidence has changed since linking")
+        return
+    raise EvidenceError(
+        f"{link.source_type} {link.source_id!r} failed re-verification: "
+        + "; ".join(errors))

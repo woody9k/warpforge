@@ -113,17 +113,42 @@ PACK = SagePack(
 _ARTIFACTS: dict[str, dict] = {}
 
 
+def _widget_bundle(artifact_id: str, record: dict) -> None:
+    """Write a provenance bundle, the way a real domain does.
+
+    Small, but a real one: a data file, a manifest recording its checksum,
+    and nothing the platform has to take on trust.  It is what makes the
+    evidence path in the platform's own loop test exercise re-verification
+    rather than a stub.
+    """
+    import json
+
+    from apps.coordinator.bundles import experiments_dir
+    from apps.coordinator.provenance import file_checksum
+
+    bundle = experiments_dir() / f"widget-{artifact_id}"
+    bundle.mkdir(parents=True, exist_ok=True)
+    data = bundle / "value.json"
+    data.write_text(json.dumps(record, sort_keys=True))
+    (bundle / "manifest.json").write_text(json.dumps({
+        "widget_id": artifact_id,
+        "artifact_checksums": {"value.json": file_checksum(data)},
+    }, sort_keys=True))
+
+
 def _widget_submit(ctx, arm, repeat_of=None):
     """Produce one arm's artifact under the id the platform reserved."""
     value = float(arm.payload.get("value", arm.index))
     if repeat_of is not None:
         # A rerun: same inputs, so the same value (a deterministic domain).
         value = _ARTIFACTS[repeat_of]["value"]
-    _ARTIFACTS[ctx.reserved_id] = {
+    record = {
         "id": ctx.reserved_id, "arm": arm.kind, "index": arm.index,
         "value": value, "seed": ctx.seed,
         "derived_from": arm.baseline_artifact_id,
     }
+    _ARTIFACTS[ctx.reserved_id] = record
+    _widget_bundle(ctx.reserved_id, record)
     return ctx.reserved_id
 
 
@@ -131,12 +156,25 @@ def _widget_exists(artifact_id):
     return artifact_id in _ARTIFACTS
 
 
-def _widget_verify(artifact_id, **_kw):
+def _widget_verify(artifact_id, *, program=None, plan_id="", arm="", **_kw):
+    """Re-derive this artifact's evidence, coordinator-side.
+
+    The shape every domain's verify has: prove the platform's plan submitted
+    it, decide in the domain's own terms whether it is valid, and re-verify
+    the bundle on disk.
+    """
+    from apps.coordinator import sage_evidence
+
     record = _ARTIFACTS.get(artifact_id)
     if record is None:
         raise ValueError(f"no widget artifact {artifact_id!r}")
+    if program is not None:
+        sage_evidence.assert_owned(program, artifact_id, plan_id=plan_id,
+                                   arm=arm)
+    verified = sage_evidence.verify_bundle(f"widget-{artifact_id}", artifact_id,
+                                           label=f"widget {artifact_id!r}")
     return {"artifact": artifact_id, "verified": True,
-            "value": record["value"]}
+            "value": record["value"], **verified}
 
 
 def _widget_compare(ctx, artifacts, mode="arms", tolerances=None):

@@ -23,11 +23,20 @@ Four operations, deliberately:
 ``exists(artifact_id) -> bool``
     Cheap poll for the wait state.  Never re-derives anything.
 
-``verify(artifact_id) -> dict``
+``verify(artifact_id, *, program, plan_id, arm) -> dict``
     Re-derive the artifact's evidence coordinator-side (checksums, status,
     ownership) and return what was verified.  Raise to reject it.  This is
     the platform's "worker results are evidence, not verdict" rule expressed
     per domain: the submitter never certifies its own output.
+
+    The returned mapping **must** carry ``manifest_checksum`` and
+    ``artifact_path`` — the two fields every evidence link stores, and the
+    two the platform refuses to invent on a domain's behalf.  Anything else
+    in it is the domain's own and is passed through untouched.
+    ``apps.coordinator.sage_evidence`` supplies both from a provenance
+    bundle (``verify_bundle``) and proves plan ownership from the
+    idempotency ledger (``assert_owned``); a domain adds whatever else
+    "valid" means to it — funnel status, gates, quality.
 
 ``claims_undomained_plan(steps)`` *(optional, compat)*
     Recognise a pre-P-4 plan as this domain's own, so stored plans keep
@@ -103,8 +112,10 @@ class ExperimentProtocol:
     #: Plugin id this protocol belongs to; plans name it to select a domain.
     domain: str
     #: Object type recorded in the idempotency ledger for an arm's artifact
-    #: (e.g. "matter_analysis").  Appears in crash-recovery records, so it
-    #: should stay stable across versions.
+    #: (e.g. "matter_analysis"), and the ``source_type`` of every evidence
+    #: link built from one — which is how a stored claim finds the protocol
+    #: that can re-verify it.  Appears in crash-recovery records and in
+    #: persisted evidence, so it must stay stable across versions.
     artifact_type: str
     submit: Callable[..., str]
     exists: Callable[[str], bool]
@@ -120,6 +131,16 @@ class ExperimentProtocol:
     #:
     #: Delete this when no stored plan predates P-4.
     claims_undomained_plan: Callable[[list], bool] | None = None
+    #: The SAGE tools ``submit`` will invoke, as the designer role.  The
+    #: platform authorizes each one *before* a human is asked to approve the
+    #: plan, so a program whose policy forbids the work is refused up front
+    #: instead of failing mid-execution — and the risk classes of these tools
+    #: are what decide whether the plan needs approval at all.
+    #:
+    #: Not the enforcement point: every call is authorized again at call
+    #: time, which is the check a plugin cannot widen.  A protocol that
+    #: writes its artifacts directly (no tools) lists none.
+    required_tools: tuple[str, ...] = ()
     #: Optional: pre-validate one arm against the program's policy at design
     #: time, raising to reject the plan before anything runs.
     #:
