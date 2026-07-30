@@ -157,10 +157,17 @@ def _widget_compare(ctx, artifacts, mode="arms", tolerances=None):
     return out
 
 
+def _widget_validate_arm(program, arm):
+    """Design-time policy check, in the domain's own vocabulary."""
+    value = arm.payload.get("value")
+    if value is not None and float(value) > 100:
+        raise ValueError(f"widget value {value} exceeds the safe maximum 100")
+
+
 PROTOCOL = ExperimentProtocol(
     domain=PLUGIN_ID, artifact_type="widget_artifact",
     submit=_widget_submit, exists=_widget_exists, verify=_widget_verify,
-    compare=_widget_compare,
+    compare=_widget_compare, validate_arm=_widget_validate_arm,
     description="Record a number per arm and compare the numbers.")
 
 

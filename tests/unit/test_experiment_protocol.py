@@ -245,3 +245,69 @@ def test_the_platform_never_reads_inside_a_payload():
     ])
     arms = sage_protocol.arms_from_plan(plan)
     assert arms[0].payload["anything"] == {"nested": [1, 2, 3]}
+
+
+# --------------------------------------------------- design-time validation
+
+def _designer_output(steps):
+    from forge_sage.schemas import DesignerOutput
+
+    return DesignerOutput(
+        rationale="probe", steps=steps, baselines=["baseline"],
+        comparison_strategy="values", validations=["ran"],
+        estimated_cpu_core_hours=0.0)
+
+
+def _materialize(program, steps):
+    from apps.coordinator.sage_runtime import _materialize_plan
+    from forge_sage import Hypothesis
+
+    hyp = Hypothesis(program_id=program.id, statement="s", rationale="r",
+                     confidence=0.5)
+    return _materialize_plan(program, hyp, _designer_output(steps))
+
+
+@pytest.fixture()
+def program(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/plan.db")
+    from apps.coordinator import store
+    from forge_sage import AutonomyLevel, AutonomyPolicy, ResearchProgram
+
+    prog = ResearchProgram(name="p", objective="o",
+                           policy=AutonomyPolicy(level=AutonomyLevel.L1_APPROVED_PLAN))
+    store.save_program(prog)
+    return prog
+
+
+def test_the_domain_rejects_an_arm_its_policy_forbids(program):
+    """Design-time validation is delegated: the platform does not know what
+    a widget value means, the domain does."""
+    from apps.coordinator.sage_tools import ToolExecutionError
+
+    with pytest.raises(ToolExecutionError, match="exceeds the safe maximum"):
+        _materialize(program, [
+            {"kind": "baseline", "domain": "widget", "payload": {"value": 1}},
+            {"kind": "candidate", "domain": "widget", "payload": {"value": 999}},
+        ])
+
+
+def test_a_valid_plan_of_three_arms_materializes(program):
+    plan = _materialize(program, [
+        {"kind": "baseline", "domain": "widget", "payload": {"value": 1}},
+        {"kind": "candidate", "domain": "widget", "payload": {"value": 2}},
+        {"kind": "candidate", "domain": "widget", "payload": {"value": 3}},
+    ])
+    assert [s["kind"] for s in plan.experiment_specs] == [
+        "baseline", "candidate", "candidate"]
+
+
+def test_a_plan_for_an_uninstalled_domain_is_refused_at_design_time(program):
+    """Better here than at execution: the human gate should never be asked to
+    approve a plan nothing can run."""
+    from apps.coordinator.sage_tools import ToolExecutionError
+
+    with pytest.raises(ToolExecutionError, match="no experiment protocol"):
+        _materialize(program, [
+            {"kind": "baseline", "domain": "astronomy", "payload": {}},
+            {"kind": "candidate", "domain": "astronomy", "payload": {}},
+        ])
