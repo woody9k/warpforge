@@ -515,11 +515,30 @@ P4. ~~Plugin UI section markup lives in `index.html`.~~ **Closed
 inject their own markup; `index.html` carries no plugin script tags and no
 plugin elements.
 
-P5. **The Alembic history is deliberately unified.** Model classes and
-metadata are plugin-owned, but all tables share one migration chain and one
-`alembic_version`. Splitting version tables requires a stamp-bootstrapping
-migration and lands with Phase 3 (platform-split plan §6 step 8 records the
-deviation and rationale).
+P5. ~~**The Alembic history is deliberately unified.**~~ **Resolved
+2026-07-30 (P-5).** A plugin that persists anything ships its own migration
+branch with its own version table (`registry.add_migrations`), and
+`python -m apps.coordinator.migrate` runs core first, then each installed
+plugin's branch. Upgrading Forge never runs a plugin's migrations; upgrading
+a plugin never touches core schema.
+
+This was a live bug, not a tidiness item: a plugin whose tables were in no
+migration had **no schema at all** on a server database. Confirmed against a
+real PostgreSQL as `relation "pendulum_runs" does not exist` — invisible on
+SQLite, where `create_all` runs.
+
+What is still true, and is history rather than debt: the platform's chain
+still creates geometry's and matter's tables, because those domains lived
+here when those revisions were written and **migration history is
+append-only** — rewriting them would strand every deployment that has run
+them. `tests/unit/test_plugin_schema.py` grandfathers exactly those seven
+tables by name and fails on any new one.
+
+Fixing this exposed a second packaging fault of the family that has now bitten
+four times (SAGE prompts, the SPA, plugin subpackages, and this): the platform
+wheel shipped **no core migrations at all**, because `migrations/` sat at the
+repo root where package data cannot reach it. It lives under `apps/` now, like
+the prompts, and an installed platform can migrate its own database.
 
 P6. **`apps/mcp/resources.py` still reads geometry records directly**
 (via `apps.api.geometry` handlers and the bundle-manifest compat shim). The

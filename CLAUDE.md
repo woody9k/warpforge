@@ -116,8 +116,11 @@ scripts/forge-clean.sh         # stop and DESTROY all three volumes (prompts)
 scripts/forge-status.sh        # containers + health + volume locations
 # NOTE: if host port 8000 is taken, use:  FORGE_PORT=8100 scripts/forge-up.sh
 
-# database migrations (Alembic; DATABASE_URL selects backend)
-DATABASE_URL=sqlite:///./dev.db PYTHONPATH=. .venv/bin/alembic upgrade head
+# database migrations. Core AND every installed plugin's branch (P-5):
+# plain `alembic upgrade head` runs the platform's chain only, so a plugin's
+# tables would be missing on any server database.
+DATABASE_URL=sqlite:///./dev.db PYTHONPATH=. .venv/bin/python -m apps.coordinator.migrate
+DATABASE_URL=sqlite:///./dev.db PYTHONPATH=. .venv/bin/python -m apps.coordinator.migrate --list
 # after changing a SQLAlchemy model in apps/coordinator/store.py:
 DATABASE_URL=sqlite:///./gen.db PYTHONPATH=. .venv/bin/alembic revision --autogenerate -m "msg"
 ```
@@ -375,6 +378,13 @@ plugin's docs inherit them.
   no mount, no error, an API that answers perfectly, and a browser that
   gets a 404. Found by driving the *installed* platform in a browser, not
   by any test.
+- **The migration chain is package data too.** `migrations/` sat at the repo
+  root, so the platform wheel shipped none of it and an installed platform
+  could not migrate its own database — the Docker image only worked because
+  the Dockerfile `COPY`d the directory. It lives under `apps/migrations/`
+  now. A plugin's own branch (backlog P-5) is package data of *that* plugin
+  for the same reason; declare `migrations/*.py`, `migrations/*.mako` and
+  `migrations/versions/*.py` or the wheel ships a plugin with no schema.
 - **Anything a plugin needs at runtime must be package data, not a
   repo-root directory.** The SAGE prompts were read from the repo root, so
   an installed platform could not run its own governed loop until they

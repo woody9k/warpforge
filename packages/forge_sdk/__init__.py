@@ -9,6 +9,7 @@ from forge_sdk.instruments import SelftestSuite, environment_fingerprint
 from forge_sdk.manifest import CapabilityDecl, PluginManifest
 from forge_sdk.pipelines import QueueTaskType
 from forge_sdk.protocols import ExperimentArm, ExperimentProtocol
+from forge_sdk.registry import PluginMigrations  # noqa: F401
 from forge_sdk.worker import (
     JobResult,
     WorkerContribution,
@@ -30,6 +31,7 @@ __all__ = [
     "ExperimentArm",
     "ExperimentProtocol",
     "JobResult",
+    "PluginMigrations",
     "WorkerContribution",
     "discover_worker_contributions",
     "ForgePlugin",

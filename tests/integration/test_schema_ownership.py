@@ -82,14 +82,29 @@ def fresh_store(monkeypatch):
     The module memoises its engine in a global, so every test needs its own
     import — same pattern as the other store suites.
     """
+    loaded = []
+
     def _load(url: str):
         monkeypatch.setenv("DATABASE_URL", url)
         for mod in [m for m in list(sys.modules) if m.startswith("apps.")]:
             del sys.modules[mod]
         from apps.coordinator import store as store_mod
+        loaded.append(store_mod)
         return store_mod
 
-    return _load
+    yield _load
+
+    # Dispose and purge: the scratch database is dropped WITH (FORCE) right
+    # after this, and a memoised engine pointing at a database that no longer
+    # exists is inherited by whatever test imports the store next — which
+    # fails far from here, in a module that never touched PostgreSQL.
+    for store_mod in loaded:
+        try:
+            store_mod.engine().dispose()
+        except Exception:                      # never mask the real failure
+            pass
+    for mod in [m for m in list(sys.modules) if m.startswith("apps.")]:
+        del sys.modules[mod]
 
 
 def _alembic(url: str, revision: str) -> None:
@@ -98,9 +113,9 @@ def _alembic(url: str, revision: str) -> None:
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "apps" / "migrations"))
     cfg.set_main_option("sqlalchemy.url", url)
-    # migrations/env.py prefers DATABASE_URL over the ini when it is set, and
+    # apps/migrations/env.py prefers DATABASE_URL over the ini when it is set, and
     # the fixtures set it — keep the two in agreement.
     previous = os.environ.get("DATABASE_URL")
     os.environ["DATABASE_URL"] = url
@@ -119,7 +134,7 @@ def _head_revision() -> str:
     from alembic.script import ScriptDirectory
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "apps" / "migrations"))
     return ScriptDirectory.from_config(cfg).get_current_head()
 
 
@@ -261,3 +276,65 @@ def test_sqlite_still_bootstraps_without_alembic(tmp_path, fresh_store):
     tables = _tables(f"sqlite:///{tmp_path}/dev.db")
     assert "sage_approvals" in tables   # core
     assert "fabric_jobs" in tables      # core
+
+
+# ------------------------------------------------- plugin branches (P-5)
+
+@pytest.mark.postgres
+def test_a_plugin_branch_creates_its_tables_on_postgres(pg_url, fresh_store,
+                                                        monkeypatch, tmp_path):
+    """The failure this fixes, on the database where it actually happened.
+
+    A plugin whose tables were in no migration had no schema on a server
+    database: ``relation "pendulum_runs" does not exist``, confirmed live on
+    2026-07-30. SQLite never showed it, because ``create_all`` runs there.
+    """
+    sys.path.insert(0, str(REPO_ROOT / "tests"))
+    import plugin_fixture
+    from forge_sdk import PluginManifest, SimplePlugin
+
+    branch = tmp_path / "widget-migrations"
+    (branch / "versions").mkdir(parents=True)
+    (branch / "env.py").write_text(
+        "from forge_sdk.migrations import run_migrations\n\nrun_migrations()\n")
+    (branch / "script.py.mako").write_text("# ${message}\n")
+    (branch / "versions" / "0001.py").write_text(
+        '''"""widget initial"""
+from alembic import op
+import sqlalchemy as sa
+
+revision = "widget0001"
+down_revision = None
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        "widget_samples",
+        sa.Column("id", sa.String(64), primary_key=True),
+        sa.Column("label", sa.String(64), nullable=False),
+        sa.Column("created_at", sa.DateTime, nullable=False),
+    )
+
+
+def downgrade() -> None:
+    op.drop_table("widget_samples")
+''')
+
+    monkeypatch.setenv("DATABASE_URL", pg_url)
+    store = fresh_store(pg_url)
+    plugin_fixture.install(monkeypatch, SimplePlugin(
+        PluginManifest(id="widget", display_name="W", version="1.0.0"),
+        register=lambda r: (r.add_persistence_metadata(
+            plugin_fixture.WidgetBase.metadata),
+            r.add_migrations(str(branch)))))
+
+    from apps.coordinator import migrate
+    assert migrate.upgrade_all() == ["core", "widget"]
+
+    tables = set(inspect(create_engine(pg_url)).get_table_names())
+    assert "widget_samples" in tables
+    assert {"alembic_version", "alembic_version_widget"} <= tables
+    # and the app opens it: the schema is Alembic-owned, so no create_all
+    assert store.engine() is not None

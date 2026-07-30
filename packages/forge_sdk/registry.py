@@ -105,6 +105,15 @@ class PluginRecord:
         }
 
 
+@dataclass(frozen=True)
+class PluginMigrations:
+    """One plugin's Alembic branch, with the version table it owns."""
+
+    plugin_id: str
+    script_location: str
+    version_table: str
+
+
 class PluginRegistry:
     def __init__(self, forge_version: str | None = None):
         self.forge_version = forge_version or platform_version()
@@ -114,6 +123,7 @@ class PluginRegistry:
         self._selftest_suites: list[tuple[str, Any]] = []
         self._task_types: list[tuple[str, Any]] = []
         self._persistence_metadata: list[tuple[str, Any]] = []
+        self._migrations: list[tuple[str, PluginMigrations]] = []
         self._sage_packs: list[tuple[str, Any]] = []
         self._mcp_tools: list[tuple[str, Any]] = []
         self._ui_modules: list[tuple[str, Any, str]] = []
@@ -270,6 +280,52 @@ class PluginRegistry:
                     f"plugin {_pid!r}")
         self._persistence_metadata.append((pid, metadata))
         self._bump(pid, "persistence_metadata")
+
+    def add_migrations(self, script_location: str,
+                       version_table: str | None = None) -> None:
+        """Contribute an Alembic migration branch this plugin owns.
+
+        Plugin tables used to be created only by ``create_all`` on the SQLite
+        dev path, or by revisions sitting in the *platform's* migration chain
+        because the domain happened to live there before the split.  So a
+        plugin the platform had never heard of had no schema at all on a
+        PostgreSQL deployment — verified live: ``relation "pendulum_runs"
+        does not exist`` (backlog P-5).
+
+        A plugin ships its own ``versions/`` directory and gets its own
+        version table, defaulting to ``alembic_version_<plugin id>``.  Its
+        branch advances independently of the platform's: upgrading Forge
+        never runs a plugin's migrations, and upgrading a plugin never
+        touches core schema.
+
+        ``script_location`` must be an absolute path — resolve it from the
+        plugin's own package (``importlib.resources`` or
+        ``Path(__file__).parent``), never from the working directory, or it
+        will not survive being installed as a wheel.
+        """
+        pid = self._require_registering("add_migrations")
+        if not script_location:
+            raise ValueError("migrations need a script_location")
+        for _pid, existing in self._migrations:
+            if _pid == pid:
+                raise ValueError(
+                    f"plugin {pid!r} already contributed migrations; a "
+                    f"plugin owns at most one branch")
+            if existing.version_table == (version_table
+                                          or f"alembic_version_{pid}"):
+                raise ValueError(
+                    f"version table {existing.version_table!r} already used "
+                    f"by plugin {_pid!r}")
+        self._migrations.append(
+            (pid, PluginMigrations(plugin_id=pid,
+                                   script_location=str(script_location),
+                                   version_table=(version_table
+                                                  or f"alembic_version_{pid}"))))
+        self._bump(pid, "migrations")
+
+    def migrations(self) -> list[tuple[str, "PluginMigrations"]]:
+        active = self._active_ids()
+        return [(pid, m) for pid, m in self._migrations if pid in active]
 
     def persistence_metadata(self) -> list[tuple[str, Any]]:
         active = self._active_ids()
@@ -467,6 +523,7 @@ class PluginRegistry:
                             if p != pid]
         self._experiment_protocols = [(p, x) for p, x in
                                       self._experiment_protocols if p != pid]
+        self._migrations = [(p, m) for p, m in self._migrations if p != pid]
 
     def _disable(self, pid: str, manifest: PluginManifest | None,
                  error: str) -> PluginRecord:
