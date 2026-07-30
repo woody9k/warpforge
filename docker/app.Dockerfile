@@ -45,8 +45,12 @@ ENV EXPERIMENTS_DIR=/data/experiments
 
 # the experiments volume mounts at /data; it must be writable by the
 # unprivileged user (named volumes inherit ownership from the image path).
-# The fabric data dir (CA key, artifact secret, staging) lives here too.
+# The fabric data dir (CA key, artifact secret, staging) lives here too, and
+# /data/agent holds the local agent's own identity and scratch. Every one of
+# these is a named volume, so every one needs its directory to exist here
+# with the right owner *before* the volume inherits it.
 ENV FORGE_DATA_DIR=/data/fabric
-RUN mkdir -p /data/experiments /data/fabric && chown -R forge:forge /data
+RUN mkdir -p /data/experiments /data/fabric /data/agent \
+    && chown -R forge:forge /data
 
 USER forge

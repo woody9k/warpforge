@@ -127,12 +127,18 @@ it does not yet do.
     campaign engine (B-22) additionally requires F-4 + F-9 before
     fleet-wide `independent_verification` placement — added to the search
     gating list.
-28. **The default `docker compose up` stack has zero schedulable Worker
-    Fabric capacity.** The coordinator self-registers as a host but nothing
-    ever runs its self-tests, so it sits at `state: validating` indefinitely
-    (confirmed live, F-14) — `POST /api/v1/jobs` has nowhere to land until at
-    least one real agent enrolls. `/api/v1/experiments` is unaffected (always
-    dispatches to the Celery workers).
+28. ~~**The default `docker compose up` stack has zero schedulable Worker
+    Fabric capacity.**~~ **Resolved 2026-07-30 (F-14).** The compose stack
+    runs a real `local-agent` service that enrolls over the ordinary agent
+    API using a single-use bootstrap token, and the coordinator no longer
+    self-registers a host nothing validates. Verified live: enrol → approve →
+    `baseline_execution: ready` → a submitted job comes back `scheduled`, and
+    a container restart resumes the same identity rather than re-enrolling.
+
+    What remains, by design rather than by accident: **the host arrives
+    `pending_approval` and a human must approve it once.** Until then the
+    fleet is honestly empty. A stack that auto-approved its own worker would
+    be a stack where nothing decides what may join the fleet.
 
 ## Engineering
 

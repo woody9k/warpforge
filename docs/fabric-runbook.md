@@ -146,15 +146,20 @@ failures.
 
 ## Deployment profiles
 
-* **Single-host**: API + coordinator + DB + Redis + the two legacy Celery
-  workers (`docker-compose.yml`'s actual default). **The coordinator
-  self-registers as a Worker Fabric host but nothing ever self-tests it**
-  (F-14): it sits at `state: validating` indefinitely under plain
-  `docker compose up`, so the default stack has zero schedulable Fabric
-  capacity — `POST /api/v1/jobs` has nowhere to land until at least one real
-  agent enrolls (local or remote; see the installers below). `/api/v1/
-  experiments` is unaffected, since it always dispatches to the Celery
-  workers regardless of Fabric fleet state.
+* **Single-host**: API + coordinator + DB + Redis + the two Celery workers
+  + a `local-agent` service (`docker-compose.yml`'s default). The local
+  agent is an ordinary worker agent — same binary and same enrollment API as
+  a remote host — that takes its enrollment token from a single-use file the
+  coordinator writes into `FORGE_DATA_DIR`. **On first boot it arrives
+  `pending_approval`: approve it once on Admin → Workers**, after which it
+  self-tests, reaches `ready`, and `POST /api/v1/jobs` has somewhere to
+  land. Until you approve it the fleet is empty by design.
+  `/api/v1/experiments` is unaffected either way, since it always dispatches
+  to the Celery workers regardless of Fabric fleet state.
+
+  (Before 2026-07-30 the coordinator self-registered a host that nothing
+  ever self-tested, so it sat at `validating` forever and the default stack
+  had no schedulable Fabric capacity at all — F-14, now fixed.)
 * **Small lab**: coordinator host + enrolled workers over the outbound-only
   agent API. Put a reverse proxy in front terminating mutual TLS (design
   F-U1); the app-level signatures remain as defense in depth.

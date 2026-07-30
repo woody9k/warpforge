@@ -232,10 +232,18 @@ installation); package-installing provisioners are F-7.
 
 ## 8. Local-worker migration approach
 
-The coordinator host is normalized into the same model, not special-cased:
-first startup auto-registers a `WorkerHost` with tags `local`,
-`coordinator_host`, a self-issued certificate, and real collected
-inventory. Its schedulable capacity subtracts the OS reserve, the
+The coordinator host is normalized into the same model, not special-cased.
+
+The first implementation of that idea was not. First startup auto-registered
+a `WorkerHost` with tags `local`, `coordinator_host`, a self-issued
+certificate and real collected inventory — and then nothing ever ran its
+self-tests, so it never became schedulable (F-14). Since 2026-07-30 the
+coordinator's host is enrolled by an **ordinary agent process** (the compose
+`local-agent` service) over the same API, with the same approval gate and the
+same self-test evidence as a host on another continent. The only local
+shortcut is how it obtains its enrollment token: a single-use file the
+coordinator writes into `FORGE_DATA_DIR`, which already holds the CA private
+key. Its schedulable capacity subtracts the OS reserve, the
 control-plane reserve (API+DB+Redis), and the interactive reserve before
 any lease is offered:
 
