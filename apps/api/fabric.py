@@ -302,7 +302,10 @@ def create_job(body: dict) -> dict:
         raise HTTPException(422, "experiment payload required")
     job = rt.create_experiment_job(
         experiment, placement=body.get("placement"),
-        requirements=body.get("requirements"))
+        requirements=body.get("requirements"),
+        # Which plugin's executor runs this is decided by the job type, on
+        # whichever host takes the lease (backlog P-3).
+        job_type=body.get("job_type"))
     # Schedule now; do *not* run the missed-heartbeat sweep here — a create
     # must not side-effect unrelated hosts.  Reload so the response reflects
     # scheduled-vs-pending after the pass.

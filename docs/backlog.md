@@ -356,12 +356,30 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   reference plugin exercising every contribution point, plus
   `forge_sdk.testing` so a plugin author runs one command to learn whether
   their plugin satisfies the contracts (plan §5.4).
-* **P-3 Agent-side plugin distribution.** How a remote worker host obtains
-  plugin selftest suites and task executors (limitations P3). Now concrete:
-  the agent bundle ships the platform only, so a fresh agent can validate
-  (baseline suite) and take core work but cannot execute a domain job.
-  Options: plugin dists installed on agents by the installer, plugin code
-  shipped in the job bundle, or a container runtime per capability (F-5).
+* ~~**P-3 Agent-side plugin distribution.**~~ **Done 2026-07-30.** Decided
+  in favour of the first option — the installer installs plugin
+  distributions (`agent-install.sh --plugin <spec>`, `$env:WARP_FORGE_PLUGINS`
+  on Windows) — because installing a plugin is arbitrary code running as the
+  agent user and should stay an operator act. Shipping plugin code in the job
+  bundle would make the coordinator a code-distribution channel, which needs
+  signing and staged rollback first (F-11); a container runtime per
+  capability is F-5.
+
+  The larger finding was that distribution was not actually the blocker. The
+  agent named `forge_geometry` in two literal strings — one for self-test
+  suites, one for the executor — so a newly installed plugin's suites were
+  invisible to every agent and **every fabric job was assumed to be a
+  geometry experiment**. Plugins now declare a worker-side entry point
+  (`forge.worker` → `SUITES`, `JOB_EXECUTORS`; see `forge_sdk.worker`), the
+  agent dispatches on the job's type, and coordinator-side bundle
+  verification no longer reads geometry's manifest shape. `apps/agent/*` left
+  the `RUNTIME_RESOLUTION_ALLOWED` ledger; only the MCP resource surface
+  remains on it.
+
+  Proved by running a **pendulum** job on the fabric end to end
+  (forge-experiments `integration-tests/test_fabric_plugin_jobs.py`): enrol →
+  approve → self-test on the plugin's own suite → lease → execute → upload →
+  coordinator re-verification, in a domain the platform has never heard of.
 * ~~**P-4 Observation envelope + schema generalization.**~~ **Done
   2026-07-29**, as the *experiment-protocol* contract rather than a full
   observation envelope (scope A of the design discussion): plugins declare

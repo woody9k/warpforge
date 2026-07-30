@@ -144,11 +144,19 @@ def register_local_host() -> WorkerHost:
 
 # ------------------------------------------------------------------- jobs
 
+#: Job type used when a submitter does not name one.  Kept for the geometry
+#: path that has always submitted without a type; a job type belongs to the
+#: plugin that owns the executor for it (backlog P-3), so new callers should
+#: say which one they mean.
+DEFAULT_JOB_TYPE = "metric_experiment"
+
+
 def create_experiment_job(experiment_payload: dict, placement: dict | None = None,
-                          requirements: dict | None = None) -> Job:
+                          requirements: dict | None = None,
+                          job_type: str | None = None) -> Job:
     job = Job(
         experiment_id=experiment_payload.get("id"),
-        job_type="metric_experiment",
+        job_type=job_type or DEFAULT_JOB_TYPE,
         payload={"experiment": experiment_payload},
         runtime_profile_hash=NATIVE_PROFILE.hash,
         # No implicit capability requirement: what a job needs is the
@@ -293,11 +301,22 @@ def verify_completed_attempt(attempt: ExecutionAttempt, staging_dir: Path) -> tu
         problems.append("no validation results in bundle")
     elif validations.get("failed", 0) > 0:
         problems.append(f"{validations['failed']} validation(s) failed")
-    if manifest.get("experiment", {}).get("id") and attempt.provenance.get("experiment_id") \
-            and manifest["experiment"]["id"] != attempt.provenance["experiment_id"]:
-        problems.append("bundle experiment id does not match attempt")
+    # Cross-check the id the bundle names against the id the attempt claims,
+    # when the bundle names one at all. `manifest["experiment"]["id"]` is
+    # *geometry's* manifest shape; a second domain's bundle names its entity
+    # differently, and reading that key unconditionally is how the first
+    # non-geometry fabric job died in coordinator verification (P-3).
+    claimed = attempt.provenance.get("experiment_id")
+    in_bundle = (manifest.get("experiment") or {}).get("id") or manifest.get("run")
+    if in_bundle and claimed and in_bundle != claimed:
+        problems.append("bundle entity id does not match attempt")
     if not problems:
-        dest = experiments_dir() / manifest["experiment"]["id"]
+        # File it under the id the *coordinator* recorded on the attempt, not
+        # one read out of a worker-supplied manifest.
+        entity_id = claimed or in_bundle
+        if not entity_id:
+            return False, ["bundle names no entity and the attempt claims none"]
+        dest = experiments_dir() / entity_id
         if not dest.exists():
             import shutil
             shutil.copytree(staging_dir, dest)

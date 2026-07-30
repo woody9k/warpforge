@@ -422,16 +422,23 @@ platform install with no plugin serves its shell, API, fabric, SAGE and
 persistence; installing the plugins adds the domains with no platform
 change.
 
-Two seams let platform code reach an installed plugin *by name*, both
-resolved at runtime and both failing loudly when the plugin is absent. (A
-third, `apps/coordinator/domain_store.py`, was deleted by backlog P-4: the
-governed loop and evidence verification go through the plugin-supplied
-`ExperimentProtocol` and name no domain at all.)
+One seam lets platform code reach an installed plugin *by name*, resolved at
+runtime and failing loudly when the plugin is absent. Two others were
+deleted, both because they turned out to be bugs rather than untidiness:
+`apps/coordinator/domain_store.py` with P-4 (the governed loop and evidence
+verification go through the plugin-supplied `ExperimentProtocol`), and
+`apps/agent/{suites,main}.py` with P-3 — they named `forge_geometry` in two
+literal strings, so a new plugin's self-test suites were invisible to every
+agent and every fabric job was assumed to be a geometry experiment.
 
 | seam | why it exists |
 |---|---|
 | `apps/mcp/resources.py` | the MCP resource surface reads geometry records through the plugin that owns them |
-| `apps/agent/{suites,main}.py` | a worker host runs whatever plugin suites and pipelines are installed beside it (backlog P-3) |
+
+Everywhere else the platform meets a plugin through a *contract*: the
+`forge.plugins` entry point for coordinator-side contributions, and
+`forge.worker` for the two things a Worker Fabric agent needs — self-test
+suites and job executors — which a host with no database can import.
 
 Installing plugins is currently an operator act (pip install). Doing it
 from the UI is designed but unbuilt — see `docs/plugin-installation-design.md`,

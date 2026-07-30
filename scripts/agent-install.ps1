@@ -11,6 +11,11 @@
 #   $env:WARP_FORGE_YES           "1" = non-interactive (accept preflight)
 #   $env:WARP_FORGE_DAEMON        "1" = register the Scheduled Task without asking,
 #                                 "0" = never register it
+#   $env:WARP_FORGE_PLUGINS       semicolon-separated plugin distributions to
+#                                 install into the agent venv (anything pip
+#                                 accepts). The agent ships the platform only,
+#                                 so a host needs the plugin that owns a job
+#                                 type before it can run one.
 #
 # The installer only writes inside the prefix and, with your approval, one
 # Windows Scheduled Task. It never installs system software — missing
@@ -24,6 +29,7 @@ $Token       = $env:WARP_FORGE_ENROLL_TOKEN
 $Name        = if ($env:WARP_FORGE_AGENT_NAME) { $env:WARP_FORGE_AGENT_NAME } else { $env:COMPUTERNAME.ToLower() }
 $AssumeYes   = $env:WARP_FORGE_YES -eq "1"
 $DaemonMode  = if ($env:WARP_FORGE_DAEMON) { $env:WARP_FORGE_DAEMON } else { "ask" }
+$Plugins     = if ($env:WARP_FORGE_PLUGINS) { $env:WARP_FORGE_PLUGINS } else { "" }
 
 function Say([string]$msg)  { Write-Host "[warp-forge] $msg" -ForegroundColor Cyan }
 function Fail([string]$msg) { Write-Host "[warp-forge] $msg" -ForegroundColor Red; exit 1 }
@@ -91,6 +97,21 @@ Say "installing dependencies (this can take a few minutes on first install)..."
 & $VenvPy -m pip install --quiet -r (Join-Path $Src "docker\requirements-agent.txt")
 if ($LASTEXITCODE -ne 0) { Fail "dependency installation failed" }
 & $VenvPy -m pip install --quiet --no-deps -e $Src
+
+# Plugin distributions (backlog P-3). Installing one is an operator act: it
+# is arbitrary code running as the agent user, never something the
+# coordinator pushes. Split on ";" but guard the single-element case — a
+# PowerShell array range runs backwards and slicing a maybe-single-element
+# Split() is how this file has bitten before.
+if ($Plugins -ne "") {
+  foreach ($spec in @($Plugins.Split(";"))) {
+    $spec = $spec.Trim()
+    if ($spec -eq "") { continue }
+    Say "installing plugin: $spec"
+    & $VenvPy -m pip install --quiet $spec
+    if ($LASTEXITCODE -ne 0) { Fail "plugin install failed: $spec" }
+  }
+}
 if ($LASTEXITCODE -ne 0) { Fail "agent package installation failed" }
 
 $env:PYTHONPATH = $Src

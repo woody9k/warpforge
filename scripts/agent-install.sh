@@ -12,6 +12,11 @@
 #   --yes               non-interactive: accept preflight + skip confirmations
 #   --daemon            install + start the systemd service without asking
 #   --no-daemon         never touch systemd (unit file is still written)
+#   --plugin SPEC       install a plugin distribution into the agent's venv
+#                       (repeatable). SPEC is anything pip accepts: a name, a
+#                       name==version, a URL, a local wheel or checkout path.
+#                       The agent ships the platform only, so a host needs the
+#                       plugin that owns a job type before it can run one.
 #
 # The installer only ever writes inside the prefix (and, if you approve
 # daemonization, one systemd unit). It never installs system packages —
@@ -24,6 +29,7 @@ TOKEN="${WARP_FORGE_ENROLL_TOKEN:-}"
 NAME="$(hostname -s 2>/dev/null || hostname)"
 ASSUME_YES=0
 DO_DAEMON="ask"
+PLUGINS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -34,6 +40,7 @@ while [[ $# -gt 0 ]]; do
     --yes)         ASSUME_YES=1; shift ;;
     --daemon)      DO_DAEMON="yes"; shift ;;
     --no-daemon)   DO_DAEMON="no"; shift ;;
+    --plugin)      PLUGINS+=("$2"); shift 2 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -101,6 +108,17 @@ say "installing dependencies (this can take a few minutes on first install)…"
 "$VENV/bin/pip" install --quiet --upgrade pip
 "$VENV/bin/pip" install --quiet -r "$SRC/docker/requirements-agent.txt"
 "$VENV/bin/pip" install --quiet --no-deps -e "$SRC"
+
+# Plugin distributions. Installing one is an operator act, deliberately: it
+# is arbitrary code running as the agent user, so it is never something the
+# coordinator pushes (backlog P-3). A host with none installed still
+# validates on the baseline suite and takes core work; it simply cannot run
+# a job type no installed plugin owns, and says so when offered one.
+for spec in ${PLUGINS+"${PLUGINS[@]}"}; do
+  say "installing plugin: $spec"
+  "$VENV/bin/pip" install --quiet "$spec" \
+    || fail "plugin install failed: $spec"
+done
 
 RUN_ENV=(env "PYTHONPATH=$SRC")
 
