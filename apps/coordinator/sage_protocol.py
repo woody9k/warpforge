@@ -120,10 +120,14 @@ def arms_from_plan(plan) -> list:
         if kind == "mutation":       # _compat_: pre-P-4 plans
             kind = "candidate"
         payload = step.get("payload")
-        if payload is None:
+        if not payload:
             # _compat_: pre-P-4 steps put domain fields at the top level.
+            # An *empty* payload counts as absent, not as "no arguments":
+            # PlanStepSpec dumps always carry payload={}, so testing for
+            # None here silently dropped every legacy field.
             payload = {k: v for k, v in step.items()
-                       if k not in ("kind", "domain", "payload")}
+                       if k not in ("kind", "domain", "payload")
+                       and v not in (None, {}, [])}
         arms.append(ExperimentArm(kind=kind, index=index, payload=payload))
 
     baselines = [a for a in arms if a.kind == "baseline"]
