@@ -546,6 +546,19 @@ two remaining core→matter edges (the v0.1 matter-path loop handlers). Suite:
 Golden-hash tests pin that the forge_domain split changed no provenance
 hashes. Phase 3 then extracted the domains (above).
 
+**Plugin ecosystem (2026-07-29).** Beyond the split itself: the platform
+serves a read-only Admin → Plugins page (`/api/v1/plugins`); the image
+bundles plugin wheels dropped in `docker/plugins/`
+(`scripts/forge-plugins.sh <checkout>` stages one); and
+`python -m forge_sdk.testing --all` checks installed plugins against the
+contract. forge-experiments carries a third plugin, **pendulum-lab**, written
+to the published contract rather than extracted from here — it is the worked
+example for that repo's `docs/plugin-authoring-guide.md` and passes
+conformance with zero warnings. Plugin installation *from the UI* remains
+deliberately unbuilt (`docs/plugin-installation-design.md`): it is code
+execution as the Forge process, and the default deployment has no
+authentication.
+
 **Known open threads, as of 2026-07-27** — read these before assuming
 something is broken:
 

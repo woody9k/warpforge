@@ -492,8 +492,10 @@ MCP tool modules are classified plugin-owned; the resource surface follows
 them in Phase 3.
 
 P7. ~~External plugins are honored but unproven.~~ **Closed 2026-07-29.**
-Both domains are installed from a separate distribution and discovered
-purely through entry points; the full cross-repository suite, including the
-§21 governed loop, passes that way. What remains unproven is a plugin
-written by someone *other* than this project — the example plugin and
-conformance harness (backlog P-2) are that check.
+Both domains install from a separate distribution and are discovered purely
+through entry points; the full cross-repository suite, including the §21
+governed loop, passes that way. A third plugin (pendulum-lab) written to the
+published contract rather than extracted from this codebase also passes,
+including through the browser. What is still untested is a plugin written by
+someone outside this project — which is a documentation question now, not an
+architectural one.
