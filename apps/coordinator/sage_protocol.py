@@ -1,0 +1,134 @@
+"""Resolving and driving a domain's experiment protocol (backlog P-4).
+
+The run state machine used to contain matter's experimental method — mutate
+a parent configuration, analyse both, compare child to parent.  That made
+the governed loop matter-shaped: a plugin could contribute tools, tables and
+UI and still be unable to run a research program.
+
+Now the loop asks the domain.  This module is the seam: resolve the protocol
+a plan names, and give its operations a context carrying only what they
+need — a policy-checked tool caller, the reserved artifact id, the plan seed,
+and the crash-safe reservation helper.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from forge_sage import Role
+
+
+class NoExperimentProtocol(RuntimeError):
+    """No installed plugin supplies the experiment protocol a plan needs."""
+
+
+def resolve(domain: str | None):
+    """The protocol for ``domain``, or the only one installed if unnamed.
+
+    Fails loudly and specifically: an operator seeing this needs to know
+    whether the plugin is missing, disabled, or simply ambiguous.
+    """
+    from apps.plugins.registry import get_registry
+
+    registry = get_registry()
+    protocol = registry.experiment_protocol(domain)
+    if protocol is not None:
+        return protocol
+
+    available = [p.domain for _pid, p in registry.experiment_protocols()]
+    if domain is None:
+        raise NoExperimentProtocol(
+            "this plan does not name a domain and "
+            + (f"{len(available)} experiment protocols are installed "
+               f"({', '.join(available)}) — the plan must say which domain "
+               f"it belongs to"
+               if available else
+               "no experiment protocol is installed at all; install an "
+               "experiment plugin (forge-experiments) to run research "
+               "programs"))
+    raise NoExperimentProtocol(
+        f"no experiment protocol for domain {domain!r}; installed: "
+        + (", ".join(available) or "none")
+        + ". Is that plugin installed and active (see /api/v1/plugins)?")
+
+
+def plan_domain(plan) -> str | None:
+    """The domain a plan's steps belong to.
+
+    Steps must agree: an experiment that spans domains is not something the
+    platform can compare, and silently picking the first would be a lie.
+    """
+    domains = {step.get("domain") for step in plan.experiment_specs
+               if step.get("domain")}
+    if len(domains) > 1:
+        raise NoExperimentProtocol(
+            f"plan {plan.id} mixes domains {sorted(domains)}; one experiment "
+            f"belongs to one domain")
+    return domains.pop() if domains else None
+
+
+@dataclass
+class Context:
+    """What a protocol operation is given.  See forge_sdk.protocols."""
+
+    program: Any
+    reserved_id: str
+    seed: int
+    _reserve: Callable[..., str]
+    _call_tool: Callable[..., dict]
+
+    def call_tool(self, tool_name: str, args: dict) -> dict:
+        return self._call_tool(self.program, Role.DESIGNER, tool_name, args)
+
+    def reserve(self, key: str, object_type: str, load, work) -> str:
+        return self._reserve(self.program.id, key, object_type, load, work)
+
+
+def arms_from_plan(plan) -> list:
+    """The plan's steps as protocol arms, baseline first.
+
+    ``kind`` is "baseline" or "candidate"; "mutation" is accepted as the
+    pre-P-4 spelling of "candidate" so plans stored before the rename still
+    execute.  A plan needs exactly one baseline and at least one candidate —
+    a comparison needs something to compare against.
+    """
+    from forge_sdk import ExperimentArm
+
+    arms = []
+    for index, step in enumerate(plan.experiment_specs):
+        kind = step.get("kind", "")
+        if kind == "mutation":       # _compat_: pre-P-4 plans
+            kind = "candidate"
+        payload = step.get("payload")
+        if payload is None:
+            # _compat_: pre-P-4 steps put domain fields at the top level.
+            payload = {k: v for k, v in step.items()
+                       if k not in ("kind", "domain", "payload")}
+        arms.append(ExperimentArm(kind=kind, index=index, payload=payload))
+
+    baselines = [a for a in arms if a.kind == "baseline"]
+    candidates = [a for a in arms if a.kind == "candidate"]
+    if len(baselines) != 1:
+        raise NoExperimentProtocol(
+            f"a plan needs exactly one baseline arm, found {len(baselines)}")
+    if not candidates:
+        raise NoExperimentProtocol(
+            "a plan needs at least one candidate arm to compare against its "
+            "baseline")
+    return baselines + candidates
+
+
+def arm_key(plan_id: str, arm) -> str:
+    """Idempotency-ledger key for one arm's artifact.
+
+    Includes the arm index so N candidates each get their own reservation,
+    and keeps the pre-P-4 spelling for the first two arms so a plan that was
+    mid-flight across the upgrade resumes onto its existing reservations
+    instead of submitting again.
+    """
+    if arm.kind == "baseline":
+        return f"plan:{plan_id}:analysis:baseline"
+    if arm.index == 1:
+        return f"plan:{plan_id}:analysis:mutation"
+    return f"plan:{plan_id}:arm:{arm.index}"

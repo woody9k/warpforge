@@ -25,6 +25,7 @@ from forge_sage import Role
 from forge_sage.policies import RiskClass
 from forge_sage.tools import read_tool, write_tool
 from forge_sdk import (
+    ExperimentProtocol,
     PluginManifest,
     QueueTaskType,
     SagePack,
@@ -104,6 +105,65 @@ PACK = SagePack(
 )
 
 
+# ---------------------------------------------------------------- protocol
+# A widget "experiment" is: record a number for each arm, then compare the
+# numbers.  That is enough to drive the whole governed loop, which is the
+# point — the loop should not need physics to work.
+
+_ARTIFACTS: dict[str, dict] = {}
+
+
+def _widget_submit(ctx, arm, repeat_of=None):
+    """Produce one arm's artifact under the id the platform reserved."""
+    value = float(arm.payload.get("value", arm.index))
+    if repeat_of is not None:
+        # A rerun: same inputs, so the same value (a deterministic domain).
+        value = _ARTIFACTS[repeat_of]["value"]
+    _ARTIFACTS[ctx.reserved_id] = {
+        "id": ctx.reserved_id, "arm": arm.kind, "index": arm.index,
+        "value": value, "seed": ctx.seed,
+        "derived_from": arm.baseline_artifact_id,
+    }
+    return ctx.reserved_id
+
+
+def _widget_exists(artifact_id):
+    return artifact_id in _ARTIFACTS
+
+
+def _widget_verify(artifact_id, **_kw):
+    record = _ARTIFACTS.get(artifact_id)
+    if record is None:
+        raise ValueError(f"no widget artifact {artifact_id!r}")
+    return {"artifact": artifact_id, "verified": True,
+            "value": record["value"]}
+
+
+def _widget_compare(ctx, artifacts, mode="arms", tolerances=None):
+    if mode == "arms":
+        values = {key: _ARTIFACTS[aid]["value"] for key, aid in artifacts.items()}
+        baseline = values.get("baseline:0", 0.0)
+        return {"mode": "arms", "values": values,
+                "deltas": {k: v - baseline for k, v in values.items()
+                           if not k.startswith("baseline")}}
+    rel = (tolerances or {}).get("relative", 0.0)
+    out = {}
+    for step, original_id in artifacts["original"].items():
+        a = _ARTIFACTS[original_id]["value"]
+        b = _ARTIFACTS[artifacts["repeat"][step]]["value"]
+        agrees = abs(a - b) <= abs(a) * rel
+        out[step] = {"agrees": agrees, "mismatches": [] if agrees else ["value"],
+                     "original": a, "repeat": b}
+    return out
+
+
+PROTOCOL = ExperimentProtocol(
+    domain=PLUGIN_ID, artifact_type="widget_artifact",
+    submit=_widget_submit, exists=_widget_exists, verify=_widget_verify,
+    compare=_widget_compare,
+    description="Record a number per arm and compare the numbers.")
+
+
 def _register(registry) -> None:
     registry.add_api_router(router)
     for spec, handler in TOOLS:
@@ -112,6 +172,7 @@ def _register(registry) -> None:
     registry.add_task_type(TASK_TYPE)
     registry.add_persistence_metadata(WidgetBase.metadata)
     registry.add_sage_pack(PACK)
+    registry.add_experiment_protocol(PROTOCOL)
 
 
 def sample_plugin(plugin_id: str = PLUGIN_ID, **manifest_overrides) -> SimplePlugin:

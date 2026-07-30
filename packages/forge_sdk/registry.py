@@ -117,6 +117,7 @@ class PluginRegistry:
         self._sage_packs: list[tuple[str, Any]] = []
         self._mcp_tools: list[tuple[str, Any]] = []
         self._ui_modules: list[tuple[str, Any, str]] = []
+        self._experiment_protocols: list[tuple[str, Any]] = []
         self._registering: str | None = None
 
     # ------------------------------------------------------------ discovery
@@ -345,6 +346,55 @@ class PluginRegistry:
         return [(pid, path, name) for pid, path, name in self._ui_modules
                 if pid in active]
 
+    def add_experiment_protocol(self, protocol: Any) -> None:
+        """Contribute the domain's experiment protocol (backlog P-4).
+
+        One per plugin: the protocol *is* how this domain runs a comparative
+        experiment, so a second one would mean the plugin cannot say what it
+        does.  Domains must not collide, since plans select by domain name.
+        """
+        pid = self._require_registering("add_experiment_protocol")
+        domain = getattr(protocol, "domain", None)
+        if not domain:
+            raise ValueError("experiment protocol needs a domain")
+        for op in ("submit", "exists", "verify", "compare"):
+            if not callable(getattr(protocol, op, None)):
+                raise ValueError(f"experiment protocol {domain!r} has no "
+                                 f"callable {op!r}")
+        for _pid, existing in self._experiment_protocols:
+            if _pid == pid:
+                raise ValueError(
+                    f"plugin {pid!r} already contributed an experiment "
+                    f"protocol; a plugin declares at most one")
+            if getattr(existing, "domain", None) == domain:
+                raise ValueError(
+                    f"experiment protocol domain {domain!r} already "
+                    f"contributed by plugin {_pid!r}")
+        self._experiment_protocols.append((pid, protocol))
+        self._bump(pid, "experiment_protocols")
+
+    def experiment_protocols(self) -> list[tuple[str, Any]]:
+        active = self._active_ids()
+        return [(pid, p) for pid, p in self._experiment_protocols
+                if pid in active]
+
+    def experiment_protocol(self, domain: str | None = None) -> Any | None:
+        """Resolve a protocol by domain.
+
+        ``domain=None`` returns the only registered protocol when there is
+        exactly one — convenient for a single-domain deployment, and
+        deliberately ambiguous (so: None) when there are several, because
+        guessing which domain an experiment belongs to is not the
+        platform's call to make.
+        """
+        protocols = self.experiment_protocols()
+        if domain is None:
+            return protocols[0][1] if len(protocols) == 1 else None
+        for _pid, protocol in protocols:
+            if getattr(protocol, "domain", None) == domain:
+                return protocol
+        return None
+
     def add_selftest_suite(self, suite: Any) -> None:
         """Contribute a worker selftest suite (forge_sdk.instruments
         .SelftestSuite).  Suite names and capabilities must be unique across
@@ -415,6 +465,8 @@ class PluginRegistry:
         self._mcp_tools = [(p, t) for p, t in self._mcp_tools if p != pid]
         self._ui_modules = [(p, path, n) for p, path, n in self._ui_modules
                             if p != pid]
+        self._experiment_protocols = [(p, x) for p, x in
+                                      self._experiment_protocols if p != pid]
 
     def _disable(self, pid: str, manifest: PluginManifest | None,
                  error: str) -> PluginRecord:

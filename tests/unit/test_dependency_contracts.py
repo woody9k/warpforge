@@ -55,13 +55,11 @@ RUNTIME_RESOLUTION_ALLOWED = {
     "apps/agent/main.py",
 }
 
-#: The two governed-loop handlers still typed against matter entities
-#: (limitations P2).  They import lazily *inside* functions and fail loudly
-#: without the plugin; the observation envelope (P-4) retires them.
-TRACKED_DEBT = {
-    "apps/coordinator/sage_repeat.py": {"forge_matter"},
-    "apps/coordinator/sage_runtime.py": {"forge_matter"},
-}
+#: Empty since P-4 (2026-07-29): the governed loop drives a plugin-supplied
+#: experiment protocol instead of matter's method, so no platform module is
+#: typed against a domain at all.  New entries need a written rationale and
+#: are expected to be removed again, not to accumulate.
+TRACKED_DEBT: dict[str, set[str]] = {}
 
 
 def _imports(path: Path) -> set[str]:

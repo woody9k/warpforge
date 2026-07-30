@@ -362,10 +362,14 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   (baseline suite) and take core work but cannot execute a domain job.
   Options: plugin dists installed on agents by the installer, plugin code
   shipped in the job bundle, or a container runtime per capability (F-5).
-* **P-4 Observation envelope + schema generalization.** The core
-  observation envelope (plan §5.3) that lets Planner/Designer output and the
-  run state machine work over plugin-declared payloads; retires limitations
-  P1/P2 and the TRACKED_DEBT ledger entries.
+* ~~**P-4 Observation envelope + schema generalization.**~~ **Done
+  2026-07-29**, as the *experiment-protocol* contract rather than a full
+  observation envelope (scope A of the design discussion): plugins declare
+  submit/exists/verify/compare, the loop drives it, `PlanStepSpec` carries a
+  domain-opaque payload, and TRACKED_DEBT is empty. The richer observation
+  envelope (typed envelope + payload persisted per observation) was
+  deliberately deferred — with three domains now driving the loop, we will
+  have real examples to generalise from if it is ever needed.
 * **P-5 Per-plugin Alembic version tables.** The deferred half of the
   persistence split (limitations P5): plugin migration branches with a
   stamp-bootstrapping migration for existing deployments.

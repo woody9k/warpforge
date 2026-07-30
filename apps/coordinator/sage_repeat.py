@@ -47,7 +47,7 @@ Trust rules preserved
 from __future__ import annotations
 
 from apps.coordinator import sage_evidence, store
-from apps.coordinator.domain_store import matter_runner, matter_store
+from apps.coordinator import sage_protocol
 from apps.coordinator.sage_tools import call_tool
 from forge_domain.entities import new_id
 from forge_sage import (
@@ -80,6 +80,9 @@ DECISION_KIND = "repeat_within_tolerance"
 #: multi-repeat design is additive rather than a migration.
 REPEAT_INDEX = 1
 
+#: _compat_: the pre-P-4 arm labels this module's ledger keys were written
+#: with.  Repeat keys must keep matching the originals or a claim promoted
+#: before the upgrade would re-submit instead of resuming.
 _STEPS = ("baseline", "mutation")
 
 
@@ -182,10 +185,13 @@ def run_repeat(program: ResearchProgram, claim: Claim, plan: ExperimentPlan, *,
 
     _check_preconditions(program, claim, plan)
 
-    original = {step: _require_pointer(program.id,
-                                       f"plan:{plan.id}:analysis:{step}",
-                                       f"original {step} analysis")
-                for step in _STEPS}
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan))
+    arms = sage_protocol.arms_from_plan(plan)
+    original = {
+        sage_protocol.arm_key(plan.id, arm).rsplit(":", 1)[-1]:
+            _require_pointer(program.id, sage_protocol.arm_key(plan.id, arm),
+                             f"original {arm.kind} artifact")
+        for arm in arms}
 
     # 1. The claim's *existing* evidence must still verify.  Promotion is not a
     #    fresh judgement on new work alone: level 2 accumulates level 1's
@@ -202,16 +208,21 @@ def run_repeat(program: ResearchProgram, claim: Claim, plan: ExperimentPlan, *,
     if failure is None:
         repeat_ids = _submit_repeat_analyses(program, plan, original)
         try:
-            for step in _STEPS:
-                sage_evidence.verify_matter_analysis(
-                    program, repeat_ids[step], plan_id=plan.id,
-                    step=_step_name(step))
-            comparisons = _compare(original, repeat_ids,
-                                   relative_tolerance=relative_tolerance,
-                                   absolute_tolerance=absolute_tolerance)
+            for step, aid in repeat_ids.items():
+                protocol.verify(aid, program=program, plan_id=plan.id,
+                                arm=_step_name(step))
+            ctx = sage_protocol.Context(
+                program=program, reserved_id="", seed=_plan_seed(plan),
+                _reserve=lambda pid, k, t, load, work: work(k) or k,
+                _call_tool=call_tool)
+            comparisons = protocol.compare(
+                ctx, {"original": original, "repeat": repeat_ids},
+                mode="repeat",
+                tolerances={"relative": relative_tolerance,
+                            "absolute": absolute_tolerance})
         except sage_evidence.EvidenceError as exc:
             failure = f"repeat evidence failed re-verification: {exc}"
-        except matter_runner().ComparisonError as exc:
+        except Exception as exc:  # a domain's comparison refusing to run
             failure = f"comparison could not be performed: {exc}"
 
     agrees = failure is None and all(c["agrees"] for c in comparisons.values())
@@ -321,40 +332,29 @@ def _submit_repeat_analyses(program: ResearchProgram, plan: ExperimentPlan,
     it would only add a duplicate lineage row (see docs/sage-design.md §5).
     """
 
-    specs = {s["kind"]: s for s in plan.experiment_specs}
-    child_id = _require_pointer(program.id, f"plan:{plan.id}:mutation",
-                                "mutated child configuration")
-    configs = {"baseline": specs["baseline"]["configuration_id"],
-               "mutation": child_id}
+    protocol = sage_protocol.resolve(sage_protocol.plan_domain(plan))
+    arms = sage_protocol.arms_from_plan(plan)
     seed = _plan_seed(plan)
 
     ids: dict[str, str] = {}
-    for step in _STEPS:
-        # Reserve-first: the key holds the id the analysis WILL get, so a crash
-        # between reserving and submitting resumes by completing it under the
-        # same id instead of submitting a second time.
+    for arm in arms:
+        step = sage_protocol.arm_key(plan.id, arm).rsplit(":", 1)[-1]
+        # Reserve-first: the key holds the id the artifact WILL get, so a
+        # crash between reserving and submitting resumes by completing it
+        # under the same id instead of submitting a second time.
         aid = store.record_idempotent(
-            program.id, _analysis_key(plan.id, step), "matter_analysis", new_id())
-        if matter_store().load_matter_analysis(aid) is None:
-            call_tool(program, Role.DESIGNER, "submit_matter_analysis",
-                      {"configuration_id": configs[step], "seed": seed,
-                       "analysis_id": aid})
+            program.id, _analysis_key(plan.id, step), protocol.artifact_type,
+            new_id())
+        if not protocol.exists(aid):
+            ctx = sage_protocol.Context(
+                program=program, reserved_id=aid, seed=seed,
+                _reserve=lambda pid, k, t, load, work: work(k) or k,
+                _call_tool=call_tool)
+            # repeat_of tells the domain this is a rerun of an existing
+            # artifact: same inputs, fresh seed, no new derivation.
+            protocol.submit(ctx, arm, repeat_of=original[step])
         ids[step] = aid
     return ids
-
-
-def _compare(original: dict[str, str], repeat: dict[str, str], *,
-             relative_tolerance: float, absolute_tolerance: float) -> dict[str, dict]:
-    from forge_matter import MatterAnalysis
-
-    out: dict[str, dict] = {}
-    for step in _STEPS:
-        a = MatterAnalysis.model_validate(matter_store().load_matter_analysis(original[step]))
-        b = MatterAnalysis.model_validate(matter_store().load_matter_analysis(repeat[step]))
-        out[step] = matter_runner().compare_within_tolerance(
-            a, b, relative_tolerance=relative_tolerance,
-            absolute_tolerance=absolute_tolerance)
-    return out
 
 
 def _build_links(program: ResearchProgram, claim: Claim, plan: ExperimentPlan,

@@ -1,0 +1,106 @@
+"""Experiment-protocol contract (backlog P-4).
+
+The governed research loop compares arms of an experiment: submit them, wait
+for them, verify them, compare them.  *What an arm is* is domain knowledge —
+a matter analysis derived by mutating a configuration, a geometry experiment
+on a metric, a pendulum released at an angle — and it used to be written into
+the platform's run state machine, which made the loop matter-shaped and shut
+every other domain out of it.
+
+A plugin declares one ``ExperimentProtocol``; the loop drives it.  The
+platform keeps everything that makes the loop trustworthy — the state
+machine, reserve-first idempotency, human gates, decisions, budgets, audit —
+and asks the domain only what it alone knows.
+
+Four operations, deliberately:
+
+``submit(ctx, arm, repeat_of=None) -> artifact_id``
+    Produce one arm's artifact under ``ctx.reserved_id``.  ``repeat_of``, when
+    given, means "run this again for verification" — for most domains that is
+    the same work with a fresh seed against the same inputs, which is why it
+    is a parameter rather than a fifth operation.
+
+``exists(artifact_id) -> bool``
+    Cheap poll for the wait state.  Never re-derives anything.
+
+``verify(artifact_id) -> dict``
+    Re-derive the artifact's evidence coordinator-side (checksums, status,
+    ownership) and return what was verified.  Raise to reject it.  This is
+    the platform's "worker results are evidence, not verdict" rule expressed
+    per domain: the submitter never certifies its own output.
+
+``compare(ctx, artifacts, mode, tolerances) -> dict``
+    ``mode="arms"`` compares the arms of one experiment (what the analyst
+    role reads); ``mode="repeat"`` compares an original against its rerun
+    within ``tolerances`` (what level-2 verification reads).  Both return a
+    JSON-safe mapping; the platform does not interpret it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Protocol
+
+
+class ProtocolContext(Protocol):
+    """What the platform hands a protocol operation.
+
+    Note what is *not* here: no direct store access, no way to write a
+    decision, no budget. A protocol runs domain work and returns ids; the
+    platform records what happened.
+    """
+
+    program: Any
+    #: The id the platform reserved for this artifact, held under an
+    #: idempotency claim.  Create the artifact under exactly this id.
+    reserved_id: str
+    #: Deterministic seed derived from the plan, so a rerun is comparable.
+    seed: int
+
+    def call_tool(self, tool_name: str, args: dict) -> dict:
+        """Invoke a SAGE tool as the designer role.
+
+        The same choke point the model goes through: policy is checked, the
+        role allowlist applies, and an audit row is written whatever happens.
+        """
+
+    def reserve(self, key: str, object_type: str, load: Callable,
+                work: Callable[[str], Any]) -> str:
+        """Run ``work(object_id)`` at most once for ``key``.
+
+        For domains whose arm needs more than one persisted object (matter
+        derives a configuration before analysing it), so each gets its own
+        crash-safe reservation.
+        """
+
+
+@dataclass(frozen=True)
+class ExperimentArm:
+    """One arm of an experiment, as the designer specified it."""
+
+    #: "baseline" or "candidate".  A plan has one baseline and one or more
+    #: candidates; the platform enforces nothing else about the shape.
+    kind: str
+    #: Position within the plan's steps, so a domain can label its arms.
+    index: int
+    #: Domain-opaque step content.  The platform never reads inside this.
+    payload: dict[str, Any] = field(default_factory=dict)
+    #: The artifact id of the baseline, when submitting a candidate that is
+    #: derived from it (matter mutates its parent; most domains ignore it).
+    baseline_artifact_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ExperimentProtocol:
+    #: Plugin id this protocol belongs to; plans name it to select a domain.
+    domain: str
+    #: Object type recorded in the idempotency ledger for an arm's artifact
+    #: (e.g. "matter_analysis").  Appears in crash-recovery records, so it
+    #: should stay stable across versions.
+    artifact_type: str
+    submit: Callable[..., str]
+    exists: Callable[[str], bool]
+    verify: Callable[..., dict]
+    compare: Callable[..., dict]
+    #: Human-readable, shown on the Plugins page and in plan decisions.
+    description: str = ""

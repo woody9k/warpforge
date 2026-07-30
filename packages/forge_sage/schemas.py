@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Literal
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -33,13 +35,30 @@ class PlannerOutput(BaseModel):
 
 
 class PlanStepSpec(BaseModel):
-    kind: str  # "baseline" | "mutation"
+    """One arm of an experiment.
+
+    The platform reads only ``kind`` and ``domain``; everything a domain
+    needs to run the arm lives in ``payload``, which the platform never
+    looks inside.  That is what lets a plan describe a pendulum release or
+    a metric evaluation without the loop knowing either.
+    """
+
+    #: "baseline" | "candidate".  "mutation" is accepted as the pre-P-4
+    #: spelling of "candidate" so stored plans keep executing.
+    kind: str
+    #: Plugin id supplying the experiment protocol.  Optional when exactly
+    #: one is installed; required when several are.
+    domain: str | None = None
+    #: Domain-opaque arm content.
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+    #: _compat_ (pre-P-4): domain fields that used to live at the top level.
+    #: Populated plans still work — sage_protocol folds these into `payload`
+    #: when it is absent.  Remove once no stored plan uses them.
     metric_hash: str | None = None
-    #: For matter steps: the id of the (allowlisted) configuration to analyze.
     configuration_id: str | None = None
     matter_version: str | None = None
     mutation_operator: str | None = None
-    #: Component the mutation operator targets (e.g. "stack").
     mutation_target: str | None = None
     parameters: dict[str, float] = Field(default_factory=dict)
 

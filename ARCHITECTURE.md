@@ -384,6 +384,15 @@ the error surfaced in `/api/v1/health` and Admin) and never blocks startup.
 | `add_task_type` | generic Celery workers + registry-driven queue routing |
 | `add_persistence_metadata` | SQLite dev bootstrap + Alembic autogenerate (table names and the unified migration history are unchanged) |
 | `add_sage_pack` | role-prompt composition: domain expertise joins the instruction half, covered by the recorded prompt hash |
+| `add_experiment_protocol` | the governed loop: how this domain submits an arm, checks it exists, verifies its evidence, and compares arms (backlog P-4) |
+
+**The governed loop is domain-neutral.** `sage_runtime` drives the
+protocol a plan's domain supplies: it owns the state machine, reserve-first
+idempotency, human gates, decisions, budgets and audit; the plugin owns what
+"run an arm" and "compare arms" mean. A plan is a baseline arm plus one or
+more candidates, each carrying a payload the platform never reads inside. So
+a domain that can express its experiment as *arms to compare* can run a
+research program, with no platform change.
 
 **Conformance.** `python -m forge_sdk.testing --all` checks installed
 plugins against the contract: manifest validity, platform-range
