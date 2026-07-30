@@ -98,9 +98,9 @@ def _alembic(url: str, revision: str) -> None:
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "apps" / "migrations"))
     cfg.set_main_option("sqlalchemy.url", url)
-    # migrations/env.py prefers DATABASE_URL over the ini when it is set, and
+    # apps/migrations/env.py prefers DATABASE_URL over the ini when it is set, and
     # the fixtures set it — keep the two in agreement.
     previous = os.environ.get("DATABASE_URL")
     os.environ["DATABASE_URL"] = url
@@ -119,7 +119,7 @@ def _head_revision() -> str:
     from alembic.script import ScriptDirectory
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "apps" / "migrations"))
     return ScriptDirectory.from_config(cfg).get_current_head()
 
 

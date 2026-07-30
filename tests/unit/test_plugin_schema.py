@@ -17,7 +17,7 @@ import ast
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-MIGRATIONS = REPO / "migrations" / "versions"
+MIGRATIONS = REPO / "apps" / "migrations" / "versions"
 
 #: Tables in the platform's chain that a *plugin* owns, created before the
 #: domains were extracted. Nothing may be added here — a new plugin table

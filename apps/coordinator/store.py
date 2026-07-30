@@ -328,7 +328,7 @@ def all_metadata() -> list:
     tables already own every table, and splitting the history is a Phase 3
     concern (it needs a stamp-bootstrapping migration; see
     docs/platform-split-plan.md §6).  Used by the SQLite bootstrap and by
-    ``migrations/env.py`` for autogenerate.
+    ``apps/migrations/env.py`` for autogenerate.
     """
     from apps.plugins.registry import get_registry
 
@@ -355,7 +355,7 @@ def _ensure_schema(eng) -> None:
       pre-SAGE head) and stayed there, because Alembic aborts before stamping.
 
     Compose is not exposed — ``migrate`` gates ``api`` and the workers with
-    ``service_completed_successfully``, and ``migrations/env.py`` imports only
+    ``service_completed_successfully``, and ``apps/migrations/env.py`` imports only
     ``Base`` — but any hand-rolled PostgreSQL deployment is.
 
     So on a server database we create nothing and fail loudly.  A schema

@@ -15,7 +15,9 @@ COPY packages ./packages
 # arrive with the apps COPY below rather than needing their own line.
 COPY apps ./apps
 COPY alembic.ini ./
-COPY migrations ./migrations
+# migrations/ lives under apps/ (and arrives with the apps COPY above) so it
+# ships as package data — an installed platform must be able to migrate its
+# own database.
 COPY scripts ./scripts
 COPY docker/requirements-agent.txt ./docker/requirements-agent.txt
 RUN pip install --no-cache-dir --no-deps -e .

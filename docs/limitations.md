@@ -534,6 +534,12 @@ append-only** — rewriting them would strand every deployment that has run
 them. `tests/unit/test_plugin_schema.py` grandfathers exactly those seven
 tables by name and fails on any new one.
 
+Fixing this exposed a second packaging fault of the family that has now bitten
+four times (SAGE prompts, the SPA, plugin subpackages, and this): the platform
+wheel shipped **no core migrations at all**, because `migrations/` sat at the
+repo root where package data cannot reach it. It lives under `apps/` now, like
+the prompts, and an installed platform can migrate its own database.
+
 P6. **`apps/mcp/resources.py` still reads geometry records directly**
 (via `apps.api.geometry` handlers and the bundle-manifest compat shim). The
 MCP tool modules are classified plugin-owned; the resource surface follows

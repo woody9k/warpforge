@@ -82,6 +82,10 @@ namespaces = false
 # API answered fine and the browser got a 404).
 apps = [
     "prompts/sage/*.md",
+    # The Alembic chain. Undeclared, an installed platform cannot migrate
+    # its own database (P-5) — and a plugin's branch is package data of the
+    # plugin for the same reason.
+    "migrations/*.py", "migrations/*.mako", "migrations/versions/*.py",
     "web/static/*.html", "web/static/*.css", "web/static/*.js",
     "web/static/js/*.js",
 ]

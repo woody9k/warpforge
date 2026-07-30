@@ -35,8 +35,11 @@ from pathlib import Path
 
 log = logging.getLogger("forge.migrate")
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-CORE_SCRIPT_LOCATION = str(REPO_ROOT / "migrations")
+#: Resolved from the ``apps`` package, not the repo root: an installed
+#: platform has no repo root, and a wheel that omits its migrations cannot
+#: migrate its own database — the same failure that once shipped a wheel
+#: with no SAGE prompts and no SPA.
+CORE_SCRIPT_LOCATION = str(Path(__file__).resolve().parents[1] / "migrations")
 CORE_VERSION_TABLE = "alembic_version"
 
 
