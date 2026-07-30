@@ -247,32 +247,48 @@ def _h_design(run: ResearchRun, program: ResearchProgram):
 
 def _materialize_plan(program: ResearchProgram, hyp: Hypothesis,
                       output: DesignerOutput) -> ExperimentPlan:
-    """Validate the designer's output against policy and persist the plan.
+    """Validate the designer's output and persist the plan.
 
-    v0.1 slice constraint: exactly one baseline + one mutation step, both on
-    allowlisted assets.  Violations are runtime failures, not negotiations.
+    The platform checks the *shape* of an experiment — one baseline, at
+    least one candidate, a single resolvable domain with a protocol
+    installed — and hands each arm to that domain to check against the
+    program's policy.  Domain vocabulary (which configurations, which
+    operators, which metrics) belongs to the domain; the platform never
+    learned to read it.
+
+    Fail-early, not fail-only: an arm that slips past design-time
+    validation still meets the allowlists at submission, because submission
+    goes through the SAGE tool layer.  Violations here are runtime
+    failures, not negotiations.
     """
 
     steps = [PlanStepSpec.model_validate(s) for s in
              [s.model_dump() if hasattr(s, "model_dump") else s for s in output.steps]]
-    kinds = sorted(s.kind for s in steps)
-    if kinds != ["baseline", "mutation"]:
-        raise ToolExecutionError(
-            f"v0.1 plans must be exactly [baseline, mutation]; got {kinds}")
-    for s in steps:
-        # Fail closed at design time: every v0.1 step must name an allowlisted
-        # configuration — a missing id is a validation failure here, never a
-        # surprise at execution.
-        if not s.configuration_id:
-            raise ToolExecutionError(
-                f"plan step {s.kind!r} has no configuration_id")
-        if s.configuration_id not in program.policy.allowed_matter_versions:
-            raise ToolExecutionError(
-                f"configuration {s.configuration_id!r} not allowlisted")
-        if s.kind == "mutation" and s.mutation_operator not in \
-                program.policy.allowed_mutation_operators:
-            raise ToolExecutionError(
-                f"operator {s.mutation_operator!r} not allowlisted")
+    draft = ExperimentPlan(
+        program_id=program.id, hypothesis_id=hyp.id,
+        rationale=output.rationale,
+        experiment_specs=[s.model_dump(mode="json") for s in steps],
+        baselines=output.baselines,
+        comparison_strategy=output.comparison_strategy,
+        validations=output.validations,
+        resource_estimate={"cpu_core_hours": output.estimated_cpu_core_hours},
+        status=PlanStatus.DRAFT,
+    )
+    try:
+        protocol = sage_protocol.resolve(sage_protocol.plan_domain(draft))
+        arms = sage_protocol.arms_from_plan(draft)
+    except sage_protocol.NoExperimentProtocol as exc:
+        raise ToolExecutionError(str(exc)) from exc
+
+    if protocol.validate_arm is not None:
+        for arm in arms:
+            try:
+                protocol.validate_arm(program, arm)
+            except Exception as exc:
+                raise ToolExecutionError(
+                    f"{protocol.domain} rejected the {arm.kind} arm: {exc}"
+                ) from exc
+
     plan = ExperimentPlan(
         program_id=program.id, hypothesis_id=hyp.id,
         rationale=output.rationale,

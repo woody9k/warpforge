@@ -29,6 +29,10 @@ Four operations, deliberately:
     the platform's "worker results are evidence, not verdict" rule expressed
     per domain: the submitter never certifies its own output.
 
+``validate_arm(program, arm)`` *(optional)*
+    Reject an arm at design time — before approval, before execution — when
+    the program's policy does not permit it.
+
 ``compare(ctx, artifacts, mode, tolerances) -> dict``
     ``mode="arms"`` compares the arms of one experiment (what the analyst
     role reads); ``mode="repeat"`` compares an original against its rerun
@@ -102,5 +106,15 @@ class ExperimentProtocol:
     exists: Callable[[str], bool]
     verify: Callable[..., dict]
     compare: Callable[..., dict]
+    #: Optional: pre-validate one arm against the program's policy at design
+    #: time, raising to reject the plan before anything runs.
+    #:
+    #: This is a *fail-early* courtesy, not the enforcement point.  The
+    #: authoritative check happens when the arm is submitted, because that
+    #: goes through the SAGE tool layer where the platform applies the
+    #: allowlists, role scoping and audit that a plugin cannot widen.  A
+    #: protocol that skips validation here gets a louder failure later, not
+    #: a laxer one.
+    validate_arm: Callable[..., None] | None = None
     #: Human-readable, shown on the Plugins page and in plan decisions.
     description: str = ""
