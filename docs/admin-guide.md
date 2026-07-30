@@ -34,7 +34,7 @@ four different commands, plus two infrastructure containers:
 |---|---|---|
 | `postgres` | PostgreSQL 16, the system of record | internal only |
 | `redis` | Celery broker **and** result backend | internal only |
-| `migrate` | one-shot `alembic upgrade head`; every other app service waits for it to complete successfully | — |
+| `migrate` | one-shot `python -m apps.coordinator.migrate` — the platform's Alembic chain, then each installed plugin's own branch (P-5); every other app service waits for it to complete successfully | — |
 | `api` | FastAPI (`apps.api.main:app`) under uvicorn — the HTTP surface *and* the coordinator logic *and* the static SPA at `/` | published on `${FORGE_PORT:-8000}` |
 | `worker-symbolic` | Celery worker on queue `symbolic` (exact tensor algebra, concurrency 1, 4 GB limit) | pulls from Redis |
 | `worker-numerical` | Celery worker on queue `numerical` (grid evaluation, concurrency 2, 4 GB limit) | pulls from Redis |
@@ -408,14 +408,24 @@ open them; see `CLAUDE.md` §6 and `docs/matter-forge-design.md` §9.
 
 Alembic is authoritative; head is **`c5e8a72b4f10`** (`sage_provider_config`).
 
+Each installed plugin owns a **separate** branch with its own version table
+(`alembic_version_<plugin id>`), so plugin schema advances independently of
+core schema. `python -m apps.coordinator.migrate` runs core first, then every
+installed plugin's branch. Bare `alembic upgrade head` runs the platform's
+chain **only** — a plugin's tables would simply be missing, which is exactly
+the failure P-5 fixed (`relation "pendulum_runs" does not exist`).
+
 ```bash
 # compose runs this for you as the `migrate` service before api/workers start
 DATABASE_URL=postgresql+psycopg2://forge:forge@postgres:5432/forge \
-  alembic upgrade head
+  python -m apps.coordinator.migrate
 
 # local dev
-DATABASE_URL=sqlite:///./dev.db PYTHONPATH=. .venv/bin/alembic upgrade head
-alembic current            # what this database is at
+DATABASE_URL=sqlite:///./dev.db PYTHONPATH=. \
+  .venv/bin/python -m apps.coordinator.migrate
+python -m apps.coordinator.migrate --list   # branches that would run
+python -m apps.coordinator.migrate --core   # platform chain only
+alembic current            # what this database is at (core branch)
 alembic heads              # what the code expects
 ```
 

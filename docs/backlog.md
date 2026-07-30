@@ -403,9 +403,25 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   should *say* about two spacetimes (energy-condition summaries? the
   `forge_verify` equivalence ladder?), which is a physics question, not a
   plumbing one. Lives in forge-experiments.
-* **P-5 Per-plugin Alembic version tables.** The deferred half of the
-  persistence split (limitations P5): plugin migration branches with a
-  stamp-bootstrapping migration for existing deployments.
+* ~~**P-5 Per-plugin Alembic version tables.**~~ **Done 2026-07-30.**
+  Plugins declare a branch (`registry.add_migrations(script_location)`), get
+  their own version table (`alembic_version_<id>` by default), and
+  `python -m apps.coordinator.migrate` runs core then each installed
+  plugin's branch — the compose `migrate` service now calls it instead of
+  bare `alembic upgrade head`. `forge_sdk.migrations.run_migrations` keeps a
+  plugin's `env.py` to two lines and makes the one fatal mistake (writing the
+  head into `alembic_version` instead of the assigned table) impossible to
+  make by copying the stock template.
+
+  No stamp-bootstrapping migration was needed after all: the pre-split
+  revisions that create geometry's and matter's tables stay in the core
+  chain, because migration history is append-only and rewriting it would
+  strand every existing deployment. `tests/unit/test_plugin_schema.py`
+  grandfathers those seven tables by name and fails on any new one.
+
+  Found and fixed as a **live bug**: a plugin whose tables were in no
+  migration had no schema on PostgreSQL at all (`relation "pendulum_runs"
+  does not exist`), which SQLite's `create_all` path hid completely.
 * ~~**P-6 Scoring contract.**~~ **Closed 2026-07-30 as premature — not
   built.** D4 split `forge_scoring` into a domain half (the warp scoring
   function, which left with the geometry plugin) and a core half: a

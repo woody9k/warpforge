@@ -99,7 +99,12 @@ services:
 
   migrate:
     <<: *app
-    command: alembic upgrade head
+    # Not `alembic upgrade head`: that runs the platform's chain only, and
+    # each plugin owns its own branch with its own version table (P-5). A
+    # plugin whose tables are in no migration has no schema at all on
+    # PostgreSQL — the SQLite dev path hides it, because create_all runs
+    # there.
+    command: python -m apps.coordinator.migrate
     restart: "no"
 
   api:

@@ -116,8 +116,11 @@ scripts/forge-clean.sh         # stop and DESTROY all three volumes (prompts)
 scripts/forge-status.sh        # containers + health + volume locations
 # NOTE: if host port 8000 is taken, use:  FORGE_PORT=8100 scripts/forge-up.sh
 
-# database migrations (Alembic; DATABASE_URL selects backend)
-DATABASE_URL=sqlite:///./dev.db PYTHONPATH=. .venv/bin/alembic upgrade head
+# database migrations. Core AND every installed plugin's branch (P-5):
+# plain `alembic upgrade head` runs the platform's chain only, so a plugin's
+# tables would be missing on any server database.
+DATABASE_URL=sqlite:///./dev.db PYTHONPATH=. .venv/bin/python -m apps.coordinator.migrate
+DATABASE_URL=sqlite:///./dev.db PYTHONPATH=. .venv/bin/python -m apps.coordinator.migrate --list
 # after changing a SQLAlchemy model in apps/coordinator/store.py:
 DATABASE_URL=sqlite:///./gen.db PYTHONPATH=. .venv/bin/alembic revision --autogenerate -m "msg"
 ```

@@ -261,3 +261,65 @@ def test_sqlite_still_bootstraps_without_alembic(tmp_path, fresh_store):
     tables = _tables(f"sqlite:///{tmp_path}/dev.db")
     assert "sage_approvals" in tables   # core
     assert "fabric_jobs" in tables      # core
+
+
+# ------------------------------------------------- plugin branches (P-5)
+
+@pytest.mark.postgres
+def test_a_plugin_branch_creates_its_tables_on_postgres(pg_url, fresh_store,
+                                                        monkeypatch, tmp_path):
+    """The failure this fixes, on the database where it actually happened.
+
+    A plugin whose tables were in no migration had no schema on a server
+    database: ``relation "pendulum_runs" does not exist``, confirmed live on
+    2026-07-30. SQLite never showed it, because ``create_all`` runs there.
+    """
+    sys.path.insert(0, str(REPO_ROOT / "tests"))
+    import plugin_fixture
+    from forge_sdk import PluginManifest, SimplePlugin
+
+    branch = tmp_path / "widget-migrations"
+    (branch / "versions").mkdir(parents=True)
+    (branch / "env.py").write_text(
+        "from forge_sdk.migrations import run_migrations\n\nrun_migrations()\n")
+    (branch / "script.py.mako").write_text("# ${message}\n")
+    (branch / "versions" / "0001.py").write_text(
+        '''"""widget initial"""
+from alembic import op
+import sqlalchemy as sa
+
+revision = "widget0001"
+down_revision = None
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        "widget_samples",
+        sa.Column("id", sa.String(64), primary_key=True),
+        sa.Column("label", sa.String(64), nullable=False),
+        sa.Column("created_at", sa.DateTime, nullable=False),
+    )
+
+
+def downgrade() -> None:
+    op.drop_table("widget_samples")
+''')
+
+    monkeypatch.setenv("DATABASE_URL", pg_url)
+    store = fresh_store(pg_url)
+    plugin_fixture.install(monkeypatch, SimplePlugin(
+        PluginManifest(id="widget", display_name="W", version="1.0.0"),
+        register=lambda r: (r.add_persistence_metadata(
+            plugin_fixture.WidgetBase.metadata),
+            r.add_migrations(str(branch)))))
+
+    from apps.coordinator import migrate
+    assert migrate.upgrade_all() == ["core", "widget"]
+
+    tables = set(inspect(create_engine(pg_url)).get_table_names())
+    assert "widget_samples" in tables
+    assert {"alembic_version", "alembic_version_widget"} <= tables
+    # and the app opens it: the schema is Alembic-owned, so no create_all
+    assert store.engine() is not None
