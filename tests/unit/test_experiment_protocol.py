@@ -126,6 +126,25 @@ def test_arms_are_read_baseline_first_with_n_candidates():
     assert {a.index for a in arms} == {0, 1, 2}  # original positions preserved
 
 
+def test_legacy_fields_survive_a_planstepspec_round_trip():
+    """Regression: the compat fold must fire for a *dumped* PlanStepSpec.
+
+    A dump always carries ``payload={}``, so an ``is None`` test dropped
+    every legacy field and the domain saw an empty arm.  Caught by running
+    a stored-shape matter plan end to end, not by hand-built dicts.
+    """
+    from apps.coordinator import sage_protocol
+    from forge_sage.schemas import PlanStepSpec
+
+    steps = [PlanStepSpec(kind="baseline", configuration_id="cfg-1"),
+             PlanStepSpec(kind="mutation", configuration_id="cfg-1",
+                          mutation_operator="alter_separation")]
+    plan = _Plan([s.model_dump(mode="json") for s in steps])
+    arms = sage_protocol.arms_from_plan(plan)
+    assert arms[0].payload["configuration_id"] == "cfg-1"
+    assert arms[1].payload["mutation_operator"] == "alter_separation"
+
+
 def test_pre_p4_plans_still_execute():
     """A plan stored before the rename: kind="mutation", domain fields at the
     top level, no payload.  It must keep running, or upgrading the platform
