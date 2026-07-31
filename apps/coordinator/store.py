@@ -369,12 +369,14 @@ def all_metadata() -> list:
     Platform-split ownership note: the *model classes* for geometry and
     matter tables live with their plugins (``store_geometry`` /
     ``store_matter``) and reach the platform only through
-    ``registry.add_persistence_metadata``.  The Alembic *history* stays
-    unified in ``migrations/`` for now — existing deployments' version
-    tables already own every table, and splitting the history is a Phase 3
-    concern (it needs a stamp-bootstrapping migration; see
-    docs/platform-split-plan.md §6).  Used by the SQLite bootstrap and by
-    ``apps/migrations/env.py`` for autogenerate.
+    ``registry.add_persistence_metadata``.  Since P-5 each plugin also owns
+    its own Alembic branch and version table, run by
+    ``apps.coordinator.migrate`` after the core chain; the pre-split
+    revisions that create geometry's and matter's tables stay in the core
+    chain because migration history is append-only.  Used by the SQLite
+    bootstrap and by ``apps/migrations/env.py`` for autogenerate — where it
+    is worth knowing that autogenerate only sees *installed* plugins, so
+    running it without them proposes dropping their tables.
     """
     from apps.plugins.registry import get_registry
 

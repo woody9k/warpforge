@@ -470,11 +470,18 @@ scenarios, real PostgreSQL, governed-loop demos).**
 history-preserving `git filter-repo` extraction into
 `woody9k/forge-experiments`, two-dist packaging, `forge.plugins` entry
 points, and a platform cutover that deleted 12,631 lines of domain code.
-Deviations worth noting: the platform still reaches installed plugins
-through three named runtime seams (domain_store, MCP resources, agent
-suites) rather than being fully domain-blind — that waits on the
-observation envelope (P-4); and per-plugin Alembic version tables were
-deferred again (P-5). Original plan text follows.
+Deviations worth noting *at the time*: the platform still reached installed
+plugins through three named runtime seams (domain_store, MCP resources,
+agent suites) rather than being fully domain-blind, and per-plugin Alembic
+version tables were deferred again.
+
+**Both closed 2026-07-30.** P-4 deleted `domain_store` (the governed loop
+and evidence verification drive a plugin-supplied `ExperimentProtocol`);
+P-3 deleted the agent's pair (it named `forge_geometry` in two literal
+strings, so every fabric job was assumed to be a geometry experiment); and
+P-5 gave each plugin its own Alembic branch and version table. Only the MCP
+resource surface still resolves a domain by name. Original plan text
+follows.
 
 **Phase 3 — Extract Forge Experiments.** Create `forge-experiments` repo
 (history-preserving `git filter-repo` extraction of moved paths so blame and

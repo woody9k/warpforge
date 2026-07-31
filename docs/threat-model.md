@@ -127,7 +127,8 @@ coordinator.
 Residual (documented in limitations): a *crashed* holder blocks its
 idempotency key until the lease expires (`FORGE_SAGE_CLAIM_LEASE_S`, default
 900 s) — a self-inflicted denial of service on one key, bounded and
-recoverable, never a lost or duplicated object (S1d); no HTTP auth on the
+recoverable, never a lost or duplicated object (S1d); authentication is
+required by default but is not transport security, on the
 admin surface — same localhost-only deployment stance as the rest of the
 platform (#13).
 

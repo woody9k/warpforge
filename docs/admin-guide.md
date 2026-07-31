@@ -398,7 +398,8 @@ credentials as well as environment ones.
 
 That protects **the artifact** — the database file, a backup, a `pg_dump`.
 
-It does **not** protect the endpoint. With no HTTP auth, anyone who can reach
+It does **not** protect the endpoint beyond requiring an administrator
+(§4.1). Anyone who can reach
 the admin port can write a credential, cause it to be used, and delete one
 (limitations S1f). The `GET /api/v1/sage-admin/providers` response says so in a
 `warning` field, on purpose.
@@ -424,7 +425,7 @@ keys it runs on. The same split exists in the fabric: the admin API
 certificate-signed agent API (`/api/v1/agents/*`), and a worker certificate
 carries no admin authority — a worker cannot approve itself.
 
-Note what the split does *not* do: with no HTTP auth, both routers are equally
+Note what the split does *not* do: both routers are equally
 reachable by anything that can open a socket. The guarantee is "a model cannot
 reach admin", not "a person cannot".
 

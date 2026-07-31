@@ -411,6 +411,29 @@ plugin's docs inherit them.
   is `tests/plugin_fixture.py`, a synthetic domain complete enough to drive
   the real machinery end to end. When platform behavior can only be reached
   through a plugin, make the fixture reach it.
+- **`alembic revision --autogenerate` will propose dropping every plugin
+  table.** `all_metadata()` only sees *installed* plugins, so running it in a
+  platform-only venv emitted seven `op.drop_table` calls for geometry and
+  matter alongside the tables actually wanted. Read what autogenerate writes;
+  on this codebase it can only ever be a starting point, and a plugin's own
+  schema belongs in that plugin's branch anyway (P-5).
+- **A DOM assertion is not a rendering assertion.** The login gate's
+  `.login-gate { display: flex }` sat *after* `.hidden { display: none }` with
+  equal specificity, so source order won: hiding the gate changed its class
+  list and nothing on screen. Every DOM check passed; only a screenshot
+  showed it. When a change is visual, look at the pixels — capture with CDP
+  `Page.captureScreenshot` **and `fromSurface: false`**, because the surface
+  capture returns a stale frame after scripted interaction.
+- **`hashlib.scrypt` needs an explicit `maxmem`.** OpenSSL refuses above
+  32 MB by default and the usual "strong" parameters (n=2**15) need ~33, so
+  it raises `memory limit exceeded` rather than quietly producing a weaker
+  hash. Pass `maxmem` whenever you touch the work factors.
+- **The test suite runs with `FORGE_AUTH=off`,** set once in
+  `tests/conftest.py`, so the several hundred tests written before
+  authentication keep testing what they were written to test. Anything that
+  exercises the gate carries the `auth` marker and sets the variable itself.
+  If you add a route, it is protected by default — the exemption list is in
+  `apps/api/auth.py` and `test_auth.py` asserts it in full.
 - **Verify a boundary by installing across it.** Every real bug in the
   cutover (unpackaged prompts, geometry capability names hardcoded in
   fabric, the agent bundle shipping a domain, the packaging fault above)
@@ -515,11 +538,10 @@ plugin's docs inherit them.
 
 ## 9. Current state (as of v0.4, 2026-07)
 
-Done and validated: the four layers above. **509 tests pass (~4 min 5 s) with
-`FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL; without one, 504 pass and
-the five `postgres`-marked schema-ownership tests skip. `-m "not slow"` selects
-507, ~2 min 50 s, and drops the two warp-metric cross-backend comparisons.** The full
-stack runs in Docker; the agent installer works end-to-end on Linux (verified
+Done and validated: the four layers above. **The platform is 499 tests
+(~1 min 40 s); with `FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL, six
+more `postgres`-marked tests run instead of skipping. `forge-experiments`
+adds 176 against an installed platform wheel.** The full stack runs in Docker; the agent installer works end-to-end on Linux (verified
 live) and, as of 2026-07-26, on physical Windows hardware too (F-10 closed):
 the first run found the Scheduled Task daemonization step silently failing
 and misreporting success, and after the fix a second run on the same host
@@ -595,17 +617,39 @@ deliberately unbuilt (`docs/plugin-installation-design.md`): it is code
 execution as the Forge process, and the default deployment has no
 authentication.
 
+**P-series burn-down + authentication (2026-07-30, PRs #78–#82 +
+forge-experiments #6–#7).** Every remaining separation item turned out to be
+a live bug rather than tidying:
+
+- **P-3** — the agent named `forge_geometry` in two literal strings, so a new
+  plugin's self-test suites were invisible and **every fabric job was assumed
+  to be a geometry experiment**. Plugins declare a `forge.worker` entry point
+  (`SUITES`, `JOB_EXECUTORS`) that must import with no database; the agent
+  dispatches on `job_type`. Plugin *distribution* stays an operator act
+  (`agent-install.sh --plugin`).
+- **P-5** — a plugin whose tables were in no migration had **no schema at all**
+  on PostgreSQL (`relation "pendulum_runs" does not exist`; SQLite hid it via
+  `create_all`). Plugins ship their own Alembic branch and version table;
+  `python -m apps.coordinator.migrate` runs core then each branch.
+- **F-14** — `register_local_host()` deleted; compose runs a real
+  `local-agent` that enrols over the ordinary API and needs one human approval.
+- **P-6** — closed unbuilt, as premature. No consumer.
+- **Authentication (#82)** — required by default; see §4.1 of the admin guide.
+
+Still open by choice: **P-7** (UI plugin installation — auth unblocked it, but
+source allowlisting, signature verification and schema-arrival semantics have
+no answers yet) and **P-9** (an experiment protocol for geometry — blocked on
+what `compare` should *say* about two spacetimes, which is a physics decision).
+
 **Known open threads, as of 2026-07-27** — read these before assuming
 something is broken:
 
-- **F-14 / limitations #28: the default `docker compose up` stack has no
-  schedulable Worker Fabric capacity.** The coordinator self-registers as a
-  host but nothing ever runs its self-tests, so it sits at `validating`
-  forever and `POST /api/v1/jobs` has nowhere to land until a real agent
-  enrolls. `/api/v1/experiments` is unaffected — it always goes to the Celery
-  workers. Not yet fixed: the two candidate fixes are in the backlog entry
-  and the choice is an infrastructure decision (a new persistent container,
-  new startup ordering), deliberately left to the operator.
+- **The default stack needs one human approval before it can run a fabric
+  job.** The compose `local-agent` enrols itself but arrives
+  `pending_approval` like any other host; approve it once on Admin → Workers.
+  Until then the fleet is honestly empty. (This replaced F-14, where the
+  coordinator self-registered a host nothing ever validated and the stack had
+  no schedulable capacity at all while appearing to have some.)
 - **B-25: `create_all` can hand Alembic an unstamped schema.** Observed once
   and not reproduced; compose ordering protects the supported path. See
   limitations #11.
