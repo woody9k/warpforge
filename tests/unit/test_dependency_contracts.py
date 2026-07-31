@@ -84,7 +84,11 @@ def _package_files():
 
 def test_platform_ships_no_domain_packages():
     """The cutover's headline property: this repository contains no physics."""
-    present = {p.name for p in (REPO / "packages").iterdir() if p.is_dir()}
+    # *.egg-info is build metadata an editable install leaves behind, not a
+    # package. Without this the contract fails in any checkout that has been
+    # pip-installed editable — i.e. every developer's, but not CI's.
+    present = {p.name for p in (REPO / "packages").iterdir()
+               if p.is_dir() and not p.name.endswith(".egg-info")}
     assert not (present & DOMAIN_PACKAGES), (
         f"domain packages found in the platform: {sorted(present & DOMAIN_PACKAGES)}")
     assert present == PLATFORM_PACKAGES

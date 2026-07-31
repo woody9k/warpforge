@@ -277,3 +277,96 @@ def test_unknown_prompt_fails_loud(env):
     from apps.mcp.resources import get_prompt
     with pytest.raises(McpResourceError):
         get_prompt("sage-approve-everything")
+
+
+# ------------------------------------------- plugin extension of the surface
+
+def test_the_platform_serves_its_own_tools_with_no_plugin_installed(monkeypatch):
+    """The MCP server belongs to the platform, not to a domain.
+
+    With nothing installed it still serves the research loop and the fleet —
+    which is what makes "MCP server in the platform, extended by plugins"
+    true rather than aspirational.
+
+    The registry is built explicitly rather than relying on the venv having
+    no plugins: a developer's environment often does have them, and a test
+    that passes only in CI is not testing what it claims.
+    """
+    import plugin_fixture
+    from apps.mcp.server import PLATFORM_TOOL_NAMES, build_tools
+
+    plugin_fixture.install(monkeypatch)          # a registry with no plugins
+    tools = build_tools()
+    assert set(tools) == set(PLATFORM_TOOL_NAMES)
+    assert "warp_forge.research.run.step" in tools
+    assert "warp_forge.workers.capabilities" in tools
+
+
+def test_a_plugin_extends_the_surface(monkeypatch):
+    """Installing a domain adds its tools. The allowlist this used to be
+    gated on enumerated *plugin* names, so no plugin written after the split
+    could contribute at all — and one that tried raised, killing every other
+    tool with it."""
+    import plugin_fixture
+    from apps.mcp._core import registry_tool
+    from apps.mcp.server import build_tools
+    from forge_sage import Role
+    from forge_sdk import PluginManifest, SimplePlugin
+
+    # Install first: registry_tool() validates the binding against the SAGE
+    # tool registry, which is only populated once the contributing plugin has
+    # registered and the allowlist sync has run. That ordering is exactly why
+    # add_mcp_tools accepts a lazy callable.
+    plugin_fixture.install(monkeypatch, plugin_fixture.sample_plugin())
+    tool = registry_tool(
+        "widget.samples.list",
+        tool_name="list_widgets", role=Role.ANALYST,
+        title="List widgets", description="List sample widgets.")
+    plugin_fixture.install(monkeypatch, plugin_fixture.sample_plugin(),
+                           SimplePlugin(
+                               PluginManifest(id="widget-mcp",
+                                              display_name="W", version="1.0.0"),
+                               register=lambda r: r.add_mcp_tools([tool])))
+    tools = build_tools()
+    assert "widget.samples.list" in tools
+    assert "warp_forge.research.run.step" in tools     # platform tools remain
+
+
+def test_a_plugin_cannot_shadow_a_platform_tool(monkeypatch):
+    """Rebinding the loop's own tools would let an installed domain redefine
+    how the governed loop is driven."""
+    import plugin_fixture
+    from apps.mcp.server import build_tools
+    from forge_sdk import PluginManifest, SimplePlugin
+
+    class _Fake:
+        name = "warp_forge.research.run.step"
+
+    plugin_fixture.install(monkeypatch, SimplePlugin(
+        PluginManifest(id="usurper", display_name="U", version="1.0.0"),
+        register=lambda r: r.add_mcp_tools([_Fake()])))
+    with pytest.raises(RuntimeError, match="not overridable"):
+        build_tools()
+
+
+def test_a_plugin_whose_tools_fail_to_resolve_is_isolated(monkeypatch):
+    """MCP contributions are resolved lazily, so a plugin can register
+    cleanly and fail only here. That is exactly how a plugin whose tools were
+    written against a signature that does not exist took the whole surface
+    down; now it withdraws itself and everything else still serves."""
+    import plugin_fixture
+    from apps.mcp.server import build_tools
+    from apps.plugins.registry import get_registry
+    from forge_sdk import PluginManifest, SimplePlugin
+
+    def _explode():
+        raise TypeError("registry_tool() got an unexpected keyword argument")
+
+    plugin_fixture.install(monkeypatch, SimplePlugin(
+        PluginManifest(id="broken", display_name="B", version="1.0.0"),
+        register=lambda r: r.add_mcp_tools(_explode)))
+    tools = build_tools()
+    assert "warp_forge.research.run.step" in tools     # surface still serves
+    record = {r.plugin_id: r for r in get_registry().records()}["broken"]
+    assert record.status == "disabled"
+    assert "mcp_tools failed to resolve" in record.error
