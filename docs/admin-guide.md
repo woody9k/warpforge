@@ -23,6 +23,51 @@ Where a statement is about intent rather than shipped behaviour it says so.
 
 ---
 
+## 0. Standing it up from nothing
+
+A Linux host with Docker and access to the two repositories needs nothing
+else — no Python, no pip. Verified end to end from clean clones on
+2026-07-31.
+
+```bash
+git clone git@github.com:woody9k/warpforge.git
+git clone git@github.com:woody9k/forge-experiments.git
+cd warpforge
+
+# 1. Stage the domains. The platform image ships no physics; this builds the
+#    plugin wheel into docker/plugins/, in a container if the host has no pip.
+scripts/forge-plugins.sh ../forge-experiments
+
+# 2. Build and start. --build is required the first time and after any change
+#    to code or staged plugins.
+scripts/forge-up.sh --build
+
+# 3. Get the administrator password. Logged exactly once, on first start.
+docker compose logs api | grep 'first administrator'
+```
+
+Then, in the UI at `http://localhost:8000`:
+
+1. **Sign in** as that administrator (change the password afterwards:
+   your account → change password, which ends every session).
+2. **Admin → Workers → approve `forge-local`.** The stack runs a real worker
+   agent; it enrols itself over the ordinary API but arrives
+   `pending_approval` like any other host. Approve it once and it self-tests
+   to `ready`. Until then `POST /api/v1/jobs` has nowhere to land — the
+   `/api/v1/experiments` path is unaffected, since it goes to the Celery
+   workers.
+
+Check what you got:
+
+```bash
+curl -s localhost:8000/api/v1/health | jq '{auth, plugins: [.plugins[].id]}'
+# {"auth": {"mode": "required", "users": 1},
+#  "plugins": ["geometry", "matter", "pendulum"]}
+```
+
+Before exposing it to anything but a trusted network, read §4.1: sign-in is
+required, but the transport is plain HTTP.
+
 ## 1. Deployment topology
 
 ### 1.1 Services

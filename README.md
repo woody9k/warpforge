@@ -138,19 +138,39 @@ FORGE_EAGER=1 python scripts/run_sage_demo.py   # the full governed loop, narrat
 
 ## Quick start (Docker)
 
-Docker is the portable path: it brings up Postgres, Redis, the API/UI and both
-Celery workers, and runs the migrations for you.
+Docker is the portable path: it brings up Postgres, Redis, the API/UI, both
+Celery workers and a worker agent, and runs the migrations for you (core
+chain plus each installed plugin's own branch).
+
+Docker is the only host requirement — no Python, no pip. The platform image
+ships **no physics**, so clone the experiments repo beside it and stage its
+plugins into the image:
 
 ```bash
 git clone git@github.com:woody9k/warpforge.git
+git clone git@github.com:woody9k/forge-experiments.git
 cd warpforge
-scripts/forge-up.sh
+scripts/forge-plugins.sh ../forge-experiments   # builds + stages the plugin wheel
+scripts/forge-up.sh --build
 ```
 
-> **Note (2026-07-29):** the image currently ships the platform only, so a
-> fresh compose stack has no geometry or matter until plugin installation
-> into the image is wired up (backlog P-8). Use the local install below for
-> the full product meanwhile.
+`forge-plugins.sh` builds the wheel in a throwaway container when the host has
+no Python with pip, and never writes into your checkout.
+
+**Sign in.** Authentication is required by default. The first start creates one
+administrator and logs its password **once**:
+
+```bash
+docker compose logs api | grep 'first administrator'
+```
+
+Set `FORGE_ADMIN_USERNAME` and `FORGE_ADMIN_PASSWORD` before the first start to
+choose them yourself and keep the password out of the log entirely.
+
+**Approve the local worker.** The stack runs a real worker agent, which enrolls
+over the ordinary API and waits for a human like any other host. Open
+Admin → Workers and approve `forge-local` once; it then self-tests and becomes
+schedulable. Until you do, the fleet is honestly empty.
 
 Then open <http://localhost:8000>. Select a metric, configure parameters and
 a 2-D grid slice, submit, and watch it run through the symbolic and numerical
