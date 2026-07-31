@@ -183,14 +183,25 @@ document.querySelectorAll("header nav button").forEach(btn => {
   });
 });
 
-document.querySelectorAll(".tabstrip[data-group] button").forEach(btn => {
-  btn.addEventListener("click", () => {
-    const group = btn.closest(".tabstrip").dataset.group;
-    const hash = group === "admin" ? `admin/${btn.dataset.pane}`
-      : `experiments/${GROUP_SECTION[group]}/${btn.dataset.pane}`;
-    if (location.hash.slice(1) === hash) applyRoute();
-    else location.hash = hash;
-  });
+// Delegated, not bound per button: plugin sections inject their tab strips
+// *after* this file runs, so `querySelectorAll(...).forEach(addEventListener)`
+// wired up only the strips that were already in index.html. When the plugin
+// markup moved out of index.html (2026-07-29) every plugin tab strip silently
+// stopped responding to clicks — the tabs rendered, looked inactive, and did
+// nothing. Delegation is what makes "injected later" and "works" the same
+// thing.
+document.addEventListener("click", (ev) => {
+  const btn = ev.target.closest(".tabstrip[data-group] button");
+  if (!btn) return;
+  const group = btn.closest(".tabstrip").dataset.group;
+  const section = GROUP_SECTION[group];
+  // A plugin whose section is not registered (disabled mid-session, or a
+  // strip from a plugin that failed to load) must not route into a dead hash.
+  if (group !== "admin" && !section) return;
+  const hash = group === "admin" ? `admin/${btn.dataset.pane}`
+    : `experiments/${section}/${btn.dataset.pane}`;
+  if (location.hash.slice(1) === hash) applyRoute();
+  else location.hash = hash;
 });
 
 window.addEventListener("hashchange", applyRoute);
@@ -246,6 +257,39 @@ async function requireSession() {
   return true;
 }
 
+// Plugin UI modules. This lives here rather than in boot.js because there
+// are *two* ways into a booted app — a page load with a valid session, and a
+// login on the gate — and both must load them. When only boot.js did it, the
+// second path produced a shell with no plugin sections at all: Experiments
+// rendered empty, and a reload "fixed" it, which is exactly the shape of bug
+// that survives testing.
+let _pluginModulesLoaded = false;
+
+async function loadPluginModules() {
+  if (_pluginModulesLoaded) return;        // idempotent: never load twice
+  _pluginModulesLoaded = true;
+  try {
+    const modules = await api("/ui/plugin-modules", { quiet: true });
+    await Promise.all((modules || []).map(m => new Promise((resolve) => {
+      const el = document.createElement("script");
+      el.src = m.url;
+      // A plugin whose UI fails to load must not stop the shell booting;
+      // its section simply does not appear, and the failure is visible in
+      // the console rather than as a blank page.
+      el.onload = resolve;
+      el.onerror = () => {
+        console.error(`plugin UI failed to load: ${m.url}`);
+        resolve();
+      };
+      document.head.appendChild(el);
+    })));
+  } catch (err) {
+    _pluginModulesLoaded = false;          // a failed load may be retried
+    console.error("could not fetch plugin UI modules", err);
+  }
+}
+
+
 function wireAuth() {
   document.getElementById("login-form")?.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -261,7 +305,10 @@ function wireAuth() {
     document.getElementById("login-password").value = "";
     hideLoginGate();
     showIdentity(await whoami());
-    ForgeUI.boot();               // load the views now that we may read them
+    // Plugin sections first, then boot: booting without them leaves the
+    // shell with nothing under Experiments.
+    await loadPluginModules();
+    ForgeUI.boot();
   });
 
   document.getElementById("signout")?.addEventListener("click", async () => {
