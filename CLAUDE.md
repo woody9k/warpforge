@@ -131,7 +131,10 @@ execution — used by tests and no-broker dev), `DATABASE_URL` (defaults to
 output), `FORGE_DATA_DIR` (fabric CA key + artifact secret + staging),
 `FORGE_PORT` (compose host port), `FORGE_BIND` (compose bind interface;
 defaults to `0.0.0.0` — the stack is reachable off-box with no auth unless
-set to `127.0.0.1`), `FORGE_BOOTSTRAP_ENROLLMENT_TOKEN=1` (mint a
+set to `127.0.0.1`), `FORGE_AUTH` (`required` by default — `off`
+disables HTTP authentication for local dev; the first start creates an
+admin and logs its password once unless `FORGE_ADMIN_USERNAME`/
+`FORGE_ADMIN_PASSWORD` are set), `FORGE_BOOTSTRAP_ENROLLMENT_TOKEN=1` (mint a
 single-use enrollment token into `FORGE_DATA_DIR` so the compose
 `local-agent` service can enrol itself — the F-14 fix; the host still
 needs one human approval),

@@ -162,13 +162,19 @@ it does not yet do.
       versus `alembic heads` is still the operator's check (admin guide §5.1).
 12. **Cancel is cooperative.** Cancelling marks the DB row; a task already
     executing finishes its phase (Celery time limits still bound it).
-13. **No auth.** No API keys, sessions, users, or in-process TLS: anyone
-    who can reach the port has every power the API has, including deciding
-    SAGE's human gates and reading or replacing stored provider
-    credentials. Note the compose stack **publishes on every interface by
-    default** (`FORGE_BIND=0.0.0.0`) — restrict it with
-    `FORGE_BIND=127.0.0.1` plus an SSH tunnel, or front it with an
-    authenticating TLS proxy. See `docs/admin-guide.md` §4.1.
+13. ~~**No auth.**~~ **Partly resolved 2026-07-30.** HTTP authentication
+    exists and is **required by default**: local accounts, database-backed
+    sessions, bearer tokens for scripts, and three roles. Every version row
+    now records the identity that was proven rather than a name the caller
+    typed. See `docs/admin-guide.md` §4.1.
+
+    What remains, and matters: **there is still no in-process TLS**, so
+    sessions and tokens travel in the clear. The compose stack publishes on
+    every interface by default (`FORGE_BIND=0.0.0.0`), which now costs an
+    attacker a credential rather than nothing at all — but on any untrusted
+    network, restrict it with `FORGE_BIND=127.0.0.1` plus an SSH tunnel, or
+    front it with a TLS-terminating proxy. Identity federation (OIDC/SAML)
+    and multi-tenancy are also still absent; a proxy can supply the first.
 14. **UI is minimal by design** — one heatmap visualization; no 3-D fields,
     vector fields, or geodesic views yet.
 15. **Worker capability matching is advisory** — workers advertise

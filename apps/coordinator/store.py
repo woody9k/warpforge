@@ -19,6 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from forge_domain.entities import content_hash as _content_hash
+from forge_domain.entities import utcnow
 
 
 def database_url() -> str:
@@ -266,6 +267,51 @@ class SageProviderConfigRow(Base):
     enabled = Column(Integer, nullable=False, default=0)
     updated_by = Column(String(128), nullable=False, default="")
     updated_at = Column(DateTime, nullable=False)
+
+
+class AuthUserRow(Base):
+    """A local operator account.
+
+    Only ever three roles: admin (approves, administers, will install
+    plugins), member (runs work), viewer (reads). More would be a policy
+    engine, and the platform already has one for what SAGE may do.
+    """
+
+    __tablename__ = "auth_users"
+    id = Column(String(64), primary_key=True)
+    username = Column(String(128), nullable=False, unique=True, index=True)
+    role = Column(String(16), nullable=False, default="member")
+    password_hash = Column(String(256), nullable=False)
+    disabled = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, nullable=False)
+
+
+class AuthSessionRow(Base):
+    """A browser session, stored so it can be revoked before it expires.
+
+    The id is the *digest* of the cookie value: a database dump does not
+    hand anyone a working session.
+    """
+
+    __tablename__ = "auth_sessions"
+    id = Column(String(64), primary_key=True)
+    user_id = Column(String(64), nullable=False, index=True)
+    created_at = Column(DateTime, nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+
+
+class AuthTokenRow(Base):
+    """A long-lived API token for scripts and CI. Stored as a digest."""
+
+    __tablename__ = "auth_tokens"
+    id = Column(String(64), primary_key=True)
+    user_id = Column(String(64), nullable=False, index=True)
+    name = Column(String(64), nullable=False, default="")
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    created_at = Column(DateTime, nullable=False)
+    expires_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+    revoked = Column(Integer, nullable=False, default=0)
 
 
 class SageIdempotencyRow(Base):
@@ -713,10 +759,30 @@ SAGE_VERSIONED_ENTITY_TYPES = ("program", "hypothesis", "plan", "claim")
 #: itself is written whether or not anyone set this.
 _SAGE_ACTOR: ContextVar[str] = ContextVar("sage_actor", default="unattributed")
 
+#: The *proven* identity for the current request, set by the authentication
+#: middleware.  Handlers label the actor with what they are doing
+#: ("api:create_program:…"); that describes the action, not the person, and
+#: the person is the half that used to be a self-declared string in the
+#: request body.  When both are known the version row records both.
+_AUTHENTICATED: ContextVar[str] = ContextVar("authenticated_actor", default="")
+
+
+@contextmanager
+def authenticated_as(username: str):
+    """Bind the proven identity for the duration of a request."""
+    token = _AUTHENTICATED.set((username or "")[:64])
+    try:
+        yield
+    finally:
+        _AUTHENTICATED.reset(token)
+
 
 @contextmanager
 def acting_as(actor: str):
     """Label every version row written inside this block with ``actor``."""
+    who = _AUTHENTICATED.get()
+    if who:
+        actor = f"{who} via {actor}"
     token = _SAGE_ACTOR.set(actor[:128])
     try:
         yield
@@ -764,7 +830,8 @@ def _append_version(s: Session, entity_type: str, entity_id: str,
         previous_hash=last.content_hash if last is not None else None,
         changed_fields=_changed_fields(
             previous_payload if last is not None else None, payload),
-        actor=_SAGE_ACTOR.get(),
+        actor=_SAGE_ACTOR.get() if _SAGE_ACTOR.get() != "unattributed"
+              else (_AUTHENTICATED.get() or "unattributed"),
         created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
 
 
@@ -1628,3 +1695,126 @@ def idempotency_claim_state(program_id: str, key: str) -> dict | None:
         return {"object_id": row.object_id, "object_type": row.object_type,
                 "state": row.state, "holder": row.holder,
                 "claimed_at": row.claimed_at.isoformat() if row.claimed_at else None}
+
+
+# --------------------------------------------------------------------- auth
+
+def _user_dict(row) -> dict:
+    return {"id": row.id, "username": row.username, "role": row.role,
+            "password_hash": row.password_hash, "disabled": row.disabled,
+            "created_at": row.created_at}
+
+
+def save_user(user: dict) -> None:
+    with session() as s:
+        row = s.get(AuthUserRow, user["id"]) or AuthUserRow(id=user["id"])
+        row.username = user["username"]
+        row.role = user["role"]
+        row.password_hash = user["password_hash"]
+        row.disabled = int(user.get("disabled", 0))
+        row.created_at = user.get("created_at") or utcnow()
+        s.merge(row)
+
+
+def load_user(user_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(AuthUserRow, user_id)
+        return _user_dict(row) if row else None
+
+
+def load_user_by_name(username: str) -> dict | None:
+    with session() as s:
+        row = s.query(AuthUserRow).filter_by(username=username).one_or_none()
+        return _user_dict(row) if row else None
+
+
+def list_users() -> list[dict]:
+    with session() as s:
+        return [{k: v for k, v in _user_dict(r).items() if k != "password_hash"}
+                for r in s.query(AuthUserRow).order_by(AuthUserRow.username).all()]
+
+
+def count_users() -> int:
+    with session() as s:
+        return s.query(AuthUserRow).count()
+
+
+def delete_user(user_id: str) -> None:
+    with session() as s:
+        s.query(AuthSessionRow).filter_by(user_id=user_id).delete()
+        s.query(AuthTokenRow).filter_by(user_id=user_id).delete()
+        s.query(AuthUserRow).filter_by(id=user_id).delete()
+
+
+def save_session(record: dict) -> None:
+    with session() as s:
+        s.merge(AuthSessionRow(**record))
+
+
+def load_session(session_id: str) -> dict | None:
+    with session() as s:
+        row = s.get(AuthSessionRow, session_id)
+        return None if row is None else {
+            "id": row.id, "user_id": row.user_id,
+            "created_at": row.created_at, "expires_at": row.expires_at}
+
+
+def delete_session(session_id: str) -> None:
+    with session() as s:
+        s.query(AuthSessionRow).filter_by(id=session_id).delete()
+
+
+def delete_sessions_for_user(user_id: str) -> None:
+    with session() as s:
+        s.query(AuthSessionRow).filter_by(user_id=user_id).delete()
+
+
+def purge_expired_sessions() -> int:
+    with session() as s:
+        return s.query(AuthSessionRow).filter(
+            AuthSessionRow.expires_at <= utcnow()).delete()
+
+
+def save_api_token(record: dict) -> None:
+    with session() as s:
+        s.merge(AuthTokenRow(**record))
+
+
+def load_api_token_by_hash(token_hash: str) -> dict | None:
+    with session() as s:
+        row = s.query(AuthTokenRow).filter_by(token_hash=token_hash).one_or_none()
+        return None if row is None else {
+            "id": row.id, "user_id": row.user_id, "name": row.name,
+            "created_at": row.created_at, "expires_at": row.expires_at,
+            "last_used_at": row.last_used_at, "revoked": row.revoked}
+
+
+def list_api_tokens(user_id: str) -> list[dict]:
+    with session() as s:
+        return [{"id": r.id, "name": r.name, "created_at": r.created_at,
+                 "expires_at": r.expires_at, "last_used_at": r.last_used_at,
+                 "revoked": bool(r.revoked)}
+                for r in s.query(AuthTokenRow).filter_by(user_id=user_id)
+                .order_by(AuthTokenRow.created_at).all()]
+
+
+def touch_api_token(token_id: str) -> None:
+    with session() as s:
+        row = s.get(AuthTokenRow, token_id)
+        if row is not None:
+            row.last_used_at = utcnow()
+
+
+def revoke_api_token(token_id: str, user_id: str | None = None) -> bool:
+    with session() as s:
+        row = s.get(AuthTokenRow, token_id)
+        if row is None or (user_id is not None and row.user_id != user_id):
+            return False
+        row.revoked = 1
+        return True
+
+
+def revoke_tokens_for_user(user_id: str) -> None:
+    with session() as s:
+        for row in s.query(AuthTokenRow).filter_by(user_id=user_id).all():
+            row.revoked = 1

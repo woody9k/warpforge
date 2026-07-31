@@ -3,6 +3,10 @@
 // from the API — whatever is installed contributes its sections, and a
 // platform with no plugins simply has none to load.
 (async () => {
+  wireAuth();
+  // Nothing is fetched — not even the plugin module list — until we know
+  // the viewer is entitled to it.
+  if (!await requireSession()) return;
   try {
     const modules = await api("/ui/plugin-modules", { quiet: true });
     await Promise.all((modules || []).map(m => new Promise((resolve) => {

@@ -5,6 +5,9 @@
 // body is still returned either way — existing callers inspect error bodies.
 const api = (p, { quiet = false } = {}) =>
   fetch(`/api/v1${p}`).then(async r => {
+    // A session that expired mid-visit must return you to the login gate,
+    // not scatter 401s across every panel that happens to refresh.
+    if (r.status === 401) { showLoginGate(); return {}; }
     if (!r.ok && !quiet) {
       let detail = "";
       try { detail = JSON.stringify((await r.clone().json()).detail ?? ""); }
@@ -197,3 +200,74 @@ function statusCell(s) { return `<td class="status-${s}">${s}</td>`; }
 // hostile model output is stored verbatim by design and must stay inert here
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+
+// ------------------------------------------------------- authentication
+// The gate covers the page until /auth/me says who you are. With
+// FORGE_AUTH=off it never appears and the identity strip stays hidden —
+// that deployment has no identities to show.
+
+function showLoginGate(message) {
+  const gate = document.getElementById("login-gate");
+  if (!gate) return;
+  gate.classList.remove("hidden");
+  const err = document.getElementById("login-error");
+  if (err) {
+    err.textContent = message || "";
+    err.classList.toggle("hidden", !message);
+  }
+  const user = document.getElementById("login-username");
+  if (user) user.focus();
+}
+
+function hideLoginGate() {
+  document.getElementById("login-gate")?.classList.add("hidden");
+}
+
+function showIdentity(me) {
+  const strip = document.getElementById("whoami");
+  if (!strip) return;
+  if (!me.authenticated) { strip.classList.add("hidden"); return; }
+  document.getElementById("whoami-name").textContent =
+    `${me.username} (${me.role})`;
+  strip.classList.remove("hidden");
+}
+
+async function whoami() {
+  try { return await (await fetch("/api/v1/auth/me")).json(); }
+  catch { return { authenticated: false, auth_required: false }; }
+}
+
+async function requireSession() {
+  const me = await whoami();
+  showIdentity(me);
+  if (me.auth_required && !me.authenticated) { showLoginGate(); return false; }
+  hideLoginGate();
+  return true;
+}
+
+function wireAuth() {
+  document.getElementById("login-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const body = {
+      username: document.getElementById("login-username").value,
+      password: document.getElementById("login-password").value,
+    };
+    const r = await fetch("/api/v1/auth/login", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) { showLoginGate("Invalid username or password."); return; }
+    document.getElementById("login-password").value = "";
+    hideLoginGate();
+    showIdentity(await whoami());
+    ForgeUI.boot();               // load the views now that we may read them
+  });
+
+  document.getElementById("signout")?.addEventListener("click", async () => {
+    await fetch("/api/v1/auth/logout", { method: "POST" });
+    // Reload rather than clearing panels by hand: whatever is on screen was
+    // fetched under the old session and should not linger.
+    location.reload();
+  });
+}

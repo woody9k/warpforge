@@ -140,3 +140,50 @@ table.wide { font-size: 12px; }
   background: var(--line); overflow: hidden; vertical-align: middle; }
 .meter > span { display: block; height: 100%; background: var(--accent); }
 .meter.over > span { background: var(--bad); }
+
+
+/* ------------------------------------------------------- authentication */
+/* The gate covers the whole page rather than swapping a view: a viewer who
+   is not signed in must never see a frame of data they are not entitled to,
+   and a partly-rendered shell behind a modal is exactly that.
+   Everything below uses the theme variables, so the card follows the
+   viewer's light/dark preference like the rest of the app — a hardcoded
+   dark card looked like a different product in the default light theme. */
+.login-gate {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg);
+}
+/* `.hidden { display: none }` is declared earlier in this file, and both
+   selectors have the same specificity — so source order alone decided, and
+   the gate stayed on screen after a successful login while its class list
+   said otherwise. The DOM assertions all passed; only a screenshot showed
+   it. Be explicit rather than relying on where a rule happens to sit. */
+.login-gate.hidden { display: none; }
+.login-card {
+  display: flex; flex-direction: column; gap: 0.75rem;
+  min-width: 20rem; padding: 2rem;
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+}
+.login-card h2 { margin: 0; font-size: 1.1rem; }
+.login-card .muted { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.login-card label {
+  display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem;
+}
+.login-card input {
+  padding: 0.5rem; background: var(--bg); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 4px; font: inherit;
+}
+.login-card button[type="submit"] {
+  margin-top: 0.5rem; padding: 0.55rem; cursor: pointer; font: inherit;
+  background: var(--accent); color: var(--bg); border: none; border-radius: 4px;
+}
+.login-error { margin: 0; color: var(--bad); font-size: 0.9rem; }
+.whoami {
+  display: flex; align-items: center; gap: 0.5rem; margin-left: auto;
+  font-size: 0.85rem; color: var(--muted);
+}
+.linky {
+  background: none; border: none; color: var(--accent); cursor: pointer;
+  padding: 0; font: inherit; text-decoration: underline;
+}

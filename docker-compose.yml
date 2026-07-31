@@ -61,6 +61,14 @@ x-app: &app
     # pending_approval — a human approves what joins the fleet, this host
     # included. Unset it and the stack simply has no local capacity.
     FORGE_BOOTSTRAP_ENROLLMENT_TOKEN: ${FORGE_BOOTSTRAP_ENROLLMENT_TOKEN:-1}
+    # Operator authentication. Required unless explicitly turned off — this
+    # stack publishes on every interface by default (see FORGE_BIND), and it
+    # used to do so with no authentication at all. On first start the API
+    # creates one administrator and logs its password once; set these to
+    # choose them yourself and keep the password out of the logs.
+    FORGE_AUTH: ${FORGE_AUTH:-required}
+    FORGE_ADMIN_USERNAME:
+    FORGE_ADMIN_PASSWORD:
   extra_hosts:
     - "host.docker.internal:host-gateway"
   volumes:
