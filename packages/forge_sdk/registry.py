@@ -371,7 +371,18 @@ class PluginRegistry:
         for pid, tools in self._mcp_tools:
             if pid not in active:
                 continue
-            resolved = tools() if callable(tools) else tools
+            try:
+                resolved = tools() if callable(tools) else tools
+            except Exception as exc:      # noqa: BLE001 — isolate per plugin
+                # A lazy contribution is only resolved here, so a plugin can
+                # register cleanly and fail at *this* moment — which is how a
+                # plugin whose MCP tools were written against a signature that
+                # does not exist took down the entire MCP surface for everyone
+                # else. One plugin's mistake withdraws that plugin's tools.
+                self.disable_plugin(
+                    pid, f"mcp_tools failed to resolve: "
+                         f"{type(exc).__name__}: {exc}")
+                continue
             for tool in resolved:
                 name = getattr(tool, "name", None)
                 if not name:

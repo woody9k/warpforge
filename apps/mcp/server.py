@@ -45,8 +45,15 @@ from apps.mcp.tools_research import RESEARCH_TOOLS
 
 SERVER_NAME = "warpforge-sage"
 
-#: The tool names architecture spec §13 requires this surface to expose.
-#: Kept explicit so a rename or omission is caught at import, not in review.
+#: The tool names architecture spec §13 describes for a *fully installed*
+#: deployment — the platform's own tools plus the geometry and matter
+#: plugins'.  It is documentation of the reference surface, not a permission
+#: list: it enumerates plugin tool names because those domains lived in this
+#: repository when it was written, so gating on it meant **no plugin written
+#: afterwards could ever contribute an MCP tool**, and one that tried killed
+#: the whole surface rather than being skipped.  What is actually enforced is
+#: below: the platform owns exactly PLATFORM_TOOL_NAMES, and a plugin may
+#: extend beyond that but never shadow it.
 SPEC_TOOL_NAMES: frozenset[str] = frozenset({
     "warp_forge.metrics.list",
     "warp_forge.metrics.get",
@@ -77,17 +84,40 @@ CORE_TOOLS: dict[str, McpTool] = {
 }
 
 
+#: What the *platform* serves on its own, with no plugin installed. This is
+#: the contract worth pinning at import: a rename or omission here is a
+#: change to the platform's own surface.
+PLATFORM_TOOL_NAMES: frozenset[str] = frozenset(CORE_TOOLS)
+
+
 def build_tools() -> dict[str, McpTool]:
-    """Core tools plus every active plugin's MCP contributions."""
+    """Platform tools, extended by every active plugin's contributions.
+
+    The surface grows with what is installed — that is the point of the
+    plugin architecture, and the MCP adapter is not an exception to it. Two
+    invariants hold regardless of what is installed:
+
+    * **A plugin cannot shadow a platform tool.** Rebinding
+      ``warp_forge.research.run.step`` to a plugin's handler would let an
+      installed domain redefine how the governed loop is driven; the
+      platform's binding wins and the plugin's is refused.
+    * **Nothing invents a tool at runtime.** Every tool is constructed by
+      ``registry_tool()``, which refuses an unknown registry tool or a role
+      the registry does not allow for it. That is what makes prompt content
+      unable to add a tool — not a list of permitted names.
+
+    A plugin whose tools fail to resolve is disabled and skipped by the
+    registry rather than taking the surface down with it.
+    """
     from apps.plugins.registry import get_registry
 
     tools = dict(CORE_TOOLS)
     for tool in get_registry().mcp_tools():
+        if tool.name in PLATFORM_TOOL_NAMES:
+            raise RuntimeError(
+                f"a plugin tried to redefine the platform MCP tool "
+                f"{tool.name!r}; platform bindings are not overridable")
         tools[tool.name] = tool
-    unexpected = sorted(set(tools) - SPEC_TOOL_NAMES)
-    if unexpected:  # pragma: no cover — a plugin inventing spec surface
-        raise RuntimeError(
-            f"MCP tool surface exceeds architecture spec §13: {unexpected}")
     return tools
 
 
