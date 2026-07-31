@@ -141,10 +141,20 @@ def test_delete_forgets_the_credential(env):
     assert client.delete("/api/v1/sage-admin/providers/anthropic").status_code == 404
 
 
-def test_listing_warns_that_there_is_no_http_auth(env):
+def test_listing_is_honest_about_what_encryption_buys(env):
+    """The screen must not overstate encryption at rest.
+
+    It said "this service has no HTTP authentication" until authentication
+    shipped; the replacement has to keep making the *real* point — that
+    encrypting a stored credential protects a database dump, not this
+    endpoint — rather than becoming a reassurance.
+    """
     client, _ = env
     warning = client.get("/api/v1/sage-admin/providers").json()["warning"]
-    assert "no HTTP authentication" in warning and "localhost" in warning
+    assert "encrypted at rest" in warning
+    assert "administrator" in warning          # who can write one
+    assert "not this endpoint" in warning      # what encryption does not do
+    assert "clear" in warning                  # plain HTTP is still plain
 
 
 # ------------------------------------------------------------ trust boundary
