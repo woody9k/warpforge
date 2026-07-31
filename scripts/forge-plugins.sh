@@ -21,10 +21,44 @@ if [ ! -x "$PYTHON" ]; then
   PYTHON="$MAIN_CHECKOUT/.venv/bin/python"
 fi
 if [ ! -x "$PYTHON" ]; then
-  PYTHON="$(command -v python3)"
+  PYTHON="$(command -v python3 || true)"
 fi
-"$PYTHON" -m pip --version >/dev/null 2>&1 || {
-  echo "no usable python with pip found (tried $PYTHON)" >&2; exit 1; }
+
+# Falling back to Docker is not a nicety: the documented way to stand this
+# stack up is "clone the two repos and run the helpers", and a host that has
+# Docker frequently has no pip at all (Debian/Ubuntu ship python3 without
+# it). Requiring `apt install python3-pip` to build a wheel that is only
+# ever consumed by a container image is a host dependency for nothing.
+USE_DOCKER=0
+if [ -z "$PYTHON" ] || ! "$PYTHON" -m pip --version >/dev/null 2>&1; then
+  if command -v docker >/dev/null 2>&1; then
+    USE_DOCKER=1
+    echo "no local python with pip — building wheels in a container instead"
+  else
+    echo "need either a python with pip or docker to build a plugin wheel" >&2
+    exit 1
+  fi
+fi
+
+# Build inside the same Python the image uses, writing as the invoking user
+# so the staged wheel is not left root-owned.
+build_wheel() {  # build_wheel <checkout-dir> <stage-dir>
+  local src stage
+  src="$(readlink -f "$1")"; stage="$(readlink -f "$2")"
+  if [ "$USE_DOCKER" -eq 1 ]; then
+    # The checkout is mounted read-only and copied inside the container
+    # before building: setuptools writes .egg-info next to the sources, so
+    # building in place would both fail on a read-only mount and leave
+    # build artefacts (possibly root-owned) in someone's git checkout.
+    docker run --rm -u "$(id -u):$(id -g)" \
+      -v "$src":/src:ro -v "$stage":/out \
+      -e PIP_ROOT_USER_ACTION=ignore -e HOME=/tmp \
+      python:3.12-slim \
+      sh -c 'cp -r /src /tmp/build && pip wheel --no-deps -q -w /out /tmp/build'
+  else
+    "$PYTHON" -m pip wheel --no-deps -q -w "$stage" "$src"
+  fi
+}
 
 SOURCE="${1:-}"
 if [ -z "$SOURCE" ]; then
@@ -46,7 +80,7 @@ for src in "$@"; do
     cp "$src" "$STAGE/"
   elif [ -d "$src" ]; then
     echo "building wheel from $src"
-    "$PYTHON" -m pip wheel --no-deps -q -w "$STAGE" "$src"
+    build_wheel "$src" "$STAGE"
   else
     echo "not a checkout or wheel: $src" >&2
     exit 1
