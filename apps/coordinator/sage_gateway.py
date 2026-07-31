@@ -32,7 +32,8 @@ Three providers ship: the deterministic ``mock`` (the default and the CI spine �
 the whole platform runs with no key and no network), ``anthropic``, a hosted
 provider behind the same interface, and ``local``, an OpenAI-compatible HTTP
 client for a self-hosted server (Ollama, LM Studio, llama.cpp, vLLM — zero
-marginal cost, no egress).  Selection is ``FORGE_SAGE_PROVIDER``; an unknown
+marginal cost, no egress).  Selection is the stored active provider, which
+``FORGE_SAGE_PROVIDER`` overrides when set (``active_provider_spec``); an unknown
 name, a missing SDK, or a missing credential/endpoint fails loud and never falls
 back to the mock.  Provider credentials are read from environment variables
 inside the provider constructor only — never logged, never placed in model
@@ -1119,7 +1120,7 @@ def get_provider(spec: str | None = None, *, fresh: bool = False) -> ModelProvid
     env-configured deployment.  Stored settings fill in only what was unset.
     """
 
-    key = spec if spec is not None else os.environ.get("FORGE_SAGE_PROVIDER", "mock")
+    key = spec if spec is not None else active_provider_spec()
     if fresh:
         _provider_cache.pop(key, None)
     if key not in _provider_cache:
@@ -1135,9 +1136,67 @@ def get_provider(spec: str | None = None, *, fresh: bool = False) -> ModelProvid
 
 
 def reset_provider_cache() -> None:
-    """Test hook: drop memoized providers (e.g. to re-read a mock script)."""
+    """Drop memoized providers and the cached active-provider spec.
+
+    Called by tests (to re-read a mock script) and by the admin activate
+    action, so switching provider takes effect on the next role call rather
+    than at the next restart.
+    """
 
     _provider_cache.clear()
+    _active_spec_cache.clear()
+
+
+#: Setting key for the active provider spec.  A *spec*, not just a name:
+#: "local" and "local:qwen/qwen3.5-9b" are both valid, so a deployment can
+#: pin a model without touching the stored per-provider config.
+ACTIVE_PROVIDER_SETTING = "sage.active_provider"
+
+#: Memoized so the hot path does not query on every role call.  Invalidated
+#: by ``reset_provider_cache``, which the activate endpoint calls.
+_active_spec_cache: dict[str, str] = {}
+
+
+def active_provider_spec() -> str:
+    """Which provider the deployment is running, and it is a *decision*.
+
+    Precedence, and the reason for it:
+
+    1. ``FORGE_SAGE_PROVIDER`` — an explicit environment pin still wins, so
+       CI, the test suite and any deployment that pins its provider in
+       configuration behave exactly as before. The UI shows this as pinned
+       and refuses to pretend it can change it.
+    2. the stored setting, chosen by an administrator on the Providers
+       screen.
+    3. ``mock`` — keyless, deterministic, no egress. A platform that has not
+       been told which model to use must not quietly reach for one.
+    """
+    pinned = os.environ.get("FORGE_SAGE_PROVIDER")
+    if pinned:
+        return pinned.strip()
+    if "spec" not in _active_spec_cache:
+        try:
+            from apps.coordinator import store
+
+            _active_spec_cache["spec"] = (
+                store.get_setting(ACTIVE_PROVIDER_SETTING) or "mock").strip()
+        except Exception:      # no schema yet, or no database — never fatal
+            return "mock"
+    return _active_spec_cache["spec"]
+
+
+def active_provider_source() -> str:
+    """Where ``active_provider_spec`` came from, for the admin screen."""
+    if os.environ.get("FORGE_SAGE_PROVIDER"):
+        return "environment"
+    try:
+        from apps.coordinator import store
+
+        if store.get_setting(ACTIVE_PROVIDER_SETTING):
+            return "stored"
+    except Exception:
+        pass
+    return "default"
 
 
 # ------------------------------------------------------------------- routing
@@ -1221,9 +1280,8 @@ def resolve_routing(policy: ModelPolicy, role: Role) -> Routing:
                                         f"{', '.join(specs)}", specs=specs)
 
     env_var = TIER_ENV_VARS[tier]
-    spec = (os.environ.get(env_var)
-            or os.environ.get("FORGE_SAGE_PROVIDER", "mock")).strip()
-    source = env_var if os.environ.get(env_var) else "FORGE_SAGE_PROVIDER"
+    spec = (os.environ.get(env_var) or active_provider_spec()).strip()
+    source = env_var if os.environ.get(env_var) else active_provider_source()
     return Routing(tier=tier, reason=f"{reason}; provider spec {spec!r} from "
                                      f"{source}", specs=(spec,))
 

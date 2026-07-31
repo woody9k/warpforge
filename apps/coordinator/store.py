@@ -314,6 +314,28 @@ class AuthTokenRow(Base):
     revoked = Column(Integer, nullable=False, default=0)
 
 
+class PlatformSettingRow(Base):
+    """Operator settings that belong to the *deployment*, not to any entity.
+
+    One row so far: which model provider is active.  That was environment-only
+    (``FORGE_SAGE_PROVIDER``) because provider identity was treated as
+    deployment configuration — a defensible call when the only way to enforce
+    "an operator decided this" was requiring a file edit and a restart.  Once
+    authentication shipped, the admin role enforces it directly, and the
+    Providers screen could configure a provider completely and then not turn
+    it on.
+
+    Deliberately not a column on ``sage_provider_config``: "which provider is
+    active" is a property of the deployment, not of a provider.
+    """
+
+    __tablename__ = "platform_settings"
+    key = Column(String(64), primary_key=True)
+    value = Column(Text, nullable=False, default="")
+    updated_by = Column(String(128), nullable=False, default="")
+    updated_at = Column(DateTime, nullable=False)
+
+
 class SageIdempotencyRow(Base):
     """Idempotency-key ledger for SAGE writes (architecture spec §14).
 
@@ -1820,3 +1842,26 @@ def revoke_tokens_for_user(user_id: str) -> None:
     with session() as s:
         for row in s.query(AuthTokenRow).filter_by(user_id=user_id).all():
             row.revoked = 1
+
+
+# ------------------------------------------------------- platform settings
+
+def set_setting(key: str, value: str, *, updated_by: str = "") -> None:
+    """Write a deployment setting.  Callers audit; this only persists."""
+    with session() as s:
+        row = s.get(PlatformSettingRow, key) or PlatformSettingRow(key=key)
+        row.value = value or ""
+        row.updated_by = (updated_by or "")[:128]
+        row.updated_at = utcnow()
+        s.merge(row)
+
+
+def get_setting(key: str, default: str | None = None) -> str | None:
+    with session() as s:
+        row = s.get(PlatformSettingRow, key)
+        return row.value if row is not None else default
+
+
+def clear_setting(key: str) -> None:
+    with session() as s:
+        s.query(PlatformSettingRow).filter_by(key=key).delete()

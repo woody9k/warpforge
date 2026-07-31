@@ -247,9 +247,15 @@ def list_providers() -> dict:
     """
     from apps.coordinator import sage_gateway
 
+    source = sage_gateway.active_provider_source()
     return {
         "available": sorted(sage_gateway._PROVIDERS),
-        "active": os.environ.get("FORGE_SAGE_PROVIDER", "mock"),
+        "active": sage_gateway.active_provider_spec(),
+        # Where the choice came from, so the screen can say whether it may be
+        # changed here. An environment pin wins, and a UI that offered a
+        # button which silently lost to it would be worse than no button.
+        "active_source": source,
+        "active_locked": source == "environment",
         "configured": store.list_provider_configs(),
         # Shown on the Providers screen. It said "this service has no HTTP
         # authentication" until #82 made authentication required; leaving
@@ -264,6 +270,56 @@ def list_providers() -> dict:
             "(limitations #13)."
         ),
     }
+
+
+class ActivateRequest(BaseModel):
+    """Optional model override, so a deployment can pin one without editing
+    the provider's stored config (``local:qwen/qwen3.5-9b``)."""
+
+    model: str | None = None
+
+
+@router.post("/providers/{provider}/activate")
+def activate_provider(provider: str, body: ActivateRequest | None = None) -> dict:
+    """Make this provider the one SAGE runs on.
+
+    Admin-only (the middleware enforces it) and audited: switching provider
+    changes what a research program costs and where its text goes, which is
+    exactly the kind of act the decision trail exists to record.
+
+    Refuses while ``FORGE_SAGE_PROVIDER`` is set rather than accepting a
+    change that the environment would override — a control that appears to
+    work and does not is the failure this endpoint exists to avoid.
+    """
+    from apps.coordinator import sage_gateway
+
+    if provider not in sage_gateway._PROVIDERS:
+        raise HTTPException(
+            404, f"unknown provider {provider!r}; available: "
+                 f"{sorted(sage_gateway._PROVIDERS)}")
+    if sage_gateway.active_provider_source() == "environment":
+        raise HTTPException(
+            409, "FORGE_SAGE_PROVIDER is set in this deployment's "
+                 "environment and overrides any stored choice. Unset it to "
+                 "manage the active provider from here.")
+
+    spec = f"{provider}:{body.model}" if (body and body.model) else provider
+    # Construct it before storing: a provider that cannot be built (missing
+    # SDK, missing credential, unreachable base URL) must not become the
+    # active one, or every subsequent role call fails instead of this one.
+    try:
+        sage_gateway.get_provider(spec, fresh=True)
+    except Exception as exc:
+        raise HTTPException(
+            400, f"cannot activate {spec!r}: {exc}") from exc
+
+    store.set_setting(sage_gateway.ACTIVE_PROVIDER_SETTING, spec,
+                      updated_by="admin")
+    # Drop the memoized spec so the next role call uses it — no restart.
+    sage_gateway.reset_provider_cache()
+    from apps.coordinator import fabric_runtime
+    fabric_runtime.audit("admin", "sage", "provider_activated", {"spec": spec})
+    return {"active": spec, "active_source": sage_gateway.active_provider_source()}
 
 
 @router.put("/providers/{provider}")
