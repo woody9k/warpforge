@@ -251,11 +251,17 @@ def list_providers() -> dict:
         "available": sorted(sage_gateway._PROVIDERS),
         "active": os.environ.get("FORGE_SAGE_PROVIDER", "mock"),
         "configured": store.list_provider_configs(),
+        # Shown on the Providers screen. It said "this service has no HTTP
+        # authentication" until #82 made authentication required; leaving
+        # that in place would have understated what protects a credential
+        # *and* overstated what encryption at rest does.
         "warning": (
-            "This service has no HTTP authentication (limitations #13). "
-            "Credentials stored here are encrypted at rest, but anyone who can "
-            "reach this port can write one and cause it to be used. Bind to "
-            "localhost only."
+            "Credentials stored here are encrypted at rest, and writing one "
+            "requires an administrator. Encryption protects a database dump, "
+            "not this endpoint: an administrator can cause a stored "
+            "credential to be used, and on plain HTTP the session that "
+            "authorises them crosses the network in the clear "
+            "(limitations #13)."
         ),
     }
 
