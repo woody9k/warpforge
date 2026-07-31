@@ -88,10 +88,12 @@ this guide was run that way:
 | `EXPERIMENTS_DIR` | reproducible bundles on disk | `./experiments` |
 | `FORGE_DATA_DIR` | fabric CA key, artifact secret, staging | `./data` |
 
-> **There is no authentication.** Bind the service to localhost. This is
-> limitation #13 and it is not a configuration oversight — the platform has no
-> user model, so anyone who can reach the port can submit work, approve a SAGE
-> plan, or write a provider credential.
+> **You will need to sign in.** Authentication is required unless you set
+> `FORGE_AUTH=off`. On first start the API creates one administrator and logs
+> its password once (or set `FORGE_ADMIN_USERNAME`/`FORGE_ADMIN_PASSWORD`).
+> What it is *not* is transport security: sessions travel in the clear over
+> plain HTTP, so bind the service to localhost or put a TLS-terminating proxy
+> in front (limitation #13).
 
 ---
 

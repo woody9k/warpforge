@@ -36,13 +36,52 @@ Operations — deployment, configuration, backups, troubleshooting — are in
   send one.
 * **Every number is traceable to a bundle.** Results carry quality labels and
   checksums; the bundle is exportable.
-* **No HTTP authentication exists** (limitations #13). Bind to localhost; see
-  `docs/admin-guide.md` §4.
+* **Authentication is required by default** (`FORGE_AUTH`, since 2026-07-30).
+  Send a session cookie or `Authorization: Bearer forge_pat_…`; see §1.1 and
+  `docs/admin-guide.md` §4.1. It is not TLS — the transport is still plain
+  HTTP unless you put a proxy in front.
+* **`401`** means unauthenticated, **`403`** means authenticated but not
+  permitted (admin-only route, or a read-only account attempting a write).
 * **Status codes.** `404` unknown id · `409` illegal state transition or a
   conflicting concurrent write · `422` schema/validation failure ·
   `429` budget exhausted · `501` deliberately gated capability ·
   `502` an upstream model call failed (the persisted run id is in the body) ·
   `503` provider circuit open.
+
+---
+
+## 1.1 Authentication
+
+Required unless the deployment sets `FORGE_AUTH=off`. Two credentials, one
+gate:
+
+| how | for | obtained by |
+|---|---|---|
+| `forge_session` cookie | browsers | `POST /api/v1/auth/login` |
+| `Authorization: Bearer forge_pat_…` | scripts, CI | `POST /api/v1/auth/tokens` |
+
+| method | path | notes |
+|---|---|---|
+| POST | `/api/v1/auth/login` | `{username, password}` → sets the session cookie. Failures are a single 401 whether the user exists or not |
+| POST | `/api/v1/auth/logout` | ends this session server-side, not just the cookie |
+| GET | `/api/v1/auth/me` | who you are, and whether authentication is required at all. **Public** — it is how a client asks whether it needs to log in |
+| POST | `/api/v1/auth/password` | change your own; ends every session including this one |
+| GET \| POST \| DELETE | `/api/v1/auth/tokens[/{id}]` | list, mint (shown **once**), revoke. Non-admins may only revoke their own |
+| GET \| POST | `/api/v1/auth/users[/{id}/…]` | **admin only**: list, create, `role`, `disable`, `enable`, delete |
+
+**Roles.** `admin` — everything, including the SAGE gates, the fleet, provider
+credentials and accounts. `member` — read, plus create and run work.
+`viewer` — every non-`GET` is refused with 403.
+
+**Public paths** (no credential): `/api/v1/health`, `/api/v1/auth/login`,
+`/api/v1/auth/me`, `/api/v1/agents/*` (certificate-signed — a stronger scheme
+than a password, and enforced inside those handlers), and `/install/*`
+(installer scripts fetched by a host that has no account yet). The list is
+asserted in full by `tests/integration/test_auth.py`.
+
+**Refusing an account is immediate.** Sessions are database rows, not signed
+cookies, so disabling an account, changing its role, or changing its password
+ends its sessions at once rather than when they expire.
 
 ---
 
@@ -56,9 +95,11 @@ model-reachable and human-only authority across separate routers, twice:
 | SAGE | `/api/v1/sage/*` — carries research identity | `/api/v1/sage-admin/*` — the research director | no entry in the SAGE tool registry maps to an admin route, so **a model cannot approve its own work** or read/rotate the credentials it runs on |
 | Fabric | `/api/v1/agents/*` — certificate-signed, outbound-only | `/api/v1/workers/*`, `/api/v1/jobs/*` | a worker certificate is never admin authority, so **a worker cannot approve itself** or touch another worker's leases and artifacts |
 
-What the split does **not** do: with no HTTP auth, both routers are equally
-reachable by anything that can open a socket. The guarantee is "a model cannot
-reach admin", not "a person cannot".
+Since authentication shipped, a third split sits on top of these: the
+human-only surfaces additionally require the **`admin` role**, so an
+authenticated `member` cannot decide a SAGE gate either. What the split still
+does not do is protect the *transport* — both routers are equally reachable by
+anything that can open a socket, and a stolen session cookie is a session.
 
 ---
 
@@ -310,7 +351,9 @@ not direct database access.
 from the research surface (§2); nothing in the SAGE tool registry can reach it.
 
 Bodies are `{"decision": "approve"|"reject", "decided_by": "<name>", "notes":
-""}`. `decided_by` is client-supplied: it is provenance, not authentication
+""}`. `decided_by` is client-supplied: it is provenance about *intent*, not
+authentication. The authenticated identity is recorded independently on every
+version row as `<username> via <action>`
 (limitations S2b). No endpoint here takes an idempotency key.
 
 ### 7.1 Program control and the two human gates
@@ -339,7 +382,7 @@ never returned by any endpoint.
 
 | method | path | purpose |
 |---|---|---|
-| GET | `/api/v1/sage-admin/providers` | available providers (from the gateway registry), the active one (`FORGE_SAGE_PROVIDER`), stored config redacted to last-4 + fingerprint, and a `warning` field restating that this port has no authentication |
+| GET | `/api/v1/sage-admin/providers` | available providers (from the gateway registry), the active one (`FORGE_SAGE_PROVIDER`), stored config redacted to last-4 + fingerprint, and a `warning` field about credential handling |
 | PUT | `/api/v1/sage-admin/providers/{provider}` | create/update model, base URL, credential, enabled. Omit `secret` to keep the stored key; pass `""` to clear it. `404` unknown provider; `422` storing a credential on `mock` |
 | DELETE | `/api/v1/sage-admin/providers/{provider}` | forget the configuration including the credential; `404` if nothing is stored |
 | POST | `/api/v1/sage-admin/providers/{provider}/test` | construct the provider with its stored config and report success/failure — surfaces a missing SDK, bad key, or unreachable base URL without spending a model call or writing a ModelRun. Failures are returned as `{"ok": false, "error": …}` (scrubbed), not raised |

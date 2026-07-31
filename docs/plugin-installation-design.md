@@ -28,10 +28,15 @@ files*, not Python packages.
 
 Two facts make this sharper than it looks:
 
-1. **The default deployment has no authentication.** `FORGE_BIND` defaults
-   to `0.0.0.0` (CLAUDE.md §3, limitations). An "install this plugin" button
-   on an unauthenticated surface is an unauthenticated remote-code-execution
-   endpoint reachable from the network.
+1. ~~**The default deployment has no authentication.**~~ **Changed
+   2026-07-30**: authentication is required by default and `/api/v1/plugins`
+   writes already need the `admin` role. When this was written, `FORGE_BIND`
+   defaulting to `0.0.0.0` meant an "install this plugin" button was an
+   *unauthenticated* remote-code-execution endpoint reachable from the
+   network. It is now an authenticated one — a real improvement, and not the
+   same thing as safe. The transport is still plain HTTP (limitations #13),
+   so a stolen session is a session; and nothing here verifies *what* is
+   being installed. See "what is still missing" below.
 2. **SAGE runs a model with tools.** If plugin installation were ever a
    tool, prompt-injected text could reach it. It must never be one: it is an
    operator action, categorically outside the model's reach — the same rule
@@ -39,6 +44,26 @@ Two facts make this sharper than it looks:
 
 None of this means don't build it. It means the security design is the
 feature, and the UI is the easy part.
+
+### What is still missing (2026-07-30)
+
+Authentication removed the *stated* blocker; these are what remain, and they
+are why P-7 is still deliberately unbuilt:
+
+* **No signature verification of a plugin artifact.** Not for an uploaded
+  archive, not for a repository URL, and not for the wheel drop that already
+  exists in `docker/plugins/` (backlog P-8). Installing is executing; today
+  nothing establishes provenance of what gets executed.
+* **No source allowlist.** "Point Forge at a repository" needs a policy for
+  which repositories, decided by an operator ahead of time rather than at
+  the moment of clicking.
+* **No answer for schema arriving mid-flight.** A plugin brings its own
+  Alembic branch (P-5). Installing one into a *running* stack means running
+  migrations under live traffic, against a database other processes hold
+  connections to. The safe sequence is not yet designed.
+
+Until these have answers, `pip install` plus a restart is the honest
+mechanism: it puts the act, and its timing, in an operator's hands.
 
 ## Proposed shape
 

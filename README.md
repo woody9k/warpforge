@@ -165,13 +165,20 @@ workers. Export the reproducible bundle from Experiments → Spacetime Geometry 
 
 `FORGE_PORT=8100 scripts/forge-up.sh` moves the stack off port 8000.
 
+**Signing in.** Authentication is required by default (`FORGE_AUTH`). On the
+first start the API creates one administrator and logs its password **once**
+— watch `docker compose logs api`, or set `FORGE_ADMIN_USERNAME` and
+`FORGE_ADMIN_PASSWORD` to choose them and keep the password out of the logs.
+Scripts use a bearer token minted from the UI. Roles are `admin`, `member`
+and `viewer`; see `docs/admin-guide.md` §4.1.
+
 The stack publishes on **every interface** by default, so it is reachable from
 other machines at `http://<this-host>:8000` — convenient on an isolated lab
-network, and worth knowing about anywhere else, because **there is no HTTP
-authentication**: anyone who can reach the port can approve workers, decide
-SAGE's human gates, and read or replace stored credentials. Set
+network. Authentication now costs an attacker a credential rather than
+nothing, but **it is not TLS**: sessions and tokens travel in the clear. Set
 `FORGE_BIND=127.0.0.1` to restrict it to the host and reach it over an SSH
-tunnel instead. `forge-up.sh` prints which of the two you have.
+tunnel, or front it with a TLS-terminating proxy. `forge-up.sh` prints which
+of the two bindings you have.
 
 Three named volumes hold everything that must outlive a container: `pgdata`
 (the database), `experiments` (bundles), and `forgedata` (the fabric CA key,
@@ -218,13 +225,18 @@ energy-condition report, instrumented heatmap with axes and colorbar):
 
 ![Runs & Results](docs/screenshots/results.png)
 
-More: [home](docs/screenshots/home.png) ·
+More: [sign in](docs/screenshots/sign-in.png) ·
+[home](docs/screenshots/home.png) ·
 [metric library](docs/screenshots/library.png) ·
 [experiment builder](docs/screenshots/builder.png) ·
 [matter configurations](docs/screenshots/matter.png) ·
 [Admin → Workers](docs/screenshots/admin-workers.png) ·
 [SAGE research graph](docs/screenshots/sage-graph.png) ·
 [SAGE timeline](docs/screenshots/sage-timeline.png)
+
+The views other than *sign in* were captured before authentication shipped,
+so they predate the identity strip now in the header; what they show inside
+each view is unchanged.
 
 ## Repository map
 

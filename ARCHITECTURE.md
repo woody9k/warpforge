@@ -48,9 +48,9 @@ broker-less development, never a silent fallback.
 | `packages/forge_sdk` | plugin SDK (platform split): `PluginManifest` + entry-point registry with per-plugin failure isolation, contribution points (API routers, SAGE tools, selftest suites, queue task types, persistence metadata, SAGE domain packs), the restricted expression parser (`expressions.py`, a security boundary shared by domains), and the instrument selftest contract |
 | `packages/forge_fabric` | Worker Fabric (v0.3): entities + state machines, enrollment tokens, Ed25519 identity/CA, resource accounting, scheduler, self-tests, rate limiting (§13) |
 | `packages/forge_sage` | SAGE (v0.4): research-orchestration domain — entities + state machines, autonomy/risk policy, hard budgets, 1–6 claim ladder, evidence rules, closed tool allowlist, model-output schemas. App-side: model gateway (deterministic mock + hosted Anthropic + local OpenAI-compatible providers; all SDK/HTTP I/O app-side), policy engine, tool dispatch + audit, evidence re-verification, append-only version history for the four versioned scientific entities (`sage_entity_versions`), research-memory similarity search over hypotheses/claims/critiques/decisions (`sage_memory.py`: pluggable embedder, deterministic keyless lexical default, derived index with no authority over the source rows), and the persisted research loop with human gates (`apps/coordinator/sage_*.py`, `apps/api/sage.py` + `sage_admin.py`). Two protocol surfaces — native REST and the MCP adapter (`apps/mcp/`) — share those services exactly. See `docs/sage-design.md`; the UI is backlog S-series, and no HTTP provider has yet made a live request (`docs/limitations.md` S1a, S1c) |
-| `apps/api` | FastAPI service (`/api/v1` + `/matter` + fabric admin + `/agents` routers) + static web UI |
+| `apps/api` | FastAPI service (`/api/v1` + fabric admin + `/agents` + `/auth` routers; plugin routers mounted through the registry) + static web UI. The **authentication gate is a middleware**, not a per-route dependency: a forgotten dependency is a silently public endpoint, whereas a new route is protected until someone adds it to the short exemption list in `apps/api/auth.py` |
 | `apps/mcp` | SAGE MCP adapter (v0.4): spec §13 tools/resources/prompts over stdio; statically bound to the closed tool registry, dispatched through `sage_tools.call_tool`, and structurally unable to reach the admin surface. Optional `mcp` SDK, imported lazily |
-| `apps/coordinator` | experiment + matter-analysis + fabric runtimes, CA, provenance, persistence |
+| `apps/coordinator` | experiment + fabric runtimes, CA, provenance, persistence, SAGE services, operator accounts/sessions/tokens (`auth.py`), and the migration-branch runner (`migrate.py` — core chain plus each installed plugin's own branch) |
 | `apps/agent` | Warp Forge Worker Agent (outbound-only fabric client) |
 | `apps/worker_symbolic`, `apps/worker_numerical` | generic Celery queue workers: identical bootstraps that install plugin-registered task types and differ only by subscribed queue |
 | `apps/plugins` | process-wide plugin registry accessor (`get_registry()`): registers the built-in geometry/matter plugins, discovers external `forge.plugins` entry points, and syncs SAGE tool specs + selftest suites into the policy/fabric registries |
@@ -307,6 +307,20 @@ structure. Workers run as non-root in containers with task time/memory
 limits. `srepr` expressions are only ever loaded from bundles written by this
 deployment's own symbolic worker.
 
+**Operator authentication** (2026-07) covers the HTTP surface: local accounts
+with `scrypt` passwords, database-backed sessions (revocable *now*, which a
+signed cookie cannot be), bearer tokens for scripts, and three roles —
+`admin` / `member` / `viewer`. Required unless `FORGE_AUTH=off`, and a
+misconfigured value fails **closed**. Every version row records the proven
+identity as `<username> via <action>`, so the self-declared `decided_by`
+field is provenance beside authentication rather than instead of it. Worker
+agents are unaffected: they authenticate with certificate-signed requests,
+which is stronger, and their endpoints stay exempt.
+
+What this is *not*: TLS. Sessions and tokens travel in the clear over plain
+HTTP, and the compose stack still binds every interface by default — restrict
+it or front it with a terminating proxy (`docs/limitations.md` #13).
+
 ## 11. Matter Forge (matter plugin — see the note at §4)
 
 The physically parameterized configuration subsystem — full design in
@@ -440,9 +454,13 @@ Everywhere else the platform meets a plugin through a *contract*: the
 `forge.worker` for the two things a Worker Fabric agent needs — self-test
 suites and job executors — which a host with no database can import.
 
-Installing plugins is currently an operator act (pip install). Doing it
-from the UI is designed but unbuilt — see `docs/plugin-installation-design.md`,
-which explains why that feature is gated on authentication.
+Installing plugins is an operator act (`pip install`), on coordinators and
+on worker hosts alike (`agent-install.sh --plugin <spec>`) — it is arbitrary
+code running as the Forge process, so it is deliberately not something the
+coordinator pushes to the fleet. Doing it from the UI is designed but still
+unbuilt: authentication shipped in 2026-07 and removed the *stated* blocker,
+but source allowlisting, signature verification and schema-arrival semantics
+have no answers yet. See `docs/plugin-installation-design.md` and backlog P-7.
 
 ## 15. Substitution decisions (spec allows, rationale required)
 

@@ -288,7 +288,9 @@ S1f. **Provider credentials can now be stored, and that is a deliberate
     credential-scrubber that guards ModelRuns and error text covers
     stored credentials as well as environment ones, and the
     environment still wins so existing deployments are unaffected. What it
-    does **not** protect: there is still no HTTP auth (#13), so anyone who
+    does **not** protect: an authenticated administrator can still read what
+    the API exposes about it (#13 covers what authentication does and does
+    not buy), so anyone who
     can reach the admin port can write a credential and cause it to be used,
     and can delete one. Encryption at rest protects the artifact — the
     database file, a backup, a `pg_dump` — not the endpoint. Bind to
@@ -329,7 +331,9 @@ S2b. **Version attribution is best-effort.** The `actor` column is set from a
     context variable at the entry points that have an identity (HTTP handler,
     loop state, admin decision). A write from anywhere else is recorded as
     `unattributed`. The *row* is always written; only the label degrades. This
-    is provenance, not authentication — v0.x still has no HTTP auth (#13), so
+    is provenance about *intent*, beside authentication rather than instead of
+    it: since 2026-07-30 the proven identity is recorded independently on
+    every version row (#13). The self-declared field is still free text, so
     `director:<name>` records the name the caller supplied.
 S3. **Spec modules `planner.py` / `critic.py` / `memory.py` are deferred.**
     Their logic depends on the model gateway and runtime and lands with

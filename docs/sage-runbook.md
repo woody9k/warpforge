@@ -1,7 +1,8 @@
 # SAGE runbook (v0.4)
 
 Operations guide for the SAGE research-orchestration layer. Deployment truths
-of the platform apply unchanged: no HTTP auth (bind to localhost, limitations
+of the platform apply unchanged: authentication is required but is not TLS
+(bind to localhost or front it with a proxy, limitations
 #13), SQLite for dev / Postgres in compose, `FORGE_EAGER=1` for synchronous
 no-broker runs.
 
@@ -140,7 +141,8 @@ change how an env-configured deployment behaves.
 > re-enterable, but the service will not silently regenerate the key, because
 > that would orphan every stored credential while appearing healthy.
 
-> This does not make the service safe to expose. There is no HTTP auth
+> This does not make the service safe to expose. Authentication is required
+> but the transport is plain HTTP
 > (limitations #13): anyone who can reach the admin port can store a
 > credential and cause it to be used. Bind to localhost.
 
@@ -165,7 +167,8 @@ The web UI's **SAGE tab** covers this whole workflow as clicks (create →
 activate → run → approve gates → inspect claims). The "director name" field
 there is what lands in `decided_by` on every gate decision — it is
 client-supplied and therefore only as meaningful as the deployment's trust
-model (no HTTP auth in v0.x; localhost only, limitations #13). The curl
+model (authentication is required, but the transport is plain HTTP —
+localhost or a TLS proxy, limitations #13). The curl
 equivalents:
 
 ```bash
