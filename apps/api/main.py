@@ -13,6 +13,7 @@ import os
 import uuid
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from apps.coordinator import store
@@ -75,7 +76,20 @@ def health() -> dict:
         sage["error"] = str(exc)
     return {"status": "ok" if ok else "degraded", "checks": checks,
             "eager_mode": EAGER, "sage": sage,
+            # Reported so an operator cannot leave authentication off by
+            # accident: "off" on a stack that binds every interface is the
+            # posture this whole subsystem exists to end.
+            "auth": _auth_posture(),
             "plugins": plugin_registry.report(), "version": "0.4.0"}
+
+
+def _auth_posture() -> dict:
+    from apps.coordinator import auth as auth_svc
+
+    try:
+        return {"mode": auth_svc.mode(), "users": store.count_users()}
+    except Exception as exc:                       # misconfigured or no schema
+        return {"mode": "unknown", "error": str(exc)}
 
 
 # ------------------------------------------------ experiment domain plugins
@@ -158,6 +172,59 @@ app.include_router(sage_router)
 app.include_router(sage_admin_router)
 
 
+# --------------------------------------------------------- authentication
+
+from apps.api.auth import router as auth_router  # noqa: E402
+from apps.api import auth as auth_api  # noqa: E402
+
+app.include_router(auth_router)
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    """Refuse anything that is not proven, unless it is on the public list.
+
+    A middleware rather than a per-route dependency: the failure mode of
+    forgetting a dependency is a silently public endpoint, while the failure
+    mode here is a route that is protected until somebody deliberately
+    exempts it.  The exemption list lives in ``apps/api/auth.py`` where a
+    test reads it.
+    """
+    from apps.coordinator import auth as auth_svc
+
+    request.state.principal = None
+    try:
+        required = auth_svc.enabled()
+    except auth_svc.AuthError as exc:
+        # A misconfigured FORGE_AUTH must not fail *open*.
+        return JSONResponse({"detail": str(exc)}, status_code=500)
+
+    principal = auth_api.principal_from_request(request)
+    request.state.principal = principal
+
+    if required and not auth_api.is_public(request.url.path):
+        if principal is None:
+            return JSONResponse({"detail": "authentication required"},
+                                status_code=401)
+        if auth_api.requires_admin(request.method, request.url.path) \
+                and not principal.is_admin:
+            return JSONResponse(
+                {"detail": "this action requires an administrator"},
+                status_code=403)
+        if request.method not in ("GET", "HEAD", "OPTIONS") \
+                and not principal.may_write:
+            return JSONResponse({"detail": "this account is read-only"},
+                                status_code=403)
+
+    if principal is not None:
+        # Every version row written while handling this request carries the
+        # *proven* identity, not a name the caller typed into a request body.
+        # Handlers still label what they were doing; the two are combined.
+        with store.authenticated_as(principal.label()):
+            return await call_next(request)
+    return await call_next(request)
+
+
 from contextlib import asynccontextmanager  # noqa: E402
 import asyncio  # noqa: E402
 
@@ -205,6 +272,22 @@ async def _lifespan(app):
             log.info("bootstrap enrollment token available at %s", path)
     except Exception:  # pragma: no cover
         log.exception("bootstrap enrollment token could not be written")
+
+    # First start with authentication on and no accounts would be a
+    # deployment nobody can enter. Create one administrator and print its
+    # password once; an operator who set FORGE_ADMIN_PASSWORD gets silence.
+    try:
+        from apps.coordinator import auth as auth_svc
+        if auth_svc.enabled():
+            generated = auth_svc.ensure_bootstrap_admin()
+            if generated:
+                log.warning(
+                    "created the first administrator: username %r, password "
+                    "%r — this is shown once. Change it after signing in.",
+                    os.environ.get("FORGE_ADMIN_USERNAME", "admin"), generated)
+        store.purge_expired_sessions()
+    except Exception:  # pragma: no cover — never take the API down
+        log.exception("authentication bootstrap failed")
 
     sweep_task = None
     eager = os.environ.get("FORGE_EAGER") == "1"

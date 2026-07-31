@@ -395,7 +395,7 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   suite). All three now go through the protocol, `domain_store.py` is
   deleted, and the platform drives the whole loop in its own tests against
   the synthetic widget plugin.
-* **P-8 An experiment protocol for the geometry domain.** Geometry
+* **P-9 An experiment protocol for the geometry domain.** Geometry
   contributes tools, UI, queue task types and a SAGE pack, but no
   `ExperimentProtocol` — so it cannot be the subject of a governed research
   program, and its experiments cannot support a SAGE claim. The four
@@ -442,12 +442,20 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
 * **P-7 Plugin installation from the UI ("Science as Code").** Point Forge
   at a plugin repository or upload an archive and have it ingest the
   domain, with no pre-boot configuration. Design and staging in
-  `docs/plugin-installation-design.md`; **the installation half is gated on
-  the platform having authentication**, because installing a plugin is
-  executing code as the Forge process and the default deployment binds
-  0.0.0.0 with no auth. **Step 1 (the read-only Admin → Plugins page) landed
-  2026-07-29**; steps 2–3 (allowlisted sources, then gated upload) remain,
-  and both wait on authentication.
+  `docs/plugin-installation-design.md`. **Step 1 (the read-only Admin →
+  Plugins page) landed 2026-07-29**; steps 2–3 (allowlisted sources, then
+  gated upload) remain.
+
+  **The blocker is gone**: authentication shipped 2026-07-30 and is required
+  by default, with an `admin` role that already gates every non-`GET` on
+  `/api/v1/plugins`. What has *not* changed is why this was gated in the
+  first place — installing a plugin is executing arbitrary code as the Forge
+  process. Being an authenticated administrator is now a prerequisite rather
+  than the whole story; the remaining design questions are source
+  allowlisting, signature verification (there is none today, even for the
+  wheel drop in P-8), and what happens to a running stack when a plugin's
+  schema arrives mid-flight. It stays deliberately unbuilt until those have
+  answers, not merely until someone can log in.
 * ~~**P-8 Plugin installation into the Docker image.**~~ **Done
   2026-07-29** via a wheel drop (`docker/plugins/`, staged by
   `scripts/forge-plugins.sh`). Remaining, smaller: no published index to

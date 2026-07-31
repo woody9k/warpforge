@@ -136,7 +136,8 @@ describe or act on another stack's volumes.
 `FORGE_PORT` moves the published port; `forge-up.sh` refuses to start if that
 port is held by something that is not this stack. `FORGE_BIND` selects the
 interface — it defaults to every interface, so the stack is reachable off-box
-with no authentication unless you set `FORGE_BIND=127.0.0.1` (§4.1).
+unless you set `FORGE_BIND=127.0.0.1`. It requires a login either way
+(§4.1), but the traffic is plain HTTP.
 `forge-up.sh` prints which you got.
 
 Build the image through `forge-up.sh --build` rather than `docker compose
@@ -174,7 +175,9 @@ Every environment variable read by application code, gathered from the source
 | `FORGE_TASK_SOFT_TIME_LIMIT` | `1500` (seconds) | `apps/queue_app.py` | Celery soft time limit |
 | `FORGE_WORKER_MAX_KB` | `4194304` (4 GiB) | `apps/queue_app.py` | Celery `worker_max_memory_per_child` |
 | `FORGE_PORT` | `8000` | `docker-compose.yml` only | host port the `api` service publishes. Not read by application code |
-| `FORGE_BIND` | `0.0.0.0` | `docker-compose.yml` only | host interface the `api` port binds to. **The default is every interface, and there is no HTTP authentication** — see §4.1. `127.0.0.1` restricts it to the host |
+| `FORGE_BIND` | `0.0.0.0` | `docker-compose.yml` only | host interface the `api` port binds to. The default is every interface; authentication is required by default (§4.1) but the transport is plain HTTP. `127.0.0.1` restricts it to the host |
+| `FORGE_AUTH` | `required` | `apps/coordinator/auth.py` | `off` disables HTTP authentication entirely (local development). Any other value fails closed with a 500 rather than serving unauthenticated |
+| `FORGE_ADMIN_USERNAME` / `FORGE_ADMIN_PASSWORD` | `admin` / generated | `apps/api/main.py` | the first administrator, created only when the database has no accounts. Without the password variable one is generated and logged **once** |
 
 ### 2.2 SAGE — provider and routing
 
@@ -304,23 +307,61 @@ Rules that matter more than the commands:
 
 Stated plainly, because operating this safely depends on knowing it.
 
-### 4.1 There is no HTTP authentication
+### 4.1 HTTP authentication
 
-None. No API keys, no sessions, no users, no TLS in-process (limitations #13).
-**Anyone who can reach the port has every power the API has**, including:
+**Required by default since 2026-07-30.** `FORGE_AUTH` is `required` unless
+you explicitly set it to `off`, so a deployment that upgrades into having
+authentication gets it rather than silently continuing without.
 
-* creating and cancelling experiments and fabric jobs;
-* approving, quarantining, and revoking worker hosts;
-* minting enrollment tokens;
-* activating SAGE programs and deciding both human gates;
-* writing and deleting stored provider credentials.
+Until then there was none — no API keys, no sessions, no users — and the
+compose stack published on every interface (`FORGE_BIND` defaults to
+`0.0.0.0`). Anyone who could reach the port could approve a SAGE plan, revoke
+a worker, mint enrollment tokens, or write provider credentials, and the audit
+trail recorded whatever name they typed into `decided_by`.
 
-**The compose stack publishes on every interface by default** —
-`FORGE_BIND` defaults to `0.0.0.0`. That has always been Docker's behaviour
-here; earlier revisions of this guide said "bind to localhost" as advice
-without noting that the default does not do it. So on any shared network the
-list above is reachable by anyone who can route to the port, with no
-credential of any kind.
+**First start.** With no accounts in the database the API creates one
+administrator and logs its password **once**:
+
+```
+created the first administrator: username 'admin', password 'p6Yq…' —
+this is shown once. Change it after signing in.
+```
+
+Set `FORGE_ADMIN_USERNAME` / `FORGE_ADMIN_PASSWORD` to choose them yourself
+and keep the password out of the logs entirely. `GET /api/v1/health` reports
+`auth.mode` and the account count, so "is this stack actually protected?" is
+answerable without reading configuration.
+
+**Sign-in.** The web UI shows a login gate before it fetches anything.
+Scripts and CI use a bearer token minted at Admin → your account, or:
+
+```bash
+curl -X POST localhost:8000/api/v1/auth/tokens \
+  -b session.txt -d '{"name":"ci"}' -H 'content-type: application/json'
+curl localhost:8000/api/v1/sage/programs -H "Authorization: Bearer forge_pat_…"
+```
+
+**Roles.** Three, deliberately — more would be a policy engine, and the
+platform already has one for what SAGE may do.
+
+| role | may |
+|---|---|
+| `admin` | everything, including the SAGE gates, the fleet, provider credentials and accounts |
+| `member` | read everything; create and run work |
+| `viewer` | read only — every non-`GET` is refused |
+
+**What is *not* behind it, and why.** `/api/v1/health` (a load balancer
+cannot log in), `/api/v1/auth/login` and `/api/v1/auth/me` (the way in, and
+the question "must I log in?"), `/api/v1/agents/*` (worker agents
+authenticate with certificate-signed requests — stronger than a password, and
+a session check in front of them would break every enrolled host), and
+`/install/*` (installer scripts fetched by a host that has no account yet;
+enrollment still needs an operator-issued token). The list lives in
+`apps/api/auth.py` and a test asserts it in full.
+
+**This is not TLS.** Sessions and tokens travel in the clear over plain HTTP.
+Bind to localhost and use an SSH tunnel, or put a TLS-terminating reverse
+proxy in front:
 
 | you want | set |
 |---|---|
@@ -331,17 +372,20 @@ credential of any kind.
 `scripts/forge-up.sh` prints which of these you got, and the LAN address when
 it is reachable off-box.
 
-An isolated lab network is a legitimate place to leave the default — that is a
-judgement about the network, not about the app, and the app offers no second
-line of defence. For anything else, put a reverse proxy in front that
-terminates TLS and does the authentication (`docs/fabric-runbook.md`
-§ *Deployment profiles*; transport mutual TLS is a proxy concern in v0.3,
-limitations #25). The app-level Ed25519 signatures on the agent API remain in
-force either way — they authenticate *workers*, not humans, and are defence in
-depth, not a substitute for the proxy.
+**Turning it off.** `FORGE_AUTH=off` restores the old behaviour, for
+single-user local development. Health reports it. On a stack that binds every
+interface it means exactly what §4.1 used to describe.
 
-Fields like SAGE's `decided_by` ("director name") are client-supplied strings.
-They are provenance, not authentication (limitations S2b).
+Storage: passwords are hashed with `scrypt` (parameters recorded per hash, so
+they can be raised later); sessions and API tokens are stored as SHA-256
+digests, so a database dump hands nobody a working credential. Sessions are
+rows rather than signed cookies specifically so that disabling an account ends
+them *now* — a signed cookie cannot be revoked before it expires.
+
+SAGE's `decided_by` is still recorded, but the *actor* on every version row is
+now the identity that was proven, written as `<username> via <action>`. The
+self-declared field is provenance about intent; the actor is authentication.
+
 
 ### 4.2 What credential encryption does and does not protect
 

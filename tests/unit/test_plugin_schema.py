@@ -32,7 +32,7 @@ GRANDFATHERED_PLUGIN_TABLES = {
 }
 
 #: Tables the platform itself owns.
-CORE_TABLE_PREFIXES = ("sage_", "fabric_", "workers", "alembic_")
+CORE_TABLE_PREFIXES = ("sage_", "fabric_", "auth_", "workers", "alembic_")
 
 
 def _created_tables() -> set[str]:

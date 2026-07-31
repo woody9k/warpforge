@@ -135,7 +135,11 @@ platform (#13).
 
 * Untrusted internet workers (signed manifests + quorum verification are
   designed but not implemented).
-* API authentication/multi-tenancy (bind to localhost; do not expose).
+* Multi-tenancy and identity federation (OIDC/SAML). API authentication
+  itself shipped 2026-07-30: local accounts, sessions and bearer tokens,
+  required by default (`docs/admin-guide.md` §4.1). Transport security is
+  still a reverse-proxy concern — sessions travel in the clear over plain
+  HTTP.
 * Sandboxing SymPy itself beyond resource limits (SymPy is treated as
   trusted code operating on pre-sanitized input).
 * Side channels; availability under deliberate DoS.
