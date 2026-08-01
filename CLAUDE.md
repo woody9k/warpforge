@@ -12,14 +12,14 @@ might produce them. It is a **rigorous numerical/symbolic research system**,
 not a warp-drive product. Its first job is to reproduce established physics
 correctly; only then does it generate or optimize novel candidates.
 
-It has grown in three layers:
+It has grown in four layers:
 
 | version | name | what it adds |
 |---|---|---|
 | v0.1 | **Metric Forge** | metric definitions → symbolic tensor pipeline → energy conditions; reproduces Minkowski, Schwarzschild, Alcubierre, Natário |
 | v0.2 | **Matter Forge** | physically parameterized configurations → stress-energy → predicted effects (Casimir, classical gravity); mutation + lineage |
 | v0.3 | **Worker Fabric** | managed, heterogeneous, secure distributed execution across enrolled worker hosts |
-| v0.4 | **SAGE** | governed research orchestration: hypotheses → human-gated approved plans → executed + re-verified evidence → level-1 claims, with skeptic veto, hard budgets, policy outside the model, and a full audit trail. SAGE chooses what to investigate; Warp Forge decides what is valid. Mock model provider only; see `docs/sage-design.md` |
+| v0.4 | **SAGE** | governed research orchestration: hypotheses → human-gated approved plans → executed + re-verified evidence → level-1 claims, with skeptic veto, hard budgets, policy outside the model, and a full audit trail. SAGE chooses what to investigate; Warp Forge decides what is valid. Three providers ship (`mock` is the CI spine; `anthropic` and `local` are real and the local one has been driven against a live LM Studio); the active one is chosen on Admin → Providers. See `docs/sage-design.md` |
 
 ### Two repositories (as of 2026-07-29)
 
@@ -28,7 +28,7 @@ The platform and its science are now separate systems:
 | repo | dist | contains |
 |---|---|---|
 | `woody9k/warpforge` (this one) | `forge-platform` | Forge Core, SAGE, the plugin SDK, fabric, API/UI shell, CLI, persistence. **No physics.** |
-| `woody9k/forge-experiments` | `forge-experiments` | the geometry and matter domains as plugins, their tests, and (soon) plugin templates + authoring docs |
+| `woody9k/forge-experiments` | `forge-experiments` | the geometry and matter domains as plugins, a third (`pendulum-lab`) written to the published contract as the worked example, their tests, and `docs/plugin-authoring-guide.md` |
 
 They meet only through `forge.plugins` entry points. Installing the
 experiments dist beside the platform is what puts metrics, experiments and
@@ -40,9 +40,14 @@ you are asked to change almost certainly belongs in the other repository.
 
 - The **git repo / directory** is `WarpForge`; the **remote** is
   `github.com:woody9k/warpforge`.
-- The **Python package name** (pyproject) is `metric-forge`; the **UI header**
-  says "Metric Forge"; the distributed subsystem is the "Warp Forge Worker
-  Fabric". These are all the same product. Don't "fix" the naming.
+- The **distribution name** (pyproject) is `forge-platform`. It *was*
+  `metric-forge` before the split, and `forge_sdk.registry` still accepts the
+  old name as a fallback — but a venv that still has `metric-forge` installed
+  is stale and will bite you (see §7: it provides `packages/*` and no `apps`).
+  Check with `pip list` before debugging anything cross-repo.
+- The **UI header** says "Metric Forge"; the distributed subsystem is the
+  "Warp Forge Worker Fabric". These are all the same product. Don't "fix"
+  the naming.
 
 ## 2. Fresh-host setup
 
@@ -60,8 +65,8 @@ python3.12 -m venv .venv
 git clone git@github.com:woody9k/forge-experiments.git ../forge-experiments
 .venv/bin/pip install -e ../forge-experiments
 
-.venv/bin/python -m pytest -q                # platform: expect 510 passing
-cd ../forge-experiments && pytest -q         # plugins: expect 198 passing
+.venv/bin/python -m pytest -q                # platform: expect 520 passing
+cd ../forge-experiments && pytest -q         # plugins: expect 215 passing
 # Run BOTH. No CI runs the second one — see §9.
 ```
 
@@ -71,7 +76,7 @@ The venv lives at `.venv/` in the repo root; all commands below assume
 ## 3. Everyday commands
 
 ```bash
-# platform tests. 510 passing, ~1 min 50 s.  The slow symbolic work left
+# platform tests. 520 passing, ~1 min 55 s.  The slow symbolic work left
 # with the geometry plugin, so `-m "not slow"` now deselects nothing here —
 # it is the *plugin* suite (~2 min 50 s) that carries the warp-metric cost.
 .venv/bin/python -m pytest -q
@@ -166,9 +171,10 @@ The `anthropic` provider needs the optional extra: `.venv/bin/pip install
 whole suite must pass with no key and no network. The `local` provider needs
 no extra (plain `httpx`) but does need a running OpenAI-compatible server;
 its tests use `httpx.MockTransport`, so the suite still passes with no server
-running. Neither HTTP provider has ever made a real request — see
-`docs/limitations.md` S1a/S1c before trusting either against live wire
-formats.
+running. The `local` provider **has** been driven against a live
+OpenAI-compatible server (LM Studio) — the first real HTTP request this
+codebase ever made. The `anthropic` one still has not: see
+`docs/limitations.md` S1a before trusting it against live wire formats.
 
 ## 4. Architecture map
 
@@ -321,6 +327,23 @@ plugin's docs inherit them.
   `FORGE_SAGE_EMBEDDER` raises `EmbedderUnavailable`, and an empty
   `FORGE_SAGE_CLAIM_*_S` raises "is not a number". Pass-through vars are bare
   keys so compose omits them entirely when the host has not set them.
+
+  A **second, worse failure mode** of the same line showed up in #91:
+  `FORGE_SAGE_PROVIDER: ${FORGE_SAGE_PROVIDER:-mock}` injects a *valid*
+  value always, so the environment pin was permanently set, the stored
+  provider choice could never win, and the new Providers control would have
+  rendered locked forever. Nothing raises — the feature ships, its tests
+  pass, and it does nothing in the only deployment anyone runs. Whenever a
+  setting gains a non-environment source, check compose is not still forcing
+  the environment one.
+- **When a value becomes storable, grep for every place that reads it from
+  the environment.** #91 moved the active SAGE provider into the database;
+  `/api/v1/health` kept doing `os.environ.get("FORGE_SAGE_PROVIDER", "mock")`
+  and so reported `mock` on a stack demonstrably running `local` (#92). Two
+  endpoints, two answers, and the wrong one was the reassuring one. The suite
+  had no assertion on that field at all — it was found by curling the live
+  stack. The generalisable move is a `git grep` for the variable name the
+  moment the source of truth changes, not after.
 - `docker compose up` has no `--build-arg`; build args go in the compose
   file's `build.args`. `FORGE_SOURCE_COMMIT` is wired that way and stamped by
   `forge-up.sh` — left at its `unknown` default it is still *truthy*, so
@@ -559,12 +582,12 @@ plugin's docs inherit them.
   running UI; capture via CDP `Page.captureScreenshot`, not `--screenshot` —
   see the Web UI gotcha above). Sample bundles in `experiments/sample-*`.
 
-## 9. Current state (as of v0.4, 2026-07)
+## 9. Current state (as of v0.4, last updated 2026-08-01)
 
-Done and validated: the four layers above. **The platform is 510 tests
-(~1 min 50 s); with `FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL, six
+Done and validated: the four layers above. **The platform is 520 tests
+(~1 min 55 s); with `FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL, six
 more `postgres`-marked tests run instead of skipping. `forge-experiments`
-adds 198 (~2 min 50 s) against an installed platform** — verified together on
+adds 215 (~2 min 50 s) against an installed platform** — verified together on
 2026-08-01, which is worth stating because they had **not** been run together
 since authentication landed, and the plugin suite was 32-red the whole time
 (see §7's CI gotcha and limitations P11). The full stack runs in Docker; the agent installer works end-to-end on Linux (verified
@@ -598,6 +621,38 @@ uses a **delegated** click handler and its hidden state is written to beat
 `display:block` explicitly — both are direct lessons from the two UI bugs in
 §7 below, applied rather than rediscovered. `tests/unit/test_spa_contracts.py`
 asserts no domain name appears anywhere in shell code.
+
+**The model provider is chosen in the UI as of 2026-08-01 (#91, #92).**
+Admin → Providers has an *activate* control and a banner saying which
+provider SAGE is running **and where that decision came from** —
+`environment` (pinned, control locked), `stored` (chosen here, survives
+restarts, effective on the next role call) or `default` (nobody chose, so
+the deterministic mock). `FORGE_SAGE_PROVIDER` is now an *optional pin*
+rather than the only way in. Three things worth not undoing:
+
+- the provider is **constructed before it is stored**, so an unbuildable
+  choice fails that one request instead of every later role call;
+- a failure to *read* the stored choice **raises**. It must never resolve to
+  `mock` by accident — canned text that reads like reasoning is the one
+  output this subsystem cannot be allowed to produce silently. Only a
+  missing table survives, because that genuinely is the pre-migration state;
+- the audit records the **proven principal**, never the literal `"admin"`.
+
+**B-16 part 1 shipped, and U-4 is decided (forge-experiments #17, #93).**
+Energy integrals report **coordinate, proper and ADM side by side, never
+aggregated** — they disagree, and `chart_sensitivity()` (the proper/coordinate
+ratio) measures how much of an answer is the chart rather than the physics,
+which is exactly what a warp metric exploits. Two refusals in
+`forge_math/energy.py` are load-bearing: a **2-D slice integral is energy per
+unit length**, never promoted to an energy (most runs sample a plane, and the
+promoted number would look entirely reasonable beside a published figure),
+and **ADM is gated rather than approximated** — availability is checked, the
+surface integral is not implemented, and unavailable is always `None`, never
+`0.0`. **What blocks the rest: runs persist the energy density but not
+`g_μν` on the sampled grid**, so the proper measure — the only one comparable
+to Alcubierre/Pfenning–Ford/Bobrick–Martire — cannot be computed from stored
+output. Found by running the module against a real run, not by tests. Full
+ordered remainder in `docs/backlog.md` B-16.
 
 Same session closed two SAGE/experiment footguns on main: the mock designer now
 adopts the program allowlist (#44), and bundled metrics ship per-metric default
@@ -690,8 +745,22 @@ source allowlisting, signature verification and schema-arrival semantics have
 no answers yet) and **P-9** (an experiment protocol for geometry — blocked on
 what `compare` should *say* about two spacetimes, which is a physics decision).
 
-**Known open threads, as of 2026-07-27** — read these before assuming
+**Known open threads, as of 2026-08-01** — read these before assuming
 something is broken:
+
+- **Run both test suites before believing either.** Nothing automatic runs
+  the plugin repository's. This is first in the list because it is the one
+  that has actually burned us (§9, limitations P11, backlog P-11).
+- **The next real piece of work is B-16 item 1**: persist `g_μν` on the
+  sampled grid. Without it the proper-volume energy measure — the only one
+  comparable to published numbers, and the point of the whole scoring
+  exercise — cannot be computed from any run the platform has ever stored.
+- **`CandidateScore` makes `aggregate` mandatory**, which contradicts
+  principle 7. Nothing writes rows against it yet; decide before something
+  does, because a storage contract is expensive to change afterwards.
+- **`FORGE_PLUGINS_DISABLE` does not reach worker-side contributions**
+  (backlog P-10), so a disabled plugin is still advertised and executed by
+  every agent. Small fix, real behaviour.
 
 - **The default stack needs one human approval before it can run a fabric
   job.** The compose `local-agent` enrols itself but arrives
@@ -710,11 +779,13 @@ something is broken:
 What's next lives in **`docs/backlog.md`**: the B-series (platform: numerical
 Gate 3, EM path, independent solver B-2 for the *matter* path (the geometry
 path shipped as `forge_verify`), then the campaign engine B-22 behind
-its gates), the F-series (fabric: container runtime adapters F-5, MinIO data
-plane F-8, cross-arch verification F-9, signed agent updates F-11), and the
-S-series (SAGE: real model providers, routing/quorum S-6, semantic
-memory S-7, UI S-8, versioned-entity history S-9). Unresolved questions are
-catalogued there too (U-, US-, UE-, F-U-).
+its gates, and **B-16 scoring — part 1 shipped, item 1 of the remainder is
+the live blocker above**), the F-series (fabric: container runtime adapters
+F-5, MinIO data plane F-8, cross-arch verification F-9, signed agent updates
+F-11), and the S-series (SAGE: routing/quorum S-6, semantic memory S-7, UI
+S-8, versioned-entity history S-9 — "real model providers" is done; what is
+unexercised is the *hosted* one, S1a). Unresolved questions are catalogued
+there too (U-, US-, UE-, F-U-) — **U-4 is now answered**, see B-16.
 
 Read `docs/limitations.md` for the honest list of what each layer does *not*
 yet do — it is deliberately candid and should stay that way.

@@ -263,7 +263,7 @@ S1a. **Hosted provider is wired but unexercised against the live API.** The
     output schema, no rejected sampling params), refusal handling, error
     classification, usage/cost mapping, secret scrubbing, and fail-loud
     selection — all against a **fake SDK object**, since the `anthropic`
-    package is an optional dependency (`pip install 'metric-forge[llm]'`)
+    package is an optional dependency (`pip install 'forge-platform[llm]'`)
     that CI does not install. What is **not** verified: a single real HTTP
     call. Nobody has run this provider against the live Anthropic API, so
     wire-level details (structured-output schema acceptance, exact error
@@ -273,9 +273,16 @@ S1a. **Hosted provider is wired but unexercised against the live API.** The
     Two known functional gaps: role schemas containing an open mapping
     (`DesignerOutput.steps[].parameters`) cannot be expressed in the API's
     structured-output subset, so those calls send no schema and rely on the
-    role prompt plus post-validation; and no local/OpenAI-compatible
-    provider exists yet (remaining S-1 work), so there is still no offline
-    inference path.
+    role prompt plus post-validation.
+
+    **The `local` provider is the exception, and it has been run for real.**
+    An OpenAI-compatible client (Ollama, LM Studio, llama.cpp, vLLM) shipped
+    and has been driven against a live LM Studio instance — the first real
+    HTTP request this codebase has ever made, so there *is* an offline
+    inference path now. Its own tests still use `httpx.MockTransport`, so the
+    suite passes with no server running, and a single live session is not
+    coverage: what is confirmed is that the wire format works at all, not
+    that error shapes, streaming, timeouts or usage accounting are right.
 S1f. **Provider credentials can now be stored, and that is a deliberate
     weakening.** The original stance was that credentials are never
     persisted — read from the environment inside a provider constructor and
