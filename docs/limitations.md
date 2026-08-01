@@ -550,10 +550,40 @@ wheel shipped **no core migrations at all**, because `migrations/` sat at the
 repo root where package data cannot reach it. It lives under `apps/` now, like
 the prompts, and an installed platform can migrate its own database.
 
-P6. **`apps/mcp/resources.py` still reads geometry records directly**
-(via `apps.api.geometry` handlers and the bundle-manifest compat shim). The
-MCP tool modules are classified plugin-owned; the resource surface follows
-them in Phase 3.
+P6. **The MCP *resource* surface is still hardcoded to two plugins.** The
+*tool* surface was opened up on 2026-07-31: the platform owns eight tools and
+any installed plugin contributes its own, so a new domain's tools appear
+without editing the platform. Resources did not follow. `apps/mcp/resources.py`
+holds a literal `{"geometry": …, "matter": …}` map and a fixed list of
+`warpforge://metrics/{name}`-style templates, so a third plugin can serve MCP
+tools but cannot expose a single resource, and the platform's resource surface
+still names two domains it is supposed to know nothing about.
+
+No longer a correctness bug — the readers resolve through the plugin's own
+module and a missing plugin gives an explicit resource error rather than an
+import crash — but it is the last place where adding a domain means editing
+the platform. What it needs is a resource contribution point on
+`PluginRegistry` (template + reader), which is the same shape the tool
+contribution point already has.
+
+P11. **No CI runs the cross-repository suite, and it broke without anyone
+noticing.** This repository's CI is green on its own 510 tests; the plugin
+suite in forge-experiments runs only when a person runs it, because the
+self-hosted runner is registered to `woody9k/warpforge` alone and there is no
+organisation to share it with.
+
+Authentication (#82, 2026-07-30) is what this cost. It is required by
+default, and the platform turned it off for its *own* suite in
+`tests/conftest.py`; forge-experiments had no equivalent, so every test there
+that touches an authenticated route started returning `401` — 32 failures
+across matter, pendulum and the whole SAGE vertical slice. Both repositories'
+docs claimed the cross-repo suite passed throughout. Found on 2026-08-01 only
+because a documentation pass tried to cite the test count and ran it.
+
+Fixed in forge-experiments with a root `conftest.py`. The structural hole is
+open: **a platform change is unverified against the plugins until a human runs
+the other repository's suite.** Registering the same host as a second runner
+would close it.
 
 P7. ~~External plugins are honored but unproven.~~ **Closed 2026-07-29.**
 Both domains install from a separate distribution and are discovered purely

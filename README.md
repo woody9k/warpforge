@@ -43,10 +43,13 @@ agreement within declared tolerances.
   spec hash, source commit, image digest, dependency versions, seeds,
   artifact checksums) in a self-contained, exportable bundle.
 * Runs parameter studies through symbolic and numerical workers on a queue.
-* Serves a restrained browser UI (reorganized in v0.4 into
-  Home | Experiments | SAGE | Admin): metric library, experiment builder,
-  and a results view with a plain-language verdict and an instrumented
-  energy-density heatmap.
+* Serves a restrained browser UI (Home | Experiments ▾ | SAGE | Admin):
+  metric library, experiment builder, and a results view with a
+  plain-language verdict, a glossary of what each status means, an
+  instrumented energy-density heatmap, and a Compare Runs view that fits a
+  scaling law across a parameter sweep. **Experiments ▾ is a menu built from
+  the installed plugins** — each experiment gets its own page and its own tab
+  strip, and installing a plugin adds an entry with no UI change.
 
 ## Matter Forge (v0.2)
 
@@ -64,7 +67,8 @@ campaigns validate but do not execute yet; execution is explicitly gated
 (see [docs/matter-forge-design.md](docs/matter-forge-design.md) §9).
 
 ```bash
-python scripts/run_matter_demo.py   # the §34 vertical-path demonstration
+# ships with the matter plugin, in the forge-experiments repository
+python ../forge-experiments/plugins/matter/scripts/run_matter_demo.py
 ```
 
 ## Worker Fabric (v0.3)
@@ -228,9 +232,10 @@ pip install -e ../forge-experiments
 # run the validation suite (states its tolerances in the output records)
 pytest
 
-# run an experiment from the CLI
-python scripts/run_experiment.py schwarzschild -p mass=1.0
-python scripts/run_experiment.py alcubierre -p velocity=0.5 \
+# run an experiment from the CLI — the script ships with the geometry plugin
+GEO=../forge-experiments/plugins/geometry/scripts/run_experiment.py
+python $GEO schwarzschild -p mass=1.0
+python $GEO alcubierre -p velocity=0.5 \
     --bounds x=-2:2 y=-2:2 --resolution 32 --slice t=0 z=0
 
 # or run the API + UI in eager mode (no Redis/Postgres needed)
