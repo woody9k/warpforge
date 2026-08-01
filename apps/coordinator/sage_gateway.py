@@ -1170,33 +1170,71 @@ def active_provider_spec() -> str:
        screen.
     3. ``mock`` — keyless, deterministic, no egress. A platform that has not
        been told which model to use must not quietly reach for one.
+
+    **Failing to read the setting is not the same as nothing being set.**
+    An earlier cut caught every exception here and returned ``mock``, which
+    would have been the worst possible failure this subsystem can have: an
+    operator activates ``local``, a transient database fault hides it, and
+    SAGE quietly answers from the deterministic canned model — producing
+    research output that looks exactly like the real thing and is not.
+    Principle 2 (fail loudly) and principle 7 (no hidden fallback) both
+    forbid it. Only a *missing table* is treated as "nothing has been chosen
+    yet", because that genuinely is the pre-migration state; everything else
+    raises.
     """
     pinned = os.environ.get("FORGE_SAGE_PROVIDER")
     if pinned:
         return pinned.strip()
     if "spec" not in _active_spec_cache:
-        try:
-            from apps.coordinator import store
-
-            _active_spec_cache["spec"] = (
-                store.get_setting(ACTIVE_PROVIDER_SETTING) or "mock").strip()
-        except Exception:      # no schema yet, or no database — never fatal
-            return "mock"
+        _active_spec_cache["spec"] = _stored_active_spec() or "mock"
     return _active_spec_cache["spec"]
 
 
+def _stored_active_spec() -> str:
+    """The stored spec, ``""`` if none is set, raising if it cannot be read.
+
+    ``OperationalError``/``ProgrammingError`` with no such table is the one
+    survivable case: the schema has not been migrated yet, so no operator can
+    have chosen anything, and ``mock`` is the honest answer rather than a
+    guess. A connection failure, a permissions error or a corrupt value is
+    **not** survivable — see the docstring above for what silence would cost.
+    """
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    from apps.coordinator import store
+
+    try:
+        return (store.get_setting(ACTIVE_PROVIDER_SETTING) or "").strip()
+    except (OperationalError, ProgrammingError) as exc:
+        if _is_missing_table(exc):
+            return ""
+        raise
+
+
+def _is_missing_table(exc: Exception) -> bool:
+    """Does this database error mean ``platform_settings`` is absent?
+
+    Matched on message text because SQLite and PostgreSQL report it with
+    different exception classes and no shared error code: SQLite says
+    "no such table", PostgreSQL "relation ... does not exist". Narrow on
+    purpose — anything unrecognised is re-raised rather than assumed benign.
+    """
+    text = str(exc).lower()
+    return ("no such table" in text
+            or ("does not exist" in text and "relation" in text))
+
+
 def active_provider_source() -> str:
-    """Where ``active_provider_spec`` came from, for the admin screen."""
+    """Where ``active_provider_spec`` came from, for the admin screen.
+
+    Same honesty rule as ``active_provider_spec``: an unreadable setting
+    raises rather than being reported as ``default``, because "nobody chose"
+    and "we could not find out" are different answers and the screen would
+    render the second as the first.
+    """
     if os.environ.get("FORGE_SAGE_PROVIDER"):
         return "environment"
-    try:
-        from apps.coordinator import store
-
-        if store.get_setting(ACTIVE_PROVIDER_SETTING):
-            return "stored"
-    except Exception:
-        pass
-    return "default"
+    return "stored" if _stored_active_spec() else "default"
 
 
 # ------------------------------------------------------------------- routing

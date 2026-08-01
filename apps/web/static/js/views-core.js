@@ -268,15 +268,25 @@ async function loadProviders() {
       `<option value="${esc(p)}">${esc(p)}</option>`).join("");
     sel.dataset.filled = "1";
   }
+  // `active` is a *spec*, so it may carry a model ("local:qwen/qwen3.5-9b").
+  // Compare on the provider name alone or a deployment that pins a model
+  // shows nothing as active.
+  const activeName = String(d.active || "").split(":")[0];
+  renderActiveBanner(d);
   const byName = Object.fromEntries((d.configured || []).map(c => [c.provider, c]));
   document.querySelector("#sg-providers tbody").innerHTML = d.available.map(name => {
     const c = byName[name];
-    const active = name === d.active ? " ← active" : "";
+    const active = name === activeName ? " ← active" : "";
+    // No activate button when the environment pins the choice: a control
+    // that appears to work and is silently overridden is worse than none.
+    const activateBtn = (name === activeName || d.active_locked) ? ""
+      : `<button onclick="pvActivate('${esc(name)}')">activate</button>`;
     if (!c) {
       return `<tr><td><code>${esc(name)}</code>${esc(active)}</td>
         <td colspan="5" class="viz-meta">not configured${
           name === "mock" ? " (keyless; the default)" : ""}</td>
-        <td><button onclick="pvTest('${esc(name)}')">test</button></td></tr>`;
+        <td><button onclick="pvTest('${esc(name)}')">test</button>
+            ${activateBtn}</td></tr>`;
     }
     const cred = c.secret.stored
       ? `··· ${esc(c.secret.last4)} <span class="viz-meta">${esc(c.secret.fingerprint)}</span>`
@@ -286,10 +296,49 @@ async function loadProviders() {
       <td>${cred}</td><td>${c.enabled ? "yes" : "no"}</td>
       <td class="viz-meta">${esc(c.updated_at || "")} ${esc(c.updated_by || "")}</td>
       <td><button onclick="pvTest('${esc(name)}')">test</button>
+          ${activateBtn}
           ${c.secret.stored
             ? `<button onclick="pvClearKey('${esc(name)}')">clear key</button>` : ""}
           <button onclick="pvForget('${esc(name)}')">forget</button></td></tr>`;
   }).join("");
+}
+
+// Say which provider is running *and where that decision came from*. The
+// three sources behave differently, and only one of them can be changed
+// here — a screen that showed only the name would leave an operator
+// clicking a button that an environment variable silently overrides.
+function renderActiveBanner(d) {
+  const el = document.getElementById("pv-active");
+  if (!el) return;
+  const spec = esc(d.active || "mock");
+  const source = {
+    environment: `pinned by <code>FORGE_SAGE_PROVIDER</code> in this
+      deployment's environment. Unset it to choose from here.`,
+    stored: `chosen on this screen; it survives restarts and takes effect on
+      the next role call.`,
+    default: `nobody has chosen one, so SAGE is on the deterministic mock —
+      keyless, no network, and its answers are canned rather than reasoned.`,
+  }[d.active_source] || "";
+  el.innerHTML = `<b>SAGE is running <code>${spec}</code></b> — ${source}`;
+  el.classList.toggle("pv-locked", !!d.active_locked);
+}
+
+async function pvActivate(name) {
+  pvStatus(`activating ${name}…`);
+  const r = await fetch(`/api/v1/sage-admin/providers/${name}/activate`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    // The server refuses an unbuildable provider *before* storing it, so
+    // this message is the reason it could not run — surface it verbatim
+    // rather than a generic failure.
+    pvStatus(`could not activate ${name}: ${body.detail || r.status}`);
+    return;
+  }
+  pvStatus(`SAGE is now running ${body.active}`);
+  await loadProviders();
 }
 
 function pvStatus(msg) {
@@ -320,6 +369,7 @@ async function pvForget(name) {
   loadProviders();
 }
 window.pvTest = pvTest; window.pvClearKey = pvClearKey; window.pvForget = pvForget;
+window.pvActivate = pvActivate;
 
 document.getElementById("sg-provider-form").addEventListener("submit", async ev => {
   ev.preventDefault();

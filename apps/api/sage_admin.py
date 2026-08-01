@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from apps.coordinator import sage_reconciler, store
@@ -280,7 +280,8 @@ class ActivateRequest(BaseModel):
 
 
 @router.post("/providers/{provider}/activate")
-def activate_provider(provider: str, body: ActivateRequest | None = None) -> dict:
+def activate_provider(provider: str, request: Request,
+                      body: ActivateRequest | None = None) -> dict:
     """Make this provider the one SAGE runs on.
 
     Admin-only (the middleware enforces it) and audited: switching provider
@@ -313,12 +314,18 @@ def activate_provider(provider: str, body: ActivateRequest | None = None) -> dic
         raise HTTPException(
             400, f"cannot activate {spec!r}: {exc}") from exc
 
+    # Record *who*, from the proven principal — never a literal, and never a
+    # name out of the request body. Switching provider changes what a program
+    # costs and where its text goes; an audit row saying "admin" when three
+    # people hold that role answers none of the questions it exists for.
+    principal = getattr(request.state, "principal", None)
+    who = principal.label() if principal else "unauthenticated"
     store.set_setting(sage_gateway.ACTIVE_PROVIDER_SETTING, spec,
-                      updated_by="admin")
+                      updated_by=who)
     # Drop the memoized spec so the next role call uses it — no restart.
     sage_gateway.reset_provider_cache()
     from apps.coordinator import fabric_runtime
-    fabric_runtime.audit("admin", "sage", "provider_activated", {"spec": spec})
+    fabric_runtime.audit(who, "sage", "provider_activated", {"spec": spec})
     return {"active": spec, "active_source": sage_gateway.active_provider_source()}
 
 

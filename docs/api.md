@@ -389,9 +389,10 @@ never returned by any endpoint.
 
 | method | path | purpose |
 |---|---|---|
-| GET | `/api/v1/sage-admin/providers` | available providers (from the gateway registry), the active one (`FORGE_SAGE_PROVIDER`), stored config redacted to last-4 + fingerprint, and a `warning` field about credential handling |
+| GET | `/api/v1/sage-admin/providers` | available providers (from the gateway registry); the active **spec** plus `active_source` (`environment` \| `stored` \| `default`) and `active_locked`; stored config redacted to last-4 + fingerprint; a `warning` field about credential handling |
 | PUT | `/api/v1/sage-admin/providers/{provider}` | create/update model, base URL, credential, enabled. Omit `secret` to keep the stored key; pass `""` to clear it. `404` unknown provider; `422` storing a credential on `mock` |
 | DELETE | `/api/v1/sage-admin/providers/{provider}` | forget the configuration including the credential; `404` if nothing is stored |
+| POST | `/api/v1/sage-admin/providers/{provider}/activate` | make this provider the one SAGE runs on, optionally pinning a model (`{"model": "qwen/qwen3.5-9b"}` → spec `local:qwen/qwen3.5-9b`). Stored, audited against the **proven principal**, and effective on the next role call — no restart. `404` unknown provider; `400` if the provider cannot be constructed (it is built *before* it is stored, so a broken choice fails this one request rather than every later one); `409` while `FORGE_SAGE_PROVIDER` is set, because the environment would silently override it |
 | POST | `/api/v1/sage-admin/providers/{provider}/test` | construct the provider with its stored config and report success/failure — surfaces a missing SDK, bad key, or unreachable base URL without spending a model call or writing a ModelRun. Failures are returned as `{"ok": false, "error": …}` (scrubbed), not raised |
 
 **The environment wins.** `ANTHROPIC_API_KEY` and `FORGE_SAGE_MODEL` override

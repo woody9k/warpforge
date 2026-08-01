@@ -31,8 +31,12 @@ GRANDFATHERED_PLUGIN_TABLES = {
     "matter_configurations", "matter_analyses",
 }
 
-#: Tables the platform itself owns.
-CORE_TABLE_PREFIXES = ("sage_", "fabric_", "auth_", "workers", "alembic_")
+#: Tables the platform itself owns.  ``platform_settings`` holds operator
+#: choices that belong to the *deployment* rather than to any entity — the
+#: active model provider is the first — so it is core by definition: a plugin
+#: has no business owning what the platform is configured to run on.
+CORE_TABLE_PREFIXES = ("sage_", "fabric_", "auth_", "workers", "alembic_",
+                       "platform_settings")
 
 
 def _created_tables() -> set[str]:

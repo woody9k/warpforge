@@ -1862,6 +1862,22 @@ def get_setting(key: str, default: str | None = None) -> str | None:
         return row.value if row is not None else default
 
 
+def get_setting_row(key: str) -> dict | None:
+    """The setting *with its provenance* — who set it and when.
+
+    ``get_setting`` returns the value, which is what the hot path wants. This
+    is what an audit read wants: a setting whose value is right and whose
+    ``updated_by`` says ``admin`` when three accounts hold that role has
+    recorded nothing useful.
+    """
+    with session() as s:
+        row = s.get(PlatformSettingRow, key)
+        if row is None:
+            return None
+        return {"key": row.key, "value": row.value,
+                "updated_by": row.updated_by, "updated_at": row.updated_at}
+
+
 def clear_setting(key: str) -> None:
     with session() as s:
         s.query(PlatformSettingRow).filter_by(key=key).delete()

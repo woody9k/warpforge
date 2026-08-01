@@ -12,7 +12,7 @@ SAGE is additive and always mounted; with no programs it does nothing.
 
 | env | meaning |
 |---|---|
-| `FORGE_SAGE_PROVIDER` | default model provider: `mock` (default, keyless) or `anthropic` |
+| `FORGE_SAGE_PROVIDER` | *optional pin* on the model provider. Unset (the norm), the provider chosen on Admin → Providers wins; `mock` applies only when nobody has chosen |
 | `FORGE_SAGE_MODEL` | hosted model id; default `claude-opus-5` |
 | `ANTHROPIC_API_KEY` | credential for `anthropic`; read by the SDK only |
 | `FORGE_SAGE_MOCK_SCRIPT` | JSON file scripting mock responses (tests/demos) |

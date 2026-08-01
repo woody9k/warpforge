@@ -29,7 +29,13 @@ x-app: &app
     # an empty string instead, and empty is not the same as unset — an empty
     # FORGE_SAGE_EMBEDDER raises EmbedderUnavailable, and an empty
     # FORGE_SAGE_CLAIM_*_S raises "is not a number".
-    FORGE_SAGE_PROVIDER: ${FORGE_SAGE_PROVIDER:-mock}
+    # Bare, like the rest — and load-bearing since provider activation
+    # from the UI landed. `${FORGE_SAGE_PROVIDER:-mock}` would inject a
+    # value *always*, so the environment pin would always be set, the
+    # stored choice could never win, and the Providers screen would show
+    # its control permanently locked. Set it on the host only to pin a
+    # deployment deliberately.
+    FORGE_SAGE_PROVIDER:
     FORGE_SAGE_MODEL:
     ANTHROPIC_API_KEY:
     # Local (OpenAI-compatible) provider. A server running on the *host* is

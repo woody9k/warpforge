@@ -232,7 +232,7 @@ credentials.
 
 | variable | default | what happens if unset / wrong |
 |---|---|---|
-| `FORGE_SAGE_PROVIDER` | `mock` | the process-wide default provider and the fallback for both routing tiers. `mock` is deterministic and keyless. An unknown name fails loud at first use — the gateway never falls back to the mock |
+| `FORGE_SAGE_PROVIDER` | unset | **an optional pin.** Normally the active provider is chosen on Admin → Providers and stored in the database; setting this overrides that choice and locks the screen's control, which the screen says plainly. Unset, the stored choice wins, and `mock` (deterministic, keyless) applies only when nobody has chosen. Also the fallback for both routing tiers. An unknown name fails loud at first use — the gateway never falls back to the mock, and a *failure to read* the stored choice raises rather than quietly running the mock |
 | `FORGE_SAGE_MODEL` | `claude-opus-5` for the `anthropic` provider | model id. A model with no entry in `MODEL_PRICES_USD_PER_MTOK` fails loud, because a budget cannot charge an unpriced model |
 | `ANTHROPIC_API_KEY` | none | credential for the `anthropic` provider, resolved by the SDK. **The environment wins**: when it is set, a credential stored via the admin screen is ignored |
 | `ANTHROPIC_AUTH_TOKEN` | none | listed as a credential variable so its value is scrubbed from anything that leaves a provider |

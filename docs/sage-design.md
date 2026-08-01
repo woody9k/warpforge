@@ -89,7 +89,14 @@ the concise structured decision, **never hidden chain-of-thought**; the audit
 trail's claim is "this recorded decision was made with this recorded input
 and output", not "this is what the model was thinking".
 
-Three providers ship, selected by `FORGE_SAGE_PROVIDER`:
+Three providers ship. Which one is active is a **stored decision** made by an
+administrator on Admin → Providers; `FORGE_SAGE_PROVIDER` is an optional pin
+that overrides it, and the screen says so rather than offering a control the
+environment would silently beat. With nothing chosen and nothing pinned the
+answer is `mock`. **A failure to read the stored choice raises** — it must
+never resolve to the mock by accident, because canned text that looks like
+reasoning is the one output this subsystem cannot be allowed to produce
+silently.
 
 - **`mock` (default)** — deterministic canned/scriptable outputs. It is the CI
   spine: the entire vertical slice runs without keys or network. The canned
