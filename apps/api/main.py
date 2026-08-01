@@ -63,7 +63,20 @@ def health() -> dict:
     except Exception as exc:
         checks["experiments_dir_error"] = str(exc)
     ok = checks["database"] and checks["experiments_dir"]
-    sage: dict = {"provider": os.environ.get("FORGE_SAGE_PROVIDER", "mock")}
+    # Ask the gateway, not the environment. Reading FORGE_SAGE_PROVIDER
+    # directly was correct while it was the only way to choose a provider;
+    # since the choice can be stored (#91) it made this endpoint report
+    # "mock" on a deployment actually running a local model — a health check
+    # that misreports the thing an operator most wants confirmed.
+    sage: dict = {}
+    try:
+        from apps.coordinator import sage_gateway
+        sage["provider"] = sage_gateway.active_provider_spec()
+        sage["provider_source"] = sage_gateway.active_provider_source()
+    except Exception as exc:
+        # Degrade loudly and locally: the rest of the health payload is still
+        # worth returning, but never as a plausible-looking "mock".
+        sage["provider_error"] = str(exc)
     try:
         programs = store.list_programs(limit=500)
         sage["programs"] = len(programs)
