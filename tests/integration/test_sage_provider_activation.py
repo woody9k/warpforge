@@ -208,3 +208,26 @@ def test_a_missing_table_is_the_one_survivable_read_failure(env, monkeypatch):
 
     monkeypatch.setattr(store, "get_setting", missing)
     assert sage_gateway.active_provider_spec() == "mock"
+
+
+# ------------------------------------------------------------------- health
+
+def test_health_reports_the_provider_actually_in_use(env):
+    """``/health`` read ``FORGE_SAGE_PROVIDER`` directly, which was correct
+    while that was the only way to choose one. Once the choice could be
+    stored, a deployment running a local model had a health endpoint calmly
+    reporting ``mock`` — misreporting exactly the thing an operator opens it
+    to confirm. Found by driving the live stack, not by this suite.
+    """
+    client, _ = env
+    from apps.coordinator import sage_gateway
+
+    sage_gateway._PROVIDERS["fake"] = lambda model=None: _Fake(model)
+    try:
+        client.post("/api/v1/sage-admin/providers/fake/activate", json={})
+        sage = client.get("/api/v1/health").json()["sage"]
+        assert sage["provider"] == "fake", sage
+        assert sage["provider_source"] == "stored"
+    finally:
+        sage_gateway._PROVIDERS.pop("fake", None)
+        sage_gateway.reset_provider_cache()
