@@ -352,10 +352,37 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
 * **B-15 Search framework extension points**: random/grid → Bayesian
   (ask-tell interface), CMA-ES, novelty search; candidate generation strictly
   separated from validation (B-7 gate applies to every generated candidate).
-* **B-16 Scoring v1**: implement usefulness (transport efficiency proxy),
-  total/negative energy integrals (proper-volume integration), curvature and
-  tidal penalties from B-1/B-5; keep per-component storage and version
-  bumps.
+* **B-16 Scoring v1** — *part 1 shipped 2026-08-01* (forge-experiments #17,
+  `forge_math/energy.py`). **U-4 is answered: all three measures, stored side
+  by side, no aggregate.** Coordinate, proper (`∫ρ√det ³g`, the measure
+  Alcubierre/Pfenning–Ford/Bobrick–Martire quote) and ADM, because they
+  disagree and the disagreement is a result — `chart_sensitivity()` reports
+  the ratio, which measures how much of the answer is the chart.
+
+  Two refusals are load-bearing: a **2-D slice integral is energy per unit
+  length**, never promoted to an energy (it would be wrong by a dimension and
+  look reasonable next to a published figure), and **ADM is gated rather than
+  approximated** — the availability check is implemented, the surface
+  integral is not, and no current run passes the 3-D-slice requirement anyway.
+
+  Remaining, in order:
+
+  1. **Persist the metric on the grid.** Runs store the energy density but not
+     `g_μν` on the sampled points, so the proper measure — the only one
+     comparable to the literature — cannot be computed from stored output.
+     Found by running the new module against a real Alcubierre run. This
+     blocks everything below.
+  2. Wire the integrals into the runner and the bundle, and surface them in
+     Compare Runs beside the scaling law.
+  3. The other score components: usefulness (transport efficiency proxy),
+     curvature (B-1) and tidal penalties (B-5's diagnostics, which are
+     computed but consumed by nothing).
+  4. `CandidateScore` storage with per-component values and version bumps.
+     Note the entity currently makes `aggregate` mandatory, which contradicts
+     principle 7 — decide whether it becomes optional before writing rows
+     against it.
+  5. The ADM surface integral itself, once a 3-D spatial grid exists to run
+     it on (and U-3 is settled: rest frame or declared exemption).
 * **B-17 Subluminal positive-energy candidate family** (e.g. a
   Bobrick–Martire-class shell) with its own known-answer suite — the spec's
   deferred fifth family, blocked on B-5/B-16 for honest evaluation.
