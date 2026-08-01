@@ -12,7 +12,9 @@ This document describes v0.1. Forward-looking sections are marked as such.
 ```
 ┌─────────────────────────────────────────────────────────┐
 │                Web UI (static SPA, served by API)       │
-│   Home | Experiments (Geometry · Matter) | SAGE | Admin │
+│   Home | Experiments ▾ | SAGE | Admin                   │
+│   (the ▾ menu is built from installed plugins; one      │
+│    page per experiment, each with its own tab strip)    │
 └──────────────────────────┬──────────────────────────────┘
                            │ REST /api/v1 (JSON)
 ┌──────────────────────────▼──────────────────────────────┐
@@ -44,16 +46,16 @@ broker-less development, never a silent fallback.
 
 | path | role |
 |---|---|
-| `packages/forge_domain` | domain-neutral platform entities: `ResultQuality`, lifecycle enums, hashing. The geometry entities that lived here moved to `forge_geometry` (platform split); lazy `_compat_` re-exports remain until Phase 5 |
+| `packages/forge_domain` | domain-neutral platform entities: `ResultQuality`, lifecycle enums, hashing. The geometry entities that lived here moved to `forge_geometry` (platform split); the transitional compatibility re-exports are gone |
 | `packages/forge_sdk` | plugin SDK (platform split): `PluginManifest` + entry-point registry with per-plugin failure isolation, contribution points (API routers, SAGE tools, selftest suites, queue task types, persistence metadata, SAGE domain packs), the restricted expression parser (`expressions.py`, a security boundary shared by domains), and the instrument selftest contract |
 | `packages/forge_fabric` | Worker Fabric (v0.3): entities + state machines, enrollment tokens, Ed25519 identity/CA, resource accounting, scheduler, self-tests, rate limiting (§13) |
 | `packages/forge_sage` | SAGE (v0.4): research-orchestration domain — entities + state machines, autonomy/risk policy, hard budgets, 1–6 claim ladder, evidence rules, closed tool allowlist, model-output schemas. App-side: model gateway (deterministic mock + hosted Anthropic + local OpenAI-compatible providers; all SDK/HTTP I/O app-side), policy engine, tool dispatch + audit, evidence re-verification, append-only version history for the four versioned scientific entities (`sage_entity_versions`), research-memory similarity search over hypotheses/claims/critiques/decisions (`sage_memory.py`: pluggable embedder, deterministic keyless lexical default, derived index with no authority over the source rows), and the persisted research loop with human gates (`apps/coordinator/sage_*.py`, `apps/api/sage.py` + `sage_admin.py`). Two protocol surfaces — native REST and the MCP adapter (`apps/mcp/`) — share those services exactly. See `docs/sage-design.md`; the UI is backlog S-series, and no HTTP provider has yet made a live request (`docs/limitations.md` S1a, S1c) |
 | `apps/api` | FastAPI service (`/api/v1` + fabric admin + `/agents` + `/auth` routers; plugin routers mounted through the registry) + static web UI. The **authentication gate is a middleware**, not a per-route dependency: a forgotten dependency is a silently public endpoint, whereas a new route is protected until someone adds it to the short exemption list in `apps/api/auth.py` |
-| `apps/mcp` | SAGE MCP adapter (v0.4): spec §13 tools/resources/prompts over stdio; statically bound to the closed tool registry, dispatched through `sage_tools.call_tool`, and structurally unable to reach the admin surface. Optional `mcp` SDK, imported lazily |
+| `apps/mcp` | SAGE MCP adapter (v0.4): tools/resources/prompts over stdio, dispatched through `sage_tools.call_tool` and structurally unable to reach the admin surface. The platform owns 8 tools (research + fabric); **installed plugins contribute the rest** and may extend the surface but never shadow a platform tool. Optional `mcp` SDK, imported lazily |
 | `apps/coordinator` | experiment + fabric runtimes, CA, provenance, persistence, SAGE services, operator accounts/sessions/tokens (`auth.py`), and the migration-branch runner (`migrate.py` — core chain plus each installed plugin's own branch) |
 | `apps/agent` | Warp Forge Worker Agent (outbound-only fabric client) |
 | `apps/worker_symbolic`, `apps/worker_numerical` | generic Celery queue workers: identical bootstraps that install plugin-registered task types and differ only by subscribed queue |
-| `apps/plugins` | process-wide plugin registry accessor (`get_registry()`): registers the built-in geometry/matter plugins, discovers external `forge.plugins` entry points, and syncs SAGE tool specs + selftest suites into the policy/fabric registries |
+| `apps/plugins` | process-wide plugin registry accessor (`get_registry()`): discovers `forge.plugins` entry points — there are no built-ins — and syncs SAGE tool specs + selftest suites into the policy/fabric registries |
 | `apps/prompts/` | SAGE role prompts, shipped as package data |
 | `tests/` | unit, integration, validation, convergence suites |
 

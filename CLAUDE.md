@@ -60,8 +60,9 @@ python3.12 -m venv .venv
 git clone git@github.com:woody9k/forge-experiments.git ../forge-experiments
 .venv/bin/pip install -e ../forge-experiments
 
-.venv/bin/python -m pytest -q                # platform: expect 415 passing
-cd ../forge-experiments && pytest -q         # plugins: expect 148 passing
+.venv/bin/python -m pytest -q                # platform: expect 510 passing
+cd ../forge-experiments && pytest -q         # plugins: expect 198 passing
+# Run BOTH. No CI runs the second one — see §9.
 ```
 
 The venv lives at `.venv/` in the repo root; all commands below assume
@@ -70,10 +71,10 @@ The venv lives at `.venv/` in the repo root; all commands below assume
 ## 3. Everyday commands
 
 ```bash
-# tests (all layers). ~3 min 50 s. Warp-metric symbolic work dominates:
-# the two slow-marked cross-backend comparisons alone are ~65 s.
+# platform tests. 510 passing, ~1 min 50 s.  The slow symbolic work left
+# with the geometry plugin, so `-m "not slow"` now deselects nothing here —
+# it is the *plugin* suite (~2 min 50 s) that carries the warp-metric cost.
 .venv/bin/python -m pytest -q
-.venv/bin/python -m pytest -q -m "not slow"    # 496 selected, ~2 min 50 s
 .venv/bin/python -m pytest tests/unit tests/validation -q      # faster subset
 .venv/bin/python -m pytest tests/integration/test_fabric_api.py -q
 
@@ -374,6 +375,23 @@ plugin's docs inherit them.
   so the plugin registered and then failed on first use. Use an explicit
   `package-dir` map; it also keeps editable installs pointing at the source
   tree, which is what makes plugin development a no-publish loop.
+  This bit **forge-experiments** (two plugin roots). The platform's own
+  `where = ["packages", "."]` is fine and was verified 2026-08-01 — wheel
+  and editable install both carry all 67 `apps` modules plus the SPA,
+  prompts and migrations. Don't "fix" it on the strength of the paragraph
+  above; check first.
+- **A stale editable install shadows the repo and only fails from another
+  directory.** This venv still held `metric-forge` (the pre-split dist name)
+  after the rename to `forge-platform`. That install exposed `packages/*`
+  but **no `apps`**, which is invisible from a WarpForge checkout — cwd
+  supplies `apps` — and fatal from anywhere else: the forge-experiments
+  suite failed 52 tests with `ModuleNotFoundError: No module named 'apps'`
+  raised from a fixture that had just purged `sys.modules`, which reads like
+  a test-isolation bug and is not one. If the cross-repo suite errors *en
+  masse* on imports, check `pip list` for the old dist name and reinstall
+  (`pip uninstall metric-forge && pip install -e ".[service,dev]"`) before
+  debugging anything. Verify with an import from `/tmp`, never from the
+  checkout.
 - **Non-module files must be declared as package data or the wheel ships
   without them, silently.** The SPA was missing from every platform wheel
   until `web/static/*` was added to `[tool.setuptools.package-data]`: the
@@ -538,10 +556,13 @@ plugin's docs inherit them.
 
 ## 9. Current state (as of v0.4, 2026-07)
 
-Done and validated: the four layers above. **The platform is 499 tests
-(~1 min 40 s); with `FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL, six
+Done and validated: the four layers above. **The platform is 510 tests
+(~1 min 50 s); with `FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL, six
 more `postgres`-marked tests run instead of skipping. `forge-experiments`
-adds 176 against an installed platform wheel.** The full stack runs in Docker; the agent installer works end-to-end on Linux (verified
+adds 198 (~2 min 50 s) against an installed platform** — verified together on
+2026-08-01, which is worth stating because they had **not** been run together
+since authentication landed, and the plugin suite was 32-red the whole time
+(see §7's CI gotcha and limitations P11). The full stack runs in Docker; the agent installer works end-to-end on Linux (verified
 live) and, as of 2026-07-26, on physical Windows hardware too (F-10 closed):
 the first run found the Scheduled Task daemonization step silently failing
 and misreporting success, and after the fix a second run on the same host
@@ -551,15 +572,27 @@ steady heartbeats. SAGE v0.1 runs its full governed loop
 matter-path only, level-1 claims only.
 
 The web UI was reorganized on 2026-07-27 (PRs #35–#42) from eight subsystem
-tabs into four task-oriented views — Home | Experiments (stacked Spacetime
-Geometry and Matter Configurations sections, each with its own tab strip) |
-SAGE | Admin (Workers · Jobs · Providers) — with hierarchical deep-linkable
+tabs into four task-oriented views — Home | Experiments | SAGE | Admin
+(Workers · Jobs · Providers) — with hierarchical deep-linkable
 hashes and legacy-hash rewrites, a run-from-library → submit → auto-follow →
 polling golden path, first-run onboarding on Home, a plain-language verdict
 banner over the evidence tables, and an instrumented heatmap (axes, colorbar,
 hover readout). `docs/screenshots/` was regenerated to match. All UI changes
 were verified as real click-throughs over CDP against the running eager
 stack, including driving the full SAGE §21 loop through the browser.
+
+**Experiments became one page per experiment on 2026-08-01 (#89 +
+forge-experiments #15).** The four top-level views are unchanged, but
+**Experiments is now a menu built from the installed plugins** — pick one and
+you get that experiment's page and nothing else, each with its own tab strip
+below the main nav. Installing a plugin adds a menu entry with no UI change;
+`FORGE_PLUGINS_DISABLE` removes it. A bare `#experiments` rewrites itself to
+name a specific experiment, so refreshes and pasted links land where they
+should, and only the visible section refreshes (all three used to). The menu
+uses a **delegated** click handler and its hidden state is written to beat
+`display:block` explicitly — both are direct lessons from the two UI bugs in
+§7 below, applied rather than rediscovered. `tests/unit/test_spa_contracts.py`
+asserts no domain name appears anywhere in shell code.
 
 Same session closed two SAGE/experiment footguns on main: the mock designer now
 adopts the program allowlist (#44), and bundled metrics ship per-metric default
@@ -568,10 +601,21 @@ grids from YAML (#43).
 **Platform split COMPLETE (Phase 3, 2026-07-29, PRs #62–#66 +
 forge-experiments #1–#2).** The domains are gone from this repository:
 `git grep metric` finds contracts and comments, not physics. The platform
-runs standalone (463 tests, no plugin installed); with `forge-experiments`
-installed beside it, 173 plugin + integration tests pass including the full
-§21 governed loop, with plugins discovered purely through `forge.plugins`
+runs standalone (no plugin installed); with `forge-experiments` installed
+beside it, the plugin + integration suite passes including the full §21
+governed loop, with plugins discovered purely through `forge.plugins`
 entry points.
+
+- **CI only covers half the product.** This repository's workflow is green on
+  its own tests; **nothing automatic ever runs the plugin repository's
+  suite** — the self-hosted runner is registered to `woody9k/warpforge` alone
+  and `woody9k` is a user, not an org, so there is no shared runner. A
+  platform change is therefore unverified against the plugins until a human
+  runs `pytest` in the forge-experiments checkout. This is not theoretical:
+  authentication (#82) required a `FORGE_AUTH=off` default that the platform
+  gave *its own* conftest and not the other repository's, so 32 plugin tests
+  returned `401` for two days while both READMEs claimed the cross-repo suite
+  passed. Run both suites before believing either. (Backlog P-11.)
 
 **P-4 closed the loop's last domain assumptions (2026-07-30, PRs #76–#77 +
 forge-experiments #5).** The governed loop drives a plugin-supplied

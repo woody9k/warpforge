@@ -193,9 +193,15 @@ network, fully reproducible. That is what the demo in §6 uses.
 Start with the case where you already know the answer.
 
 ```bash
-.venv/bin/python scripts/run_experiment.py schwarzschild -p mass=1.0 \
+.venv/bin/python \
+    ../forge-experiments/plugins/geometry/scripts/run_experiment.py \
+    schwarzschild -p mass=1.0 \
     --bounds r=2.5:10 theta=0.1:3.0 --resolution 16 --slice t=0 phi=0
 ```
+
+(The script travels with the geometry plugin, not the platform — the platform
+repository contains no physics. Adjust the path to wherever you cloned
+`forge-experiments`.)
 
 ```
 experiment  e4324d5390d848b2ac15f82bbd1bee12
@@ -508,6 +514,31 @@ Then read §7.5 before you believe the level-2 claim means very much.
 This is the section the guide exists for. The platform reports epistemic
 status alongside every number precisely so that you do not have to infer it,
 and the labels are not decorative — each one means something narrow.
+
+### 7.0 The plain-language layer in the UI
+
+The Runs & Results view puts three things above the tables, so that the
+labels below are readable without this document open:
+
+* **A verdict banner** in a sentence — what the run found, in words, rather
+  than a status enum. It restates the tables; it never adds to them.
+* **A glossary** of every status the run can report, including the two that
+  cause the most trouble: `confirmed_violation` means the run *proved* the
+  condition is violated somewhere on the grid (for a warp metric this is the
+  **expected** result, not a failure), and `no_violation_detected` means only
+  that nothing was found *on the sampled points* — it is not "satisfied", and
+  §7.3 explains why the distinction is load-bearing.
+* **An instrumented heatmap** — labelled axes, a colorbar in physical units,
+  and a hover readout — because an unlabelled colour field invites reading
+  structure into it that the numbers do not support.
+
+**Compare Runs** goes one step further: given a parameter sweep, it plots the
+runs log-log and fits an exponent, turning a table of numbers into the
+scaling law they imply. The first real result out of it was that Alcubierre's
+peak negative energy density goes as **v²σ², essentially independent of R** —
+exactly ×4.00 per doubling of velocity. The fit is a description of the runs
+you selected, not a claim about the family; it is honest only over the range
+actually sampled.
 
 ### 7.1 `ResultQuality` — how a quantity was obtained
 

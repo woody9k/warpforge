@@ -5,7 +5,9 @@ Ordered within each tier. IDs are stable for cross-referencing.
 > **Matter Forge search gating.** Campaign execution
 > (`/api/v1/matter/campaigns/{id}/start`) stays disabled until **B-2**
 > (independent solver verification — *geometry path shipped in v0.4, matter
-> path still open*), **B-5** (geodesic + tidal diagnostics), **B-7**
+> path still open*), **B-5** (geodesic + tidal diagnostics — *numerics shipped
+> 2026-08-01; not yet exposed or wired into scoring, so still a blocker*),
+> **B-7**
 > (quarantine/promotion workflow), **B-13** (worker capability enforcement),
 > and **B-18** (proper-volume energy accounting) are complete. The API
 > enforces this with 501 responses; see docs/matter-forge-design.md §9.
@@ -66,8 +68,19 @@ Ordered within each tier. IDs are stable for cross-referencing.
 * **B-3 Automated cross-deployment reproducibility check**: rerun a bundle
   inside CI's Docker stack and diff artifact checksums automatically.
 * **B-4 Assumption-aware simplification** (sympy `assuming` plumbing).
-* **B-5 Geodesic tracing + tidal tensor** (scipy `solve_ivp` on symbolic
-  Christoffels; Fermi-normal tidal estimates for 1g-comfort scoring).
+* **B-5 Geodesic tracing + tidal tensor** — *core shipped, not closed*
+  (`forge_math/diagnostics.py` in forge-experiments, PR #10): `evaluate_tidal`
+  / `evaluate_tidal_normalised` compute `E_μν = R_μανβ uᵃuᵝ` and its principal
+  stretches, `trace_geodesic` integrates a worldline with `solve_ivp` and
+  carries the norm drift as its own error estimate, and
+  `schwarzschild_landmark_radii` gives the known-answer anchors.
+  **The 4-velocity is validated** (`g(u,u) = -1`) rather than assumed — a
+  5×-scaled observer silently returned a 20× tidal magnitude before that, and
+  the vacuum trace check cannot catch it (`tr E = R_αβuᵃuᵝ` vanishes for *any*
+  u in vacuum). Two independent adversarial reviews found twelve defects in
+  the first cut; see the PR.
+  Still open, and why the campaign gate stays shut: no API or UI surface, no
+  Fermi-normal 1g-comfort figure, and nothing consumes it in scoring (B-16).
 * **B-6 Natário component-table validation** via an orthonormal-frame
   conversion layer.
 
@@ -353,10 +366,13 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   forge-experiments #1–#2). History-preserving extraction, two-dist
   packaging, entry-point discovery, and the cutover that removed the
   domains from the platform.
-* **P-2 Example plugin + conformance harness.** A small pendulum-lab
-  reference plugin exercising every contribution point, plus
-  `forge_sdk.testing` so a plugin author runs one command to learn whether
-  their plugin satisfies the contracts (plan §5.4).
+* ~~**P-2 Example plugin + conformance harness.**~~ **Done 2026-07-29.**
+  `pendulum-lab` in forge-experiments — written against the published
+  contract rather than extracted from here, which is what makes it evidence
+  that the contract is writable-to — plus `python -m forge_sdk.testing --all`,
+  which reports contract failures and warnings separately. All three plugins
+  pass; pendulum-lab passes with zero warnings, and it is the worked example
+  in that repo's `docs/plugin-authoring-guide.md`.
 * ~~**P-3 Agent-side plugin distribution.**~~ **Done 2026-07-30.** Decided
   in favour of the first option — the installer installs plugin
   distributions (`agent-install.sh --plugin <spec>`, `$env:WARP_FORGE_PLUGINS`
@@ -455,7 +471,27 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   allowlisting, signature verification (there is none today, even for the
   wheel drop in P-8), and what happens to a running stack when a plugin's
   schema arrives mid-flight. It stays deliberately unbuilt until those have
-  answers, not merely until someone can log in.
+  answers, not merely until someone can log in. Those questions are written
+  up as **warpforge issue #85**, which is where the design discussion lives.
+* **P-11 CI for the plugin repository.** forge-experiments has no workflow,
+  and the self-hosted runner is registered to `woody9k/warpforge` only (no
+  organisation, so no shared runner), which means the cross-repository suite
+  runs exactly as often as someone remembers to run it. That is how the auth
+  gate silently failed 32 plugin tests for two days (limitations P11).
+  The fix is host configuration rather than code — register the same box as a
+  second runner and add a workflow mirroring `ci.yml` — so it needs the
+  operator, not a PR here. Until then, running the other repository's suite is
+  a **release step**, not an assumption.
+* **P-10 `FORGE_PLUGINS_DISABLE` does not reach the worker side.**
+  `forge_sdk.registry` honours the variable; `forge_sdk.worker`'s
+  `discover_worker_contributions()` never reads it. So an operator who
+  disables a plugin gets what they asked for on the API and coordinator while
+  every **agent** keeps advertising that plugin's self-test suites and keeps
+  accepting its job types — the fleet stays willing to run a domain the
+  platform has been told to switch off. Small fix (share the disable set),
+  but it needs a test on the agent side, and the interesting question is what
+  should happen to a job already leased to a host when the plugin is disabled
+  mid-flight. Found 2026-07-30 while closing P-3; not yet fixed.
 * ~~**P-8 Plugin installation into the Docker image.**~~ **Done
   2026-07-29** via a wheel drop (`docker/plugins/`, staged by
   `scripts/forge-plugins.sh`). Remaining, smaller: no published index to

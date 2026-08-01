@@ -105,13 +105,20 @@ anything that can open a socket, and a stolen session cookie is a session.
 
 ## 3. Metrics, experiments, and system
 
+> **Everything in this section except `/health` is contributed by the geometry
+> plugin**, and §4 by the matter plugin. A platform with no plugin installed
+> serves neither — the routes are absent, not empty, and a request gets `404`.
+> This is the point of the split: `/api/v1/health` is the platform's, the
+> physics is the domain's.
+
 | method | path | purpose |
 |---|---|---|
 | GET | `/api/v1/metrics` | trusted metric library with parameter schemas and validation-suite availability |
 | GET | `/api/v1/metrics/{name}` | full definition + parsed components |
 | POST | `/api/v1/metrics/validate` | dry-run schema + restricted-parser validation of an uploaded definition. **No persistence** — there is no path from upload into the trusted library; human review plus a git commit is the only way in |
-| POST | `/api/v1/experiments` | submit; `202` with id and spec hash; executes via the worker queue (or in-process under `FORGE_EAGER=1`) |
-| GET | `/api/v1/experiments` | recent experiments (`?limit=`, capped at 500) |
+| POST | `/api/v1/experiments` | submit; `202` with id and spec hash; executes via the worker queue (or in-process under `FORGE_EAGER=1`). **An unrecognised field is rejected with `422`**, not ignored: sending `parameters` where the field is `parameter_values` used to run the metric's defaults and report success, so a 27-point sweep came back as 27 identical runs that all "passed" |
+| GET | `/api/v1/experiments` | recent experiments (`?limit=`, capped at 500). Summarised rows — no `parameter_values`; use `/summary` or the bundle manifest |
+| GET | `/api/v1/experiments/summary` | one row per run with its **parameter values, verdict and peak energy density**, read from the bundle manifest. What the Compare Runs view fits a scaling law across. Declared before `/{experiment_id}` — FastAPI matches in declaration order, so the reverse would make `summary` an experiment id |
 | GET | `/api/v1/experiments/{id}` | full spec + status + error |
 | POST | `/api/v1/experiments/{id}/cancel` | cooperative cancel; `409` if already completed or failed |
 | POST | `/api/v1/experiments/{id}/rerun` | `202`; resubmits the same spec and reports whether the spec hashes match |
@@ -413,6 +420,14 @@ take an `idempotency_key` argument with the same reserve-first semantics as the
 `x-idempotency-key` header. **Nothing on this surface reaches
 `/api/v1/sage-admin`** — no approve, reject, activate, resume, stop, hypothesis
 review, or reconcile.
+
+**The tool table depends on what is installed.** The platform owns eight tools
+— the research and fabric rows below — and every other row is contributed by a
+plugin through `forge.plugins`. A plugin may add tools but may never rebind a
+platform one, and a plugin whose MCP contribution fails to load is skipped
+rather than taking the whole surface down. Call `tools/list` to see what a
+given deployment actually offers; the table is the reference surface with
+geometry and matter installed, not a fixed list.
 
 | MCP tool | routes to | status |
 |---|---|---|

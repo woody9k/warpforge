@@ -27,9 +27,15 @@ with the install hint.
 
 Rules a client must expect:
 
-- **Tools are statically bound.** Each of the 18 spec §13 tool names maps, in
-  server code, to exactly one `(registry tool, role)` pair. A client never
-  supplies a role; the registry's per-role allowlist keeps its meaning here.
+- **Tools are statically bound, and the table is not fixed.** Each tool name
+  maps to exactly one `(registry tool, role)` pair, declared in code rather
+  than assembled at runtime; a client never supplies a role, so the registry's
+  per-role allowlist keeps its meaning here. The *set* of names, though,
+  depends on what is installed: the platform owns 8 (research + fabric) and
+  each plugin contributes its own. A plugin may extend the surface but never
+  rebind a platform tool, and a plugin whose tools fail to load is skipped
+  rather than taking the surface down with it. Enumerate with `tools/list`;
+  do not hardcode the table below.
 - **Everything routes through the same choke point.** Tool calls go to
   `sage_tools.call_tool` — same policy evaluation, same append-only
   `sage_tool_calls` row, same errors. The two operations with no registry
