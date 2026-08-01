@@ -95,3 +95,40 @@ def test_the_login_gate_hides_explicitly(shell):
     css = (STATIC / "style.css").read_text()
     assert ".login-gate.hidden" in css, (
         "the gate relies on .hidden winning over .login-gate by source order")
+
+
+def test_the_experiments_menu_is_built_from_registered_sections(shell):
+    """Installing a plugin must add a menu entry without the shell learning
+    a domain name. The shell has never known which experiments exist, and a
+    navigation rewrite is exactly where that would quietly change."""
+    assert "visibleSections" in shell, "no accessor for the registered sections"
+    assert "renderExperimentMenu" in shell
+    # Comments may name a domain as an example; *code* may not branch on one.
+    code = re.sub(r"/\*.*?\*/", "", shell, flags=re.S)
+    code = "\n".join(re.sub(r"//.*$", "", line) for line in code.splitlines())
+    for domain in ("geometry", "matter", "pendulum", "alcubierre"):
+        assert domain not in code, (
+            f"the shell names the {domain!r} domain in code; sections must "
+            f"come from the registry, not a list in the platform")
+
+
+def test_only_the_routed_experiment_section_is_shown(shell):
+    """One experiment per page. They used to render stacked, so 'go to
+    Matter' was a scroll rather than a click and every section reloaded
+    together."""
+    assert ".xsection" in shell and "xsec-" in shell
+    route = shell[shell.index('if (top === "experiments")'):]
+    route = route[:route.index('} else if (top === "admin")')]
+    assert "classList.toggle(\"hidden\"" in route, (
+        "the router does not hide the sections it is not routing to")
+    assert "setPane(group" in route and "Object.keys(GROUP_SECTION).map" not in route, (
+        "the router still loads every section instead of the routed one")
+
+
+def test_the_experiments_menu_hides_explicitly(shell):
+    """Same trap as the login gate: `display:block` in a rule that happens to
+    sit after `.hidden` would win on source order alone."""
+    css = (STATIC / "style.css").read_text()
+    assert "#experiments-menu {" in css
+    assert "display: none" in css.split("#experiments-menu {")[1].split("}")[0], (
+        "the menu is shown by default and relies on another rule to hide it")

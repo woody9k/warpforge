@@ -187,3 +187,26 @@ table.wide { font-size: 12px; }
   background: none; border: none; color: var(--accent); cursor: pointer;
   padding: 0; font: inherit; text-decoration: underline;
 }
+
+
+/* -------------------------------------------------- the experiments menu */
+/* Anchored to the header rather than the nav button so it does not reflow
+   the nav when it opens. Hidden by class, and — the lesson from the login
+   gate — the hidden rule is written to beat `display:flex` explicitly
+   rather than relying on which rule happens to come last in this file. */
+#experiments-menu {
+  display: none;
+  position: absolute; top: 3rem; left: 1.5rem; z-index: 40;
+  min-width: 15rem; padding: 0.35rem;
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+#experiments-menu.open { display: block; }
+#experiments-menu button {
+  display: block; width: 100%; text-align: left;
+  padding: 0.45rem 0.6rem; border: none; border-radius: 4px;
+  background: none; color: var(--fg); font: inherit; cursor: pointer;
+}
+#experiments-menu button:hover { background: var(--bg); }
+#experiments-menu button.active { color: var(--accent); font-weight: 600; }
+header { position: relative; }
