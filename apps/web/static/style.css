@@ -210,3 +210,16 @@ table.wide { font-size: 12px; }
 #experiments-menu button:hover { background: var(--bg); }
 #experiments-menu button.active { color: var(--accent); font-weight: 600; }
 header { position: relative; }
+
+/* Which provider SAGE is running, and where that decision came from. Set
+   apart from the table because it answers a different question: the table
+   says what is configured, this says what is *in use*. */
+.pv-active {
+  margin: 0.5rem 0; padding: 0.5rem 0.7rem;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  font-size: 13px;
+}
+/* Pinned by the environment: nothing on this screen can change it, so it
+   reads as a statement of fact rather than an offer. */
+.pv-active.pv-locked { border-left-color: var(--muted); }

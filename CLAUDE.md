@@ -144,8 +144,13 @@ needs one human approval),
 sections withdraw cleanly),
 `FORGE_FABRIC_SWEEP_S` (background fabric dispatch interval in seconds,
 default 15; set `FORGE_DISABLE_FABRIC_SWEEP=1` to turn it off),
-`FORGE_SAGE_PROVIDER` (SAGE model provider: `mock` (default, keyless — the CI
-spine), `anthropic`, or `local`), `FORGE_SAGE_MODEL` (hosted model id, default
+`FORGE_SAGE_PROVIDER` (an **optional pin** on the SAGE model provider —
+`mock` (keyless, the CI spine), `anthropic`, or `local`. Normally the active
+provider is chosen on Admin → Providers and stored in the database; this
+overrides that and locks the screen's control. In compose it is a **bare
+pass-through key** for exactly this reason: `${FORGE_SAGE_PROVIDER:-mock}`
+would inject a value always, so the stored choice could never win),
+`FORGE_SAGE_MODEL` (hosted model id, default
 `claude-opus-5`; must be present in `MODEL_PRICES_USD_PER_MTOK`),
 `ANTHROPIC_API_KEY` (read by the SDK only, never logged or persisted),
 `FORGE_SAGE_LOCAL_BASE_URL` + `FORGE_SAGE_LOCAL_MODEL` (OpenAI-compatible
