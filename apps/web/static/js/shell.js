@@ -68,7 +68,12 @@ const ForgeUI = {
   _sections: [],
   _active: null,             // plugin-id set from /health; null = unknown yet
 
-  registerSection({ plugin, section, group, defaultPane, panes, legacy }) {
+  /** Registered sections whose plugin is active, in registration order. */
+  visibleSections() {
+    return this._sections.filter(sc => this.pluginActive(sc.plugin));
+  },
+
+  registerSection({ plugin, section, group, defaultPane, panes, legacy, label }) {
     SECTION_GROUP[section] = group;
     GROUP_SECTION[group] = section;
     PANE_DEFAULT[group] = defaultPane;
@@ -76,7 +81,11 @@ const ForgeUI = {
     for (const [pane, loader] of Object.entries(panes || {}))
       PANE_LOADERS[`${group}:${pane}`] = loader;
     Object.assign(LEGACY_ROUTES, legacy || {});
-    this._sections.push({ plugin, section, group });
+    // `label` is what the Experiments menu shows. Falling back to the
+    // section's own <h2> keeps a plugin that predates this from having to
+    // change, and falling back again to the slug keeps the menu populated
+    // even if the markup is not injected yet.
+    this._sections.push({ plugin, section, group, label });
   },
 
   pluginActive(id) {
@@ -144,26 +153,36 @@ function applyRoute() {
   currentTop = top;
 
   if (top === "experiments") {
-    const group = SECTION_GROUP[parts[1]];
+    // One experiment per page. They used to render stacked on a single
+    // scrolling view, which meant "go to Matter" was a scroll rather than a
+    // click and every section reloaded together. People navigate in pages;
+    // the route already named a section, so this makes the page match it.
+    const sections = ForgeUI.visibleSections();
+    const named = SECTION_GROUP[parts[1]];
+    const group = named || currentSection
+                  || (sections.length ? sections[0].group : null);
+
+    if (!parts[1] && group) {
+      // Bare #experiments picks one and says so in the URL, so a refresh or
+      // a shared link lands on the same page rather than "whichever is first".
+      history.replaceState(null, "", `#experiments/${GROUP_SECTION[group]}`);
+    }
     if (group && parts[2]) activePane[group] = parts[2];
-    // Both sections are on the page; refresh only what this route names —
-    // a tab click in one section must not reload the other, but plain
-    // #experiments (or first arrival) refreshes everything visible.
-    const loads = Object.keys(GROUP_SECTION).map(g =>
-      setPane(g, activePane[g], { load: arrived || g === group || !parts[1] }));
-    // Deep links into a stacked section land on it, not on the page top —
-    // after the loaders settle (scrolling earlier, before sections above
-    // inflate, left the viewport pointing somewhere else). Scroll whenever
-    // the *section* changes, not only when the top-level view arrives:
-    // #experiments/geometry/... → #experiments/matter/... while already on
-    // Experiments would otherwise flip the matter pane below the fold with
-    // no scroll. Same-section tab clicks (library → new-run) leave the
-    // viewport alone.
+
+    document.querySelectorAll("#view-experiments .xsection").forEach(el =>
+      el.classList.toggle("hidden", el.id !== `xsec-${group}`));
+    renderExperimentMenu(group);
+
+    const empty = document.getElementById("experiments-empty");
+    if (empty) empty.classList.toggle("hidden", Boolean(group));
+
     const sectionChanged = Boolean(group) && (arrived || group !== currentSection);
     currentSection = group || currentSection;
-    if (sectionChanged)
-      Promise.allSettled(loads).then(() =>
-        document.getElementById(`xsec-${group}`).scrollIntoView({ block: "start" }));
+    // Only the visible section loads: refreshing a hidden one is work whose
+    // result nobody can see, and it was the reason a tab click in geometry
+    // re-fetched matter.
+    if (group) setPane(group, activePane[group],
+                       { load: arrived || sectionChanged || !parts[2] });
   } else if (top === "admin") {
     currentSection = null;
     if (parts[1]) activePane.admin = parts[1];
@@ -205,6 +224,60 @@ document.addEventListener("click", (ev) => {
 });
 
 window.addEventListener("hashchange", applyRoute);
+
+// ------------------------------------------------- the experiments menu
+// Built from whatever registered, so installing a plugin adds an entry and
+// nothing in the shell names a domain. The shell has never known which
+// experiments exist and this must not be where that changes.
+
+function sectionLabel(entry) {
+  if (entry.label) return entry.label;
+  const h = document.querySelector(`#xsec-${entry.group} h2`);
+  return (h && h.textContent.trim()) || entry.section;
+}
+
+function renderExperimentMenu(activeGroup) {
+  const host = document.getElementById("experiments-menu");
+  if (!host) return;
+  const sections = ForgeUI.visibleSections();
+  host.innerHTML = sections.map(sc => `
+    <button role="menuitem" data-section="${sc.section}"
+      class="${sc.group === activeGroup ? "active" : ""}">${
+        esc(sectionLabel(sc))}</button>`).join("")
+    || `<span class="viz-meta">no experiment plugins installed</span>`;
+}
+
+// Delegated for the same reason the tab strips are: the menu is rebuilt
+// whenever the section list changes.
+document.addEventListener("click", (ev) => {
+  const item = ev.target.closest("#experiments-menu button[data-section]");
+  if (item) {
+    location.hash = `experiments/${item.dataset.section}`;
+    closeExperimentMenu();
+    return;
+  }
+  const toggle = ev.target.closest('header nav button[data-view="experiments"]');
+  const menu = document.getElementById("experiments-menu");
+  if (!menu) return;
+  if (toggle) {
+    // The nav item both opens the menu and is a normal route target, so a
+    // second click should close rather than toggle-and-navigate forever.
+    const open = menu.classList.toggle("open");
+    if (open) renderExperimentMenu(currentSection);
+    ev.stopPropagation();
+    return;
+  }
+  if (!ev.target.closest("#experiments-menu")) closeExperimentMenu();
+});
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") closeExperimentMenu();
+});
+
+function closeExperimentMenu() {
+  document.getElementById("experiments-menu")?.classList.remove("open");
+}
+
 
 function statusCell(s) { return `<td class="status-${s}">${s}</td>`; }
 

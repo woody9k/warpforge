@@ -11,12 +11,15 @@
   <h1>Metric Forge <span class="version">v0.4</span></h1>
   <nav>
     <button data-view="home" class="active">Home</button>
-    <button data-view="experiments">Experiments</button>
+    <button data-view="experiments" aria-haspopup="true">Experiments ▾</button>
     <button data-view="sage">SAGE</button>
     <button data-view="admin">Admin</button>
   </nav>
   <!-- Filled in by the shell once /auth/me answers; hidden when the
        deployment runs with authentication off. -->
+  <!-- Populated from the registered sections, so installing a plugin adds an
+       entry and the shell still names no domain. -->
+  <div id="experiments-menu" role="menu"></div>
   <div id="whoami" class="whoami hidden">
     <span id="whoami-name"></span>
     <button id="signout" class="linky">Sign out</button>
@@ -57,6 +60,9 @@
   </section>
 
   <section id="view-experiments" class="view hidden">
+    <p id="experiments-empty" class="viz-meta hidden">No experiment plugins are
+      installed. The platform runs without them — install a plugin
+      distribution (see Admin → Plugins) to add a domain here.</p>
 
     <!-- Plugin sections are injected here by their UI modules. -->
   </section>
