@@ -775,8 +775,10 @@ a live bug rather than tidying:
 
 Still open by choice: **P-7** (UI plugin installation — auth unblocked it, but
 source allowlisting, signature verification and schema-arrival semantics have
-no answers yet) and **P-9** (an experiment protocol for geometry — blocked on
-what `compare` should *say* about two spacetimes, which is a physics decision).
+no answers yet). **P-9 closed 2026-08-01**: geometry has an
+`ExperimentProtocol`, and the physics decision it was parked on — what
+`compare` should say about two spacetimes — is answered by B-16's three
+measures plus chart sensitivity.
 
 **Known open threads, as of 2026-08-01** — read these before assuming
 something is broken:
@@ -784,15 +786,24 @@ something is broken:
 - **Run both test suites before believing either.** Nothing automatic runs
   the plugin repository's. This is first in the list because it is the one
   that has actually burned us (§9, limitations P11, backlog P-11).
-- **The next real piece of work is P-9**: an `ExperimentProtocol` for
-  geometry. `/api/v1/health` reports geometry contributing
-  `experiment_protocols: 0`, so `sage_protocol.resolve("geometry")` raises and
-  **a SAGE program in the geometry domain dies at `design`**. The governed
-  loop can only be driven by matter and pendulum today — which means the one
-  domain with real physics in it is the one SAGE cannot investigate. P-9 was
-  parked on "what should `compare` *say* about two spacetimes"; B-16 part 2
-  now answers that, because the three energy measures plus chart sensitivity
-  *are* the comparison verdict.
+- **P-9 closed 2026-08-01** — geometry has an `ExperimentProtocol` and runs
+  the governed loop end to end. `compare`'s verdict is the three energy
+  measures plus chart sensitivity; its two dimensional refusals (no delta
+  across different integration dimensions, no delta across different charts)
+  are correct behaviour and not gaps to close. See §9 and backlog P-9.
+- **The 32 gridded runs already in the database reproduce Alcubierre's
+  `v²`.** A log-log fit of proper-measure integrated negative energy over
+  the stored sweep gives a velocity exponent of **1.995–2.000** against eq.
+  19's exact 2 — a known-answer validation of the whole measurement chain,
+  from stored bundles, with no re-running.
+  The **radius and wall-steepness exponents from that sweep are not yet
+  trustworthy**: every run used the same fixed `[-2, 2]²` window, so the
+  `R = 2` runs have the bubble wall at the grid edge and several report a
+  negative fraction of 1.00 (the module's own "sampled region is probably
+  inside the structure" warning). The `σ` exponent moves between 1.10 and
+  1.37 depending on which truncated runs are excluded. **A scaling study
+  needs a grid that scales with `R`** — that is the first thing to fix
+  before believing any wall-steepness result.
 - **`CandidateScore` makes `aggregate` mandatory**, which contradicts
   principle 7. Nothing writes rows against it yet; decide before something
   does, because a storage contract is expensive to change afterwards.
