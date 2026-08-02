@@ -30,6 +30,12 @@ The platform and its science are now separate systems:
 | `woody9k/warpforge` (this one) | `forge-platform` | Forge Core, SAGE, the plugin SDK, fabric, API/UI shell, CLI, persistence. **No physics.** |
 | `woody9k/forge-experiments` | `forge-experiments` | the geometry and matter domains as plugins, a third (`pendulum-lab`) written to the published contract as the worked example, their tests, and `docs/plugin-authoring-guide.md` |
 
+**Each repository has its own CLAUDE.md.** If you are working on a domain,
+read `../forge-experiments/CLAUDE.md` — it covers the plugin contract, the
+domain gotchas (SymPy performance, the Natário trig trap, YAML 1.1) and the
+traps specific to that side. This file stays the authority on shared
+conventions, so that one points here rather than duplicating.
+
 They meet only through `forge.plugins` entry points. Installing the
 experiments dist beside the platform is what puts metrics, experiments and
 matter configurations back on the page; a platform with no plugin still
