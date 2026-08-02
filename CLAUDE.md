@@ -65,8 +65,8 @@ python3.12 -m venv .venv
 git clone git@github.com:woody9k/forge-experiments.git ../forge-experiments
 .venv/bin/pip install -e ../forge-experiments
 
-.venv/bin/python -m pytest -q                # platform: expect 520 passing
-cd ../forge-experiments && pytest -q         # plugins: expect 215 passing
+.venv/bin/python -m pytest -q                # platform: expect 522 passing
+cd ../forge-experiments && pytest -q         # plugins: expect 220 passing
 # Run BOTH. No CI runs the second one — see §9.
 ```
 
@@ -76,7 +76,7 @@ The venv lives at `.venv/` in the repo root; all commands below assume
 ## 3. Everyday commands
 
 ```bash
-# platform tests. 520 passing, ~1 min 55 s.  The slow symbolic work left
+# platform tests. 522 passing, ~1 min 50 s.  The slow symbolic work left
 # with the geometry plugin, so `-m "not slow"` now deselects nothing here —
 # it is the *plugin* suite (~2 min 50 s) that carries the warp-metric cost.
 .venv/bin/python -m pytest -q
@@ -584,10 +584,10 @@ plugin's docs inherit them.
 
 ## 9. Current state (as of v0.4, last updated 2026-08-01)
 
-Done and validated: the four layers above. **The platform is 520 tests
-(~1 min 55 s); with `FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL, six
+Done and validated: the four layers above. **The platform is 522 tests
+(~1 min 50 s); with `FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL, six
 more `postgres`-marked tests run instead of skipping. `forge-experiments`
-adds 215 (~2 min 50 s) against an installed platform** — verified together on
+adds 220 (~2 min 50 s) against an installed platform** — verified together on
 2026-08-01, which is worth stating because they had **not** been run together
 since authentication landed, and the plugin suite was 32-red the whole time
 (see §7's CI gotcha and limitations P11). The full stack runs in Docker; the agent installer works end-to-end on Linux (verified
@@ -706,7 +706,14 @@ prompts all verified); dependency direction is law in
 two remaining core→matter edges (the v0.1 matter-path loop handlers). Suite:
 **590 pass not-slow** (595 with a PostgreSQL for the postgres-marked tests).
 Golden-hash tests pin that the forge_domain split changed no provenance
-hashes. Phase 3 then extracted the domains (above).
+hashes — `tests/unit/test_content_hash_stability.py` here and
+`test_metric_hash_stability.py` in the geometry plugin. **That claim was
+false for four days**: the tests were written for the split, lived on the
+split branch, and never landed on main, so nothing guarded provenance in
+either repository while this file said otherwise. Found on 2026-08-01 while
+pruning merged branches — the branch was the only copy. All goldens still
+held when restored, so the split genuinely changed no hashes; only the proof
+had gone missing. Phase 3 then extracted the domains (above).
 
 **Plugin ecosystem (2026-07-29).** Beyond the split itself: the platform
 serves a read-only Admin → Plugins page (`/api/v1/plugins`); the image
