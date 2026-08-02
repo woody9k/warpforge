@@ -389,6 +389,17 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   Surfacing it in Compare Runs beside the scaling law is **still open** —
   the numbers are produced and stored, but no UI reads them yet.
 
+  **Runs predating part 2 do not need re-running to be analysed.**
+  `plugins/geometry/scripts/analyze_energy_integrals.py` computes all three
+  measures from any stored bundle — the arrays were always there — and is
+  deliberately **read-only**. It does not backfill `energy_integrals.json`
+  into an existing bundle: a provenance bundle is checksummed and stamped
+  with the code that produced it, so injecting a newer artifact would make
+  the manifest describe a run that never happened and would invalidate every
+  evidence link whose `manifest_checksum` predates the edit. Want genuine
+  bundles carrying their own integrals? Re-run the experiments; the old ids
+  stay as they were.
+
   Remaining, in order:
 
   1. Surface the integrals in Compare Runs (the UI half of the item above).
@@ -464,14 +475,36 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   suite). All three now go through the protocol, `domain_store.py` is
   deleted, and the platform drives the whole loop in its own tests against
   the synthetic widget plugin.
-* **P-9 An experiment protocol for the geometry domain.** Geometry
-  contributes tools, UI, queue task types and a SAGE pack, but no
-  `ExperimentProtocol` — so it cannot be the subject of a governed research
-  program, and its experiments cannot support a SAGE claim. The four
-  operations are straightforward; what needs deciding is what `compare`
-  should *say* about two spacetimes (energy-condition summaries? the
-  `forge_verify` equivalence ladder?), which is a physics question, not a
-  plumbing one. Lives in forge-experiments.
+* ~~**P-9 An experiment protocol for the geometry domain.**~~ **Done
+  2026-08-01** (forge-experiments #21). Geometry contributed tools, UI, queue
+  task types and a SAGE pack but no `ExperimentProtocol`, so it could not be
+  the subject of a governed research program and its experiments could not
+  support a SAGE claim — the one domain with real physics in it was the one
+  SAGE could not investigate.
+
+  The item was parked on a physics question, not a plumbing one: what should
+  `compare` *say* about two spacetimes? **B-16 answers it.** The verdict is
+  the integrated energy in all three measures, side by side and never
+  aggregated, plus `chart_sensitivity`. An arm is a metric at a parameter
+  set; there is no mutation operator in this domain, so structurally the
+  protocol is pendulum's shape rather than matter's.
+
+  Three refusals in `compare` are load-bearing, each because the alternative
+  is a plausible number rather than an error: arms integrating over
+  **different numbers of dimensions** are never differenced (a slice
+  integral is an energy per unit length, a volume integral is an energy);
+  arms in **different charts** are reported side by side with **no delta**
+  (limitations 9a — so an Alcubierre-vs-Natário hypothesis must be phrased
+  about each metric's own behaviour along a parameter axis); and a measure
+  that was not computed is `available: false` with its reason, never `0.0`.
+  `verify` additionally rejects any experiment with a **failed known-answer
+  validation**: a metric that does not reproduce its published values cannot
+  support a claim about a novel one.
+
+  `integration-tests/test_geometry_governed_loop.py` drives the whole loop —
+  planner → human gate → designer → policy → approval → execute → verify →
+  interpret → level-1 claim — with both refusals and the allowlist gate
+  asserted.
 * ~~**P-5 Per-plugin Alembic version tables.**~~ **Done 2026-07-30.**
   Plugins declare a branch (`registry.add_migrations(script_location)`), get
   their own version table (`alembic_version_<id>` by default), and
