@@ -66,6 +66,45 @@ runs at the experiment's parameters).
 | resolution study | min ρ stable < 2 % on doubling at σ=4 | passed (48→96→192 points) |
 | negative control | σ=40 wall on coarse grid must show drift > 5 % | passed — under-resolution is detectable, so "converged" is a meaningful claim |
 
+### 3.1 The integrated exotic-energy scaling law (B-16, 2026-08-02)
+
+Integrating eq. 19 over the equatorial plane gives a closed form the
+pipeline reproduces. In the **proper** measure on the `t = 0, z = 0` slice,
+geometrized units, **per unit length of the suppressed `z` direction** —
+this is not a total energy and is not comparable to a published total:
+
+$$|E_{\text{neg}}| = \frac{v^2 R \sigma}{96}$$
+
+The derivation (recorded in full in the test module so the known answer is
+re-derivable rather than a golden file): on the slice eq. 19 reduces to
+`ρ = −(v²/32π)(y²/r²)(df/dr)²`; in plane polars the angular integral gives
+π; for `σR ≫ 1` the tanh wall has `df/dr ≈ −(σ/2)sech²(σ(r−R))`, sharply
+peaked at `r = R`, so `∫(df/dr)² r dr ≈ σR/3`, giving `−v²σR/96`.
+
+| check | expected | result |
+|---|---|---|
+| single-axis exponents | v², R¹, σ¹ | **passed** — fitted 2.0000 / 0.9994 / 0.9996, R² = 1.000000 on all three, 6–7 points per axis spanning a decade |
+| absolute coefficient | 1/96 | **passed** — 0.083333 (v axis), 0.020840 (R), 0.0026074 (σ), each the closed form's value at the other two defaults |
+| composed law over all 19 runs | product, not three fits | **passed** — worst deviation 0.134%, and 0.000% (6 s.f.) at every point with `σR ≥ 6` |
+| thin-wall residual is physics | shrinks with σR | **passed** — 1.3e-3 at σR=4, 2e-5 at σR=6, <1e-4 at σR=10, monotonically decreasing (asserted as a trend, so a law that fitted three points and drifted at the fourth cannot pass) |
+| resolution convergence | exponent stable | **passed** — two passes at 8 and 16 samples per wall thickness `1/σ`; exponent drift 0.0000 on all three axes |
+| window-truncation guard | fixed window loses energy | **passed** — at R = 2 the old fixed `[-2, 2]²` window reports −3.65e−2 against the converged −4.1667e−2, a **12.4% under-report** with no warning and no failure |
+
+Two sampling requirements this established, both of which produce plausible
+numbers rather than errors when violated, and both now enforced by
+`default_grid.scale_with` and `run_scaling_sweep.py` respectively:
+
+- **the window must follow the structure** — bounds in units of `R`, or the
+  wall sits at the grid edge for large bubbles;
+- **the resolution must follow the wall** — `N ≫ 4Rσ`, since the wall
+  thickness is `1/σ` and it is the entire structure (interior and exterior
+  are flat).
+
+`negative_fraction` is **not** a truncation diagnostic: at σ=4 it reads 1.00
+while the integral is already stable to 8 significant figures as the window
+widens from 2 to 6. The diagnostic is window-width sensitivity of the
+integral itself.
+
 ## 4. Natário-style zero-expansion warp metric (2002)
 
 Divergence-free axisymmetric shift from a Stokes stream function; smooth
