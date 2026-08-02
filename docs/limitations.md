@@ -65,6 +65,26 @@ it does not yet do.
    wishlist did not make v0.1 — no honest configurable family was ready;
    adding one without a validation suite would violate the platform's own
    trust rules.
+9a. **"Energy per unit length" is loose in a curvilinear chart.** B-16's
+   energy integrals refuse to promote a 2-D slice integral to an energy, and
+   label it `energy_per_unit_length` instead — which is exactly right for a
+   Cartesian run suppressing `z` (Alcubierre) and *not* right for a spherical
+   one suppressing `φ` (Natário), where the suppressed direction's length
+   element is `r sin θ dφ` rather than `dφ`. The Natário number is therefore
+   per unit **coordinate**, and coordinate and length are not the same
+   dimension. Both numbers are internally consistent and comparable to
+   themselves across a parameter sweep, so chart sensitivity and scaling
+   studies within one metric are unaffected; what is not yet safe is reading
+   a Natário 2-D total as if it had the same units as an Alcubierre one.
+   Deliberately left as a labelling decision rather than patched with a
+   convention — backlog B-16 remainder item 2, and it wants the same explicit
+   treatment U-4 got.
+9b. **ADM is unavailable on every run the platform has ever produced.** The
+   availability gate is implemented and honest (`available=False` with a
+   specific reason, never `0.0`), but the surface integral is not, and no
+   bundled metric's default grid is a 3-D spatial slice, so the check has
+   never had occasion to pass. The third measure is a declared shape in the
+   output, not a computed one.
 
 ## Matter Forge (v0.2.0)
 
