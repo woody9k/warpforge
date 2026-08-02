@@ -365,15 +365,41 @@ Not opened until scientific gates permit: campaign-scale autonomous search.
   approximated** — the availability check is implemented, the surface
   integral is not, and no current run passes the 3-D-slice requirement anyway.
 
+  ~~1. **Persist the metric on the grid.**~~ **Was never true — struck
+  2026-08-01.** This item claimed runs stored the energy density but not
+  `g_μν` on the sampled points, and it was recorded as blocking everything
+  below it. `run_numerical_phase` has always written `metric` (and
+  `inverse_metric`) into `arrays/grid.npz`; a stored Alcubierre bundle from
+  the live stack yields `metric (4, 4, 32, 32)` and the proper integral
+  computes from it directly. The likely origin of the error is looking at
+  the *database*, where the `grid:` result rows are named for the stress
+  energy and the density and no row is named for the metric — so the array
+  looks absent while sitting in the file those rows already point at. The
+  lesson is the one already in CLAUDE.md §7: load the artifact before
+  believing a claim about it.
+
+  ~~2. Wire the integrals into the runner and the bundle.~~ **Done
+  2026-08-01** (forge-experiments #20). Every gridded run now writes
+  `energy_integrals.json` (three measures, per-measure availability and
+  reason, plus `chart_sensitivity`), checksums it into the manifest, adds a
+  `grid:energy_integrals` computation result pointing at it, and tabulates
+  it in `summary.md`. Before this, `forge_math/energy.py` was imported by
+  nothing but its own unit test.
+
+  Surfacing it in Compare Runs beside the scaling law is **still open** —
+  the numbers are produced and stored, but no UI reads them yet.
+
   Remaining, in order:
 
-  1. **Persist the metric on the grid.** Runs store the energy density but not
-     `g_μν` on the sampled points, so the proper measure — the only one
-     comparable to the literature — cannot be computed from stored output.
-     Found by running the new module against a real Alcubierre run. This
-     blocks everything below.
-  2. Wire the integrals into the runner and the bundle, and surface them in
-     Compare Runs beside the scaling law.
+  1. Surface the integrals in Compare Runs (the UI half of the item above).
+  2. **Decide what "per unit length" means in a curvilinear chart.** The 2-D
+     label is exactly right in Cartesian — Alcubierre suppressing `z` really
+     is per unit length of `z` — and loose in spherical, where Natário
+     suppresses `φ` and the suppressed direction's length element is
+     `r sin θ dφ`, not `dφ`. So the Natário number is per unit *coordinate*,
+     not per unit length, and the two are not the same dimension. This is a
+     labelling decision of the same kind as U-4 and wants the same treatment:
+     an explicit answer, not a silent convention. Found while wiring item 2.
   3. The other score components: usefulness (transport efficiency proxy),
      curvature (B-1) and tidal penalties (B-5's diagnostics, which are
      computed but consumed by nothing).

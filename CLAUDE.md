@@ -654,11 +654,31 @@ unit length**, never promoted to an energy (most runs sample a plane, and the
 promoted number would look entirely reasonable beside a published figure),
 and **ADM is gated rather than approximated** — availability is checked, the
 surface integral is not implemented, and unavailable is always `None`, never
-`0.0`. **What blocks the rest: runs persist the energy density but not
-`g_μν` on the sampled grid**, so the proper measure — the only one comparable
-to Alcubierre/Pfenning–Ford/Bobrick–Martire — cannot be computed from stored
-output. Found by running the module against a real run, not by tests. Full
-ordered remainder in `docs/backlog.md` B-16.
+`0.0`.
+
+**Part 2 shipped 2026-08-01 (forge-experiments #20), and it started by
+deleting the blocker.** This file and the backlog both said the remaining
+work was gated on persisting `g_μν` on the sampled grid. **That was never
+true** — `run_numerical_phase` has always written `metric` and
+`inverse_metric` into `arrays/grid.npz`, and the proper integral computes
+from a stored Alcubierre bundle in one call. The claim most likely came from
+reading the *database*, where the `grid:` result rows name the stress energy
+and the density and nothing names the metric, so the array looks missing
+while sitting in the file those rows already point at. Cost: four days of a
+false blocker at the top of the "what's next" list. **Load the artifact
+before believing a claim about it** — including one written here.
+
+What was genuinely missing was a consumer: `forge_math/energy.py` was
+imported by nothing but its own unit test. Now every gridded run writes
+`energy_integrals.json`, checksums it into the manifest, adds a
+`grid:energy_integrals` result row, and tabulates it in `summary.md`. The
+first real numbers say something: **Alcubierre's chart sensitivity is exactly
+1.0** (its spatial 3-metric is flat — all the distortion is in lapse and
+shift, so the chart costs nothing) while **Natário's is not** (spherical
+chart, `det ³g = r²` over the sampled `(r, θ)` plane). That contrast is the
+regression guard in `test_energy_integrals_in_bundle.py`: if the two ever
+agree, the volume element is not being applied. Full ordered remainder in
+`docs/backlog.md` B-16.
 
 Same session closed two SAGE/experiment footguns on main: the mock designer now
 adopts the program allowlist (#44), and bundled metrics ship per-metric default
@@ -764,10 +784,15 @@ something is broken:
 - **Run both test suites before believing either.** Nothing automatic runs
   the plugin repository's. This is first in the list because it is the one
   that has actually burned us (§9, limitations P11, backlog P-11).
-- **The next real piece of work is B-16 item 1**: persist `g_μν` on the
-  sampled grid. Without it the proper-volume energy measure — the only one
-  comparable to published numbers, and the point of the whole scoring
-  exercise — cannot be computed from any run the platform has ever stored.
+- **The next real piece of work is P-9**: an `ExperimentProtocol` for
+  geometry. `/api/v1/health` reports geometry contributing
+  `experiment_protocols: 0`, so `sage_protocol.resolve("geometry")` raises and
+  **a SAGE program in the geometry domain dies at `design`**. The governed
+  loop can only be driven by matter and pendulum today — which means the one
+  domain with real physics in it is the one SAGE cannot investigate. P-9 was
+  parked on "what should `compare` *say* about two spacetimes"; B-16 part 2
+  now answers that, because the three energy measures plus chart sensitivity
+  *are* the comparison verdict.
 - **`CandidateScore` makes `aggregate` mandatory**, which contradicts
   principle 7. Nothing writes rows against it yet; decide before something
   does, because a storage contract is expensive to change afterwards.
@@ -792,8 +817,9 @@ something is broken:
 What's next lives in **`docs/backlog.md`**: the B-series (platform: numerical
 Gate 3, EM path, independent solver B-2 for the *matter* path (the geometry
 path shipped as `forge_verify`), then the campaign engine B-22 behind
-its gates, and **B-16 scoring — part 1 shipped, item 1 of the remainder is
-the live blocker above**), the F-series (fabric: container runtime adapters
+its gates, and **B-16 scoring — parts 1 and 2 shipped; what remains is the
+Compare Runs UI, the curvilinear "per unit length" labelling question, and
+the other score components**), the F-series (fabric: container runtime adapters
 F-5, MinIO data plane F-8, cross-arch verification F-9, signed agent updates
 F-11), and the S-series (SAGE: routing/quorum S-6, semantic memory S-7, UI
 S-8, versioned-entity history S-9 — "real model providers" is done; what is
