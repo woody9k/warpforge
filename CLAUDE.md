@@ -72,7 +72,7 @@ git clone git@github.com:woody9k/forge-experiments.git ../forge-experiments
 .venv/bin/pip install -e ../forge-experiments
 
 .venv/bin/python -m pytest -q                # platform: expect 522 passing
-cd ../forge-experiments && pytest -q         # plugins: expect 220 passing
+cd ../forge-experiments && pytest -q         # plugins: expect 256 passing
 # Run BOTH. No CI runs the second one — see §9.
 ```
 
@@ -84,7 +84,8 @@ The venv lives at `.venv/` in the repo root; all commands below assume
 ```bash
 # platform tests. 522 passing, ~1 min 50 s.  The slow symbolic work left
 # with the geometry plugin, so `-m "not slow"` now deselects nothing here —
-# it is the *plugin* suite (~2 min 50 s) that carries the warp-metric cost.
+# it is the *plugin* suite (~8 min, or ~3 min with -m "not slow") that
+# carries the warp-metric cost.
 .venv/bin/python -m pytest -q
 .venv/bin/python -m pytest tests/unit tests/validation -q      # faster subset
 .venv/bin/python -m pytest tests/integration/test_fabric_api.py -q
@@ -593,7 +594,7 @@ plugin's docs inherit them.
 Done and validated: the four layers above. **The platform is 522 tests
 (~1 min 50 s); with `FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL, six
 more `postgres`-marked tests run instead of skipping. `forge-experiments`
-adds 220 (~2 min 50 s) against an installed platform** — verified together on
+adds 256 (~8 min; ~3 min with `-m "not slow"`) against an installed platform** — verified together on
 2026-08-01, which is worth stating because they had **not** been run together
 since authentication landed, and the plugin suite was 32-red the whole time
 (see §7's CI gotcha and limitations P11). The full stack runs in Docker; the agent installer works end-to-end on Linux (verified
@@ -791,19 +792,40 @@ something is broken:
   measures plus chart sensitivity; its two dimensional refusals (no delta
   across different integration dimensions, no delta across different charts)
   are correct behaviour and not gaps to close. See §9 and backlog P-9.
-- **The 32 gridded runs already in the database reproduce Alcubierre's
-  `v²`.** A log-log fit of proper-measure integrated negative energy over
-  the stored sweep gives a velocity exponent of **1.995–2.000** against eq.
-  19's exact 2 — a known-answer validation of the whole measurement chain,
-  from stored bundles, with no re-running.
-  The **radius and wall-steepness exponents from that sweep are not yet
-  trustworthy**: every run used the same fixed `[-2, 2]²` window, so the
-  `R = 2` runs have the bubble wall at the grid edge and several report a
-  negative fraction of 1.00 (the module's own "sampled region is probably
-  inside the structure" warning). The `σ` exponent moves between 1.10 and
-  1.37 depending on which truncated runs are excluded. **A scaling study
-  needs a grid that scales with `R`** — that is the first thing to fix
-  before believing any wall-steepness result.
+- **The Alcubierre exotic-energy scaling law is now a known answer**
+  (forge-experiments #22). On the `t = 0, z = 0` slice, in the proper
+  measure and **per unit length of `z`**, geometrized units:
+
+      |E_neg| = v² · R · σ / 96
+
+  Reproduced to **6 significant figures wherever `σR ≥ 6`** and 0.13% at
+  `σR = 4` (the thin-wall approximation's own `O(1/σR)` error, and it
+  shrinks monotonically — asserted). Independently derived by integrating
+  eq. 19 over the plane, so the numerics and the analysis agree on the same
+  `1/96`. Pinned by `tests/validation/test_energy_scaling_law.py`, which
+  carries the derivation so the "known answer" is re-derivable rather than a
+  golden file. **It is not a total energy** — 2-D slice, per unit length.
+- **A fixed sampling window silently under-reports energy, and
+  `negative_fraction` does not detect it.** At `R = 2` the old fixed
+  `[-2, 2]²` window loses **12.4%** of the integral (−3.65e−2 against the
+  converged −4.1667e−2). Fixed by `default_grid.scale_with` (per-axis: a
+  radius scales, an angle must not), verified before/after in
+  `test_a_window_that_does_not_follow_the_bubble_under_reports_the_energy`.
+  **Correction to what this file said on 2026-08-01:** a
+  `negative_fraction` of 1.00 is *not* by itself evidence of truncation —
+  it means the density is negative everywhere sampled, which for a thick
+  wall is true while the integral is already fully converged (checked: the
+  σ=4 value is stable to 8 significant figures as the window widens from
+  2 to 6). The real truncation diagnostic is **window-width sensitivity of
+  the integral**, not the fraction. Reading the fraction as truncation would
+  have condemned correct runs.
+- **Resolution must follow the wall, not just the window.** Alcubierre's
+  wall thickness goes like `1/σ`, so a fixed sample count under-resolves
+  exactly the thin-wall runs a wall-steepness study is about: a window of
+  width `4R` at `N` points needs `N >> 4Rσ`. `run_scaling_sweep.py` sets
+  `N` per run from `--points-per-wall` and reports a two-resolution
+  convergence check, because an exponent that moves when you look harder is
+  not a result yet.
 - **`CandidateScore` makes `aggregate` mandatory**, which contradicts
   principle 7. Nothing writes rows against it yet; decide before something
   does, because a storage contract is expensive to change afterwards.
