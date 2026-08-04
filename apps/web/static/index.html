@@ -101,6 +101,22 @@
         </select>
       </label>
       <label>Baseline configuration <select id="sg-config"></select></label>
+      <fieldset id="sg-model-policy">
+        <legend>Model policy</legend>
+        <p class="viz-meta">Defaults suit a fast hosted model. A local
+          <em>reasoning</em> model spends the output budget thinking before it
+          answers, so it needs a larger cap and a much longer timeout — an
+          exhausted cap returns empty content, not a short answer.</p>
+        <label>Max output tokens
+          <input id="sg-max-output" type="number" min="256" step="256" value="16384">
+        </label>
+        <label>Request timeout (s)
+          <input id="sg-timeout" type="number" min="5" step="5" value="900">
+        </label>
+        <label>Retries
+          <input id="sg-retries" type="number" min="0" max="5" value="2">
+        </label>
+      </fieldset>
       <button type="submit">Create (mutation operator: alter_separation)</button>
       <span id="sg-status" class="viz-meta"></span>
     </form>

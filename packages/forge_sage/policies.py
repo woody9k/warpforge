@@ -60,8 +60,27 @@ class ModelPolicy(BaseModel):
         default_factory=lambda: [Role.PLANNER, Role.DESIGNER, Role.ANALYST, Role.SKEPTIC]
     )
     quorum_roles: list[Role] = Field(default_factory=list)
-    max_output_tokens: int = 8192
-    request_timeout_s: float = 120.0
+    #: Ceiling on one call's output. Raised from 8192 on 2026-08-02 after a
+    #: live local run: a skeptic call legitimately used 7,420 completion
+    #: tokens, and 8192 truncated real work at ``finish_reason='length'`` —
+    #: with **empty content**, because a reasoning model spends the same
+    #: budget thinking and the answer only comes afterwards. This is a cap,
+    #: not a target: usage is charged as ``min(completion, cap)``, so raising
+    #: it does not raise spend. What it does raise is the *worst-case
+    #: reservation* taken before each call, which only tightens a program
+    #: that set a `model_tokens` budget — the conservative direction.
+    max_output_tokens: int = 16384
+    #: Raised from 120 s on the same evidence. Observed on a local reasoning
+    #: model: planner 315 s, designer 761 s. 120 s timed out mid-loop and was
+    #: classified transient, so the loop retried and stopped. Worst case is
+    #: bounded at ``request_timeout_s * (1 + max_retries)`` and the loop is
+    #: durable, so a wedged call costs wall-clock rather than work.
+    #:
+    #: Hosted models rarely need this much; the cost of the larger default is
+    #: that a genuinely hung call takes longer to give up. That is the right
+    #: trade against silently truncating real reasoning, which is what the
+    #: old default did, twice.
+    request_timeout_s: float = 900.0
     max_retries: int = 2
 
 

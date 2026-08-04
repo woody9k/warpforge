@@ -251,7 +251,7 @@ credentials.
 | `FORGE_SAGE_EMBEDDER` | `local` | research-memory embedder. `local` is keyless, offline and **lexical, not semantic** (limitations S4). `voyage` is opt-in |
 | `FORGE_SAGE_EMBED_MODEL` | **required** for `voyage`, no default | embedding model id |
 | `VOYAGE_API_KEY` | none | credential for `voyage`, read by the SDK |
-| `FORGE_SAGE_CLAIM_LEASE_S` | `900` | how long a crashed idempotency-key holder blocks its key before takeover. Raise it if one held operation can legitimately run longer — an eager geometry experiment on a warp metric can |
+| `FORGE_SAGE_CLAIM_LEASE_S` | `6750` | how long a crashed idempotency-key holder blocks its key before takeover. Raise it if one held operation can legitimately run longer — an eager geometry experiment on a warp metric can |
 | `FORGE_SAGE_CLAIM_WAIT_S` | `30` | how long a duplicate write waits for an in-flight one before failing with 409 |
 | `FORGE_SAGE_CLAIM_POLL_S` | `0.05` | poll interval while waiting |
 

@@ -1123,6 +1123,14 @@ document.getElementById("sg-form").addEventListener("submit", async ev => {
     allowed_matter_versions: [config],
     allowed_mutation_operators: ["alter_separation"],
     budget_limits: { model_tokens: 200000 },
+    // Omitting a field here would send the server default, which is the same
+    // number the form shows — but sending them explicitly means what the
+    // operator saw is what the program stores, even if the default moves.
+    model_policy: {
+      max_output_tokens: Number(document.getElementById("sg-max-output").value),
+      request_timeout_s: Number(document.getElementById("sg-timeout").value),
+      max_retries: Number(document.getElementById("sg-retries").value),
+    },
   });
   sgFlash(r.ok ? `created ${r.body.program.id.slice(0,12)} — activate it, then start a run`
                : r.body.detail);

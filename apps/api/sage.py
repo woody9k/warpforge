@@ -36,6 +36,7 @@ from forge_sage import (
     DEFAULT_REPEAT_ABSOLUTE_TOLERANCE,
     DEFAULT_REPEAT_RELATIVE_TOLERANCE,
     ExperimentPlan,
+    ModelPolicy,
     ResearchProgram,
     Role,
 )
@@ -70,6 +71,12 @@ class ProgramCreateRequest(BaseModel):
     autonomy_level: int = Field(default=0, ge=0, le=4)
     max_loop_iterations: int = Field(default=25, ge=1)
     budget_limits: BudgetLimits = Field(default_factory=BudgetLimits)
+    #: Output cap, per-call timeout, retries and tier routing.  Exposed
+    #: because the defaults are tuned for a fast hosted model and are wrong
+    #: for a local reasoning one — which is a supported deployment — and
+    #: until now the only way to change them was to build the program in
+    #: Python.  Omit it and the defaults apply unchanged.
+    model_policy: ModelPolicy = Field(default_factory=ModelPolicy)
     allowed_metric_hashes: list[str] = Field(default_factory=list)
     allowed_matter_versions: list[str] = Field(default_factory=list)
     allowed_mutation_operators: list[str] = Field(default_factory=list)
@@ -98,6 +105,7 @@ def create_program(req: ProgramCreateRequest,
             allowed_mutation_operators=req.allowed_mutation_operators,
             max_loop_iterations=req.max_loop_iterations,
         ),
+        model_policy=req.model_policy,
         budget=Budget(limits=req.budget_limits),
         stop_conditions=req.stop_conditions,
         success_conditions=req.success_conditions,

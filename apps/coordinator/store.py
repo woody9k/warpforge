@@ -1469,13 +1469,19 @@ def record_idempotent(program_id: str, key: str, object_type: str,
 # Failure modes and the rules chosen for them:
 #
 # * **A crashed holder must not deadlock the key.**  The lease expires
-#   (``FORGE_SAGE_CLAIM_LEASE_S``, default 900 s) and the next caller *takes
+#   (``FORGE_SAGE_CLAIM_LEASE_S``, default 6750 s) and the next caller *takes
 #   over* by compare-and-swap.  A takeover never changes ``object_id``, so
 #   preempting a holder that was merely slow (not dead) costs duplicated work
 #   at worst and still yields exactly one object — the same outcome as before
 #   this mechanism existed.  That asymmetry is why a generous-but-finite lease
-#   is safe: 900 s is ~2.5x the worst-case legitimate hold (one model call at
-#   ``ModelPolicy.request_timeout_s`` 120 s x 2 retries) plus its side effect.
+#   is safe: the default is ~2.5x the worst-case legitimate hold (one model
+#   call at ``ModelPolicy.request_timeout_s`` x (1 + ``max_retries``)) plus its
+#   side effect.  **The two defaults are coupled and must move together.**
+#   When ``request_timeout_s`` went 120 s -> 900 s for local reasoning models
+#   (2026-08-02), the worst-case hold went 360 s -> 2700 s, which would have
+#   made the old 900 s lease *shorter* than a legitimate hold: a slow-but-alive
+#   holder would be preempted and its model call duplicated.  Not a correctness
+#   bug — still exactly one object — but a wasted 13-minute call every time.
 # * **A clean failure must not wait out the lease.**  Leaving the claim by
 #   raising releases the holder immediately (state stays ``reserved``), so the
 #   next attempt starts at once.  Only a hard crash falls back to the lease.
@@ -1634,7 +1640,7 @@ def acquire_idempotent(program_id: str, key: str, object_type: str,
     import time
     import uuid
 
-    lease_s = _claim_seconds("FORGE_SAGE_CLAIM_LEASE_S", 900.0) if lease_s is None else lease_s
+    lease_s = _claim_seconds("FORGE_SAGE_CLAIM_LEASE_S", 6750.0) if lease_s is None else lease_s
     wait_s = _claim_seconds("FORGE_SAGE_CLAIM_WAIT_S", 30.0) if wait_s is None else wait_s
     poll_s = _claim_seconds("FORGE_SAGE_CLAIM_POLL_S", 0.05) if poll_s is None else poll_s
     holder = uuid.uuid4().hex

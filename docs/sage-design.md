@@ -491,7 +491,7 @@ failure modes, three explicit rules:
 - **The holder crashed.** The lease expires (`FORGE_SAGE_CLAIM_LEASE_S`,
   default 900 s) and the next caller takes it over by compare-and-swap. 900 s
   is roughly 2.5x the longest legitimate hold — one model call at
-  `ModelPolicy.request_timeout_s` (120 s) times `max_retries` 2, plus the
+  `ModelPolicy.request_timeout_s` (900 s) times `1 + max_retries`, plus the
   submission it guards. The choice is safe to be generous because a *wrong*
   takeover cannot corrupt anything: the `object_id` is untouched, so preempting
   a slow-but-alive holder costs duplicated work and still yields one object —
