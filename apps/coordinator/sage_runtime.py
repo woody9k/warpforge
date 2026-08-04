@@ -72,6 +72,25 @@ class RuntimeError_(RuntimeError):
 
 # ------------------------------------------------------------------ utilities
 
+def policy_allowlists(program: ResearchProgram) -> dict:
+    """Every allowlist the program's policy carries, for the model context.
+
+    Built by *enumerating the policy* rather than by naming fields, because
+    the hand-written version named matter's two and nothing else. Geometry's
+    ``allowed_metric_hashes`` was therefore never shown to the planner or the
+    designer: the designer could not name a metric it was never told it was
+    permitted to use, and — correctly, and to its credit — refused rather than
+    inventing one, so a geometry program produced a plan with a null
+    ``metric_hash`` and stopped. A domain-shaped remnant of exactly the kind
+    P-4 was meant to clear, found by running the loop against a live model.
+
+    Enumerating means a policy that grows a third domain's allowlist reaches
+    the roles without anyone remembering to edit this.
+    """
+    return {name: value for name, value in program.policy
+            if name.startswith("allowed_")}
+
+
 def _pointer(run: ResearchRun, name: str) -> str | None:
     """Read a durable pointer this run registered in the idempotency ledger."""
     return store.idempotent_object_id(run.program_id, f"run:{run.id}:{name}")
@@ -197,8 +216,7 @@ def _h_hypothesize(run: ResearchRun, program: ResearchProgram):
                 "objective": program.objective,
                 "prior_hypotheses": [h["statement"] for h in
                                      store.hypotheses_for_program(program.id)],
-                "allowed_matter_versions": program.policy.allowed_matter_versions,
-                "allowed_mutation_operators": program.policy.allowed_mutation_operators,
+                **policy_allowlists(program),
             }
             model_run, program = sage_gateway.invoke_role(
                 program, Role.PLANNER, context, research_run_id=run.id)
@@ -229,8 +247,7 @@ def _h_design(run: ResearchRun, program: ResearchProgram):
         context = {
             "hypothesis": hyp.statement,
             "observables": hyp.observables,
-            "allowed_matter_versions": program.policy.allowed_matter_versions,
-            "allowed_mutation_operators": program.policy.allowed_mutation_operators,
+            **policy_allowlists(program),
         }
         model_run, program = sage_gateway.invoke_role(
             program, Role.DESIGNER, context, research_run_id=run.id)
