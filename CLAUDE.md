@@ -171,7 +171,10 @@ provider, no defaults) and optional `FORGE_SAGE_LOCAL_API_KEY`,
 `FORGE_SAGE_MOCK_SCRIPT` (JSON file scripting mock responses in tests),
 `FORGE_SAGE_CLAIM_LEASE_S` / `FORGE_SAGE_CLAIM_WAIT_S` /
 `FORGE_SAGE_CLAIM_POLL_S` (idempotency-claim lease, wait budget, poll
-interval — defaults 900 / 30 / 0.05 s; see `docs/sage-design.md` §7).
+interval — defaults 6750 / 30 / 0.05 s; see `docs/sage-design.md` §7. The
+lease default is coupled to `ModelPolicy.request_timeout_s` and must stay
+longer than `request_timeout_s * (1 + max_retries)`, or a slow-but-alive
+holder is preempted and its model call duplicated).
 
 The `anthropic` provider needs the optional extra: `.venv/bin/pip install
 -e ".[llm]"`. It is deliberately not installed in the test environment — the
@@ -681,8 +684,9 @@ Where it stops is the deployment, not the platform (limitations **S1g**):
 the model was loaded at `loaded_context_length` 8192 against a
 `max_context_length` of 262144, and reasoning tokens count against that same
 budget, so the skeptic returns `finish_reason='length'` with empty content.
-`request_timeout_s` also defaults to 120 s against designer calls that took
-577 s. **No local model has yet produced a level-1 claim end to end.**
+`request_timeout_s` defaulted to 120 s against designer calls that took
+577 s. **Both defaults were raised on 2026-08-02** (16384 tokens, 900 s) and
+are now settable per program via `model_policy` on `POST /api/v1/sage/programs`. **No local model has yet produced a level-1 claim end to end.**
 
 **The model provider is chosen in the UI as of 2026-08-01 (#91, #92).**
 Admin → Providers has an *activate* control and a banner saying which

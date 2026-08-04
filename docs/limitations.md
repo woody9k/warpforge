@@ -262,8 +262,8 @@ S1d. **Concurrent duplicate keys no longer double-spend the model.** The
     locked` under multi-process write pressure (loudly, never silently), which
     is why multi-worker deployments run PostgreSQL. Honest edges: (a) a
     *crashed* holder blocks its key until the lease expires
-    (`FORGE_SAGE_CLAIM_LEASE_S`, default 900 s — ~2.5x the worst-case
-    legitimate hold of one model call at `request_timeout_s` 120 s x 2
+    (`FORGE_SAGE_CLAIM_LEASE_S`, default 6750 s — ~2.5x the worst-case
+    legitimate hold of one model call at `request_timeout_s` 900 s x 3
     retries plus its side effect); a clean failure releases immediately and
     does not wait. (b) Preempting a slow-but-alive holder is possible and
     costs duplicated *work*, never a duplicated object: takeover transfers who
