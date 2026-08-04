@@ -736,11 +736,34 @@ _TRANSIENT_STATUSES = frozenset({408, 425, 429})
 #: about the server's health, and retrying it forever would never converge.
 _JSON_MODE_REJECTED_STATUSES = frozenset({400, 415, 422, 501})
 
+#: Structured-output modes, strongest steering first.  ``json_schema`` sends
+#: the role's own schema; ``json_object`` only asks for *some* JSON; ``None``
+#: is unconstrained.  A server that rejects one is demoted to the next, once,
+#: and the demotion is recorded on every affected run.
+#:
+#: ``json_schema`` leads because the servers that support it enforce the
+#: shape, and the ones that do not say so with a 4xx on the first call.  It
+#: used to be omitted entirely on the grounds that support was inconsistent —
+#: which was true, but had the effect that **LM Studio, the only server this
+#: codebase has ever been driven against, ran every call unconstrained**: it
+#: answers `'response_format.type' must be 'json_schema' or 'text'`, so
+#: `json_object` is precisely the one form it always refuses.  A 9B model
+#: with no schema steering returns plausible JSON with empty required lists,
+#: the run fails post-validation, and the loop stops with the model blamed.
+STRUCTURED_MODES = ("json_schema", "json_object", None)
+
 #: Recorded (in ``model_version``, and in the log) when a call could not be
 #: constrained to JSON output.  The gateway still validates the response
 #: against the role's pydantic schema, so this weakens steering, never
 #: enforcement — but a reader of the run must be able to tell the two apart.
-UNCONSTRAINED_NOTE = "unconstrained: server rejected response_format=json_object"
+UNCONSTRAINED_NOTE = "unconstrained: server rejected every response_format mode"
+
+
+def demotion_note(from_mode: str | None, to_mode: str | None) -> str:
+    """Why this call is less constrained than the previous one would have been."""
+    if to_mode is None:
+        return UNCONSTRAINED_NOTE
+    return f"structured-output demoted: {from_mode} rejected, using {to_mode}"
 
 #: Recorded when the server reports no token usage.  Zero is charged: an
 #: invented estimate would make the budget ledger fiction.
@@ -761,17 +784,26 @@ class LocalOpenAIProvider:
     limits and loop caps are governance controls that must keep working when
     the marginal price is zero.
 
-    Structured output is requested with ``response_format={"type":
-    "json_object"}``, which is the most widely supported of the
-    OpenAI-compatible JSON modes (``json_schema`` support is inconsistent
-    across local servers, so the schema-derived path used by
-    :class:`AnthropicProvider` is deliberately not used here).  A server that
-    rejects the parameter gets **one** unconstrained retry — and that
-    degradation is recorded, never silent: the run's ``model_version`` carries
-    :data:`UNCONSTRAINED_NOTE`, a warning is logged once per provider
-    instance, and subsequent calls skip the doomed constrained attempt while
-    still recording that they ran unconstrained.  Post-validation against the
-    role's pydantic schema is unchanged and remains the only real gate.
+    Structured output walks the :data:`STRUCTURED_MODES` ladder — the role's
+    own ``json_schema`` first, then bare ``json_object``, then unconstrained —
+    demoting one rung per rejection and remembering the rung for the life of
+    the provider, so a doomed mode is attempted once rather than on every
+    call.  Every demotion is recorded, never silent: the affected runs carry
+    a note (:data:`UNCONSTRAINED_NOTE` on the last rung), and a warning is
+    logged.  Post-validation against the role's pydantic schema is unchanged
+    and remains the only real gate.
+
+    The ladder used to start at ``json_object``, on the reasoning that
+    ``json_schema`` support is inconsistent across local servers.  That was
+    true and had an unfortunate consequence: **LM Studio — the only server
+    this codebase has ever actually been driven against — rejects
+    ``json_object`` outright** (``'response_format.type' must be
+    'json_schema' or 'text'``), so every call there ran unconstrained.  A
+    9B model given no schema then returns well-formed JSON with empty
+    required lists, the run fails post-validation, and the honest-looking
+    conclusion is "the local model is too weak" when it was never told the
+    shape.  Leading with ``json_schema`` costs a server that dislikes it one
+    extra request, once.
 
     Construction never contacts the server: a stopped model server is a
     *transient* failure at call time (retried, then circuit-broken), whereas a
@@ -838,9 +870,10 @@ class LocalOpenAIProvider:
         if api_key:
             self._headers["Authorization"] = f"Bearer {api_key}"
 
-        #: ``None`` until a constrained request has answered the question;
-        #: ``False`` once the server has rejected ``response_format``.
-        self.json_object_supported: bool | None = None
+        #: Index into :data:`STRUCTURED_MODES`: the strongest mode this server
+        #: has not rejected.  Starts at 0 (try ``json_schema``) and only ever
+        #: advances, so a server is asked at most once per doomed mode.
+        self._mode_index = 0
         #: How many completions ran without the JSON constraint (observable
         #: for operators; the per-run record is in ``model_version``).
         self.unconstrained_calls = 0
@@ -866,19 +899,35 @@ class LocalOpenAIProvider:
         # the distribution a deployment chose.
 
         notes: list[str] = []
-        constrained = self.json_object_supported is not False
-        if constrained:
-            request["response_format"] = {"type": "json_object"}
-        else:
-            notes.append(UNCONSTRAINED_NOTE)
+        response = None
+        # Walk down the ladder, at most one attempt per mode.  A mode the
+        # server has already rejected is skipped for the life of the provider
+        # rather than re-tried on every call, but the *fact* that this call is
+        # running below full steering is still recorded on the run.
+        while True:
+            mode = STRUCTURED_MODES[self._mode_index]
+            payload = self._response_format(mode, role)
+            if mode is not None and payload is None:
+                # This role's schema cannot be expressed in this mode (an open
+                # mapping); demote rather than send a distorted schema.
+                self._demote(mode, reason="schema not expressible")
+                continue
+            request.pop("response_format", None)
+            if payload is not None:
+                request["response_format"] = payload
+            response = self._post(request, timeout_s=timeout_s)
+            if (mode is not None
+                    and response.status_code in _JSON_MODE_REJECTED_STATUSES):
+                self._demote(mode, status=response.status_code,
+                             rejected=response)
+                continue
+            break
 
-        response = self._post(request, timeout_s=timeout_s)
-        if constrained and response.status_code in _JSON_MODE_REJECTED_STATUSES:
-            response = self._retry_unconstrained(request, response,
-                                                 timeout_s=timeout_s)
-            notes.append(UNCONSTRAINED_NOTE)
+        if self._mode_index > 0:
+            notes.append(demotion_note(STRUCTURED_MODES[0],
+                                       STRUCTURED_MODES[self._mode_index]))
         self._raise_for_status(response)
-        if UNCONSTRAINED_NOTE in notes:
+        if STRUCTURED_MODES[self._mode_index] is None:
             self.unconstrained_calls += 1
 
         payload = self._decode(response)
@@ -932,30 +981,58 @@ class LocalOpenAIProvider:
                 f"{self.endpoint}: {type(exc).__name__}: "
                 f"{redact_secrets(str(exc))}") from exc
 
-    def _retry_unconstrained(self, request: dict, rejected, *, timeout_s: float):
-        """Retry once without ``response_format`` after an apparent rejection.
+    def _response_format(self, mode: str | None, role: Role) -> dict | None:
+        """The ``response_format`` body for one mode, or ``None`` if absent.
 
-        If the retry also fails, the original failure is raised: the parameter
-        was not the problem, and marking the server "does not support JSON
-        mode" on that evidence would degrade every later call for nothing.
+        ``json_schema`` carries the role's **full** pydantic schema, not the
+        reduced one :func:`to_api_schema` produces.  That reduction exists for
+        the hosted API's structured-output subset, and it strips exactly the
+        keywords a constrained local decoder is best at enforcing — including
+        ``minItems``.  Sending the reduced schema to LM Studio produced
+        schema-valid output with **empty required lists**, which then failed
+        post-validation: the model was obeying the schema it was given, and
+        the constraint it violated had been removed on the way out.
+
+        A server that cannot compile the full schema answers 4xx and the
+        ladder demotes it, which is the right place for that decision — local
+        decoders differ in what they support, and guessing on their behalf is
+        how the reduced schema got used here in the first place.
         """
+        if mode is None:
+            return None
+        if mode == "json_object":
+            return {"type": "json_object"}
+        return {"type": "json_schema",
+                "json_schema": {
+                    "name": f"{role.value}_output",
+                    "schema": ROLE_OUTPUT_SCHEMAS[role.value].model_json_schema(),
+                    "strict": True}}
 
-        retry = {k: v for k, v in request.items() if k != "response_format"}
-        second = self._post(retry, timeout_s=timeout_s)
-        if second.status_code >= 400:
-            self._raise_for_status(
-                rejected,
-                extra=f"an unconstrained retry also failed with HTTP "
-                      f"{second.status_code}")
-        if self.json_object_supported is not False:
-            self.json_object_supported = False
+    def _demote(self, mode: str, *, status: int | None = None,
+                reason: str = "", rejected=None) -> None:
+        """Step down the ladder once, loudly.
+
+        The last rung is unconstrained, so a server that refuses everything
+        still gets an answer — with the degradation on every affected run,
+        which is the whole point: a reader must be able to tell "the model was
+        wrong" from "the model was never told the shape".
+        """
+        # The last rung is ``None``, and ``None`` is never demoted (the caller
+        # only demotes a non-None mode), so the index cannot run off the end.
+        self._mode_index += 1
+        nxt = STRUCTURED_MODES[self._mode_index]
+        detail = reason or f"HTTP {status}"
+        if nxt is None:
             logger.warning(
-                "local model server at %s rejected response_format="
-                "json_object (HTTP %s); subsequent calls run UNCONSTRAINED. "
-                "Responses are still validated against the role schema, so "
-                "expect more failed runs, not looser validation.",
-                self.base_url, rejected.status_code)
-        return second
+                "local model server at %s rejected response_format=%s (%s) and "
+                "has no remaining constrained mode; subsequent calls run "
+                "UNCONSTRAINED. Responses are still validated against the role "
+                "schema, so expect more failed runs, not looser validation.",
+                self.base_url, mode, detail)
+        else:
+            logger.warning(
+                "local model server at %s rejected response_format=%s (%s); "
+                "falling back to %s.", self.base_url, mode, detail, nxt)
 
     def _raise_for_status(self, response, *, extra: str | None = None) -> None:
         status = response.status_code

@@ -399,6 +399,24 @@ plugin's docs inherit them.
   `FORGE_PLUGINS_DISABLE` must `reset_registry()` (the app-module purge
   pattern does this implicitly); forge_sage/fabric registries re-sync from
   core-only on every rebuild, so disabled plugins leave no stale entries.
+- **LM Studio rejects `response_format={"type":"json_object"}`** — it
+  answers `'response_format.type' must be 'json_schema' or 'text'`. The local
+  provider led with `json_object` on the reasoning that `json_schema` support
+  is inconsistent, which meant every call against the one server this
+  codebase has ever used ran **unconstrained**. It now walks a ladder
+  (`json_schema` → `json_object` → unconstrained), demoting once per
+  rejection and recording it.
+- **Send local servers the *full* pydantic schema, not `to_api_schema()`.**
+  That reduction exists for the hosted API's subset and strips `minItems`
+  among others. Sent to a constrained local decoder it produced schema-valid
+  output with **empty required lists**, which then failed post-validation:
+  the model obeyed the schema it was given, and the constraint it violated
+  had been removed on the way out.
+- **`loaded_context_length` is not `max_context_length`.** A model card
+  saying 262144 means nothing if LM Studio loaded it at 8192; that cap
+  covers prompt + reasoning + answer together and silently overrides
+  `max_output_tokens`. Reasoning models then return `finish_reason='length'`
+  with empty content. Check `GET /api/v0/models` on the server, not the card.
 - **Mock-provider behavior keys off *context*, not prompt text** — composing
   SAGE domain packs into role prompts changed every prompt hash and zero
   mock-script goldens, by design. Prompt-text edits are cheap; context-shape

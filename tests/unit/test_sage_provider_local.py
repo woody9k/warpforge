@@ -139,7 +139,7 @@ def test_request_shape_splits_system_from_untrusted_context(gateway):
     assert payload["model"] == "llama3.1:8b"
     assert payload["max_tokens"] == 4096
     assert payload["stream"] is False
-    assert payload["response_format"] == {"type": "json_object"}
+    assert payload["response_format"]["type"] == "json_schema"
     system, user = payload["messages"]
     assert system == {"role": "system", "content": body}   # instructions only
     assert user["role"] == "user"
@@ -242,15 +242,31 @@ def test_construction_does_not_contact_the_server(gateway):
     call-time failure, which is what the retry/circuit machinery expects."""
     provider = gateway.LocalOpenAIProvider()          # no transport injected
     assert provider.endpoint == f"{BASE_URL}/chat/completions"
-    assert provider.json_object_supported is None
+    assert provider._mode_index == 0                  # nothing rejected yet
 
 
-# ------------------------------------------ json_object degradation (recorded)
+# --------------------------- structured-output ladder (demotion is recorded)
 
-def test_rejected_response_format_retries_once_and_records_it(gateway, caplog):
+def test_the_first_attempt_carries_the_roles_own_schema(gateway):
+    """`json_schema` leads because it is the only mode LM Studio accepts —
+    it answers `'response_format.type' must be 'json_schema' or 'text'`, so
+    leading with `json_object` meant every call there ran unconstrained."""
+    provider = _provider(gateway, _ok())
+
+    out = _complete(provider)
+
+    sent = provider.handler.payloads[0]["response_format"]
+    assert sent["type"] == "json_schema"
+    assert sent["json_schema"]["name"].endswith("_output")
+    assert sent["json_schema"]["schema"]["type"] == "object"
+    assert out.notes == () or gateway.UNCONSTRAINED_NOTE not in out.notes
+    assert provider.unconstrained_calls == 0
+
+
+def test_a_server_rejecting_json_schema_falls_back_to_json_object(gateway, caplog):
     provider = _provider(
         gateway,
-        _ok({"error": {"message": "response_format is not supported"}}, 400),
+        _ok({"error": {"message": "json_schema is not supported"}}, 400),
         _ok(),
     )
     with caplog.at_level("WARNING"):
@@ -258,41 +274,55 @@ def test_rejected_response_format_retries_once_and_records_it(gateway, caplog):
 
     payloads = provider.handler.payloads
     assert len(payloads) == 2
-    assert payloads[0]["response_format"] == {"type": "json_object"}
-    assert "response_format" not in payloads[1]        # the retry is unconstrained
+    assert payloads[0]["response_format"]["type"] == "json_schema"
+    assert payloads[1]["response_format"] == {"type": "json_object"}
     assert payloads[0]["messages"] == payloads[1]["messages"]  # same question
 
     assert out.raw_text == '{"ok": true}'
-    # Recorded, not silent: on the run, in provider state, and in the log.
+    # Demoted but still constrained: this is not the unconstrained case.
+    assert gateway.UNCONSTRAINED_NOTE not in out.notes
+    assert any("demoted" in n for n in out.notes)
+    assert out.model_version == "llama3.1:8b"          # provenance stays clean
+    assert provider.unconstrained_calls == 0
+    assert "falling back to json_object" in caplog.text
+
+
+def test_a_server_rejecting_both_modes_runs_unconstrained_and_records_it(
+        gateway, caplog):
+    provider = _provider(gateway, _ok({"error": "no"}, 400),
+                         _ok({"error": "no"}, 422), _ok())
+    with caplog.at_level("WARNING"):
+        out = _complete(provider)
+
+    payloads = provider.handler.payloads
+    assert len(payloads) == 3
+    assert payloads[0]["response_format"]["type"] == "json_schema"
+    assert payloads[1]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in payloads[2]
     assert gateway.UNCONSTRAINED_NOTE in out.notes
-    assert out.model_version == "llama3.1:8b"  # provenance stays clean
-    assert provider.json_object_supported is False
     assert provider.unconstrained_calls == 1
     assert "UNCONSTRAINED" in caplog.text
 
 
-def test_later_calls_skip_the_doomed_attempt_but_still_record(gateway):
-    provider = _provider(
-        gateway, _ok({"error": "no response_format here"}, 422), _ok())
+def test_later_calls_skip_the_doomed_attempts_but_still_record(gateway):
+    provider = _provider(gateway, _ok({"error": "no"}, 400),
+                         _ok({"error": "no"}, 422), _ok(), _ok())
     _complete(provider)
     out = _complete(provider)
-    # Third HTTP call only (2 for the first completion, 1 for the second).
-    assert len(provider.handler.payloads) == 3
-    assert "response_format" not in provider.handler.payloads[2]
+    # Fourth HTTP call only (3 for the first completion, 1 for the second).
+    assert len(provider.handler.payloads) == 4
+    assert "response_format" not in provider.handler.payloads[3]
     assert gateway.UNCONSTRAINED_NOTE in out.notes
     assert provider.unconstrained_calls == 2
 
 
-def test_unconstrained_retry_that_also_fails_reports_the_original(gateway):
+def test_a_server_rejecting_everything_still_fails_loud(gateway):
     provider = _provider(gateway, _ok({"error": "bad request"}, 400),
+                         _ok({"error": "bad request"}, 400),
                          _ok({"error": "bad request"}, 400))
     with pytest.raises(gateway.GatewayError) as raised:
         _complete(provider)
     assert "HTTP 400" in str(raised.value)
-    assert "unconstrained retry also failed" in str(raised.value)
-    # The server was never marked unsupported on that evidence.
-    assert provider.json_object_supported is None
-    assert provider.unconstrained_calls == 0
 
 
 def test_auth_failure_is_not_treated_as_a_json_mode_rejection(gateway):
@@ -300,7 +330,7 @@ def test_auth_failure_is_not_treated_as_a_json_mode_rejection(gateway):
     with pytest.raises(gateway.GatewayError):
         _complete(provider)
     assert len(provider.handler.requests) == 1       # no pointless retry
-    assert provider.json_object_supported is None
+    assert provider._mode_index == 0                 # nothing was demoted
 
 
 # ---------------------------------------------------------- error taxonomy
@@ -419,8 +449,36 @@ def test_garbage_usage_values_do_not_crash_the_run(gateway):
 
 
 def test_both_notes_are_recorded_together(gateway):
+    """A server that refuses every mode *and* reports no usage records both."""
     provider = _provider(gateway, _ok({"error": "no response_format"}, 400),
+                         _ok({"error": "no response_format"}, 400),
                          _ok(_json_response(usage=None)))
     out = _complete(provider)
     assert gateway.UNCONSTRAINED_NOTE in out.notes
     assert gateway.NO_USAGE_NOTE in out.notes
+
+
+def test_the_schema_sent_keeps_the_constraints_the_hosted_subset_strips(gateway):
+    """`minItems` is the whole point.
+
+    `to_api_schema` removes it because the hosted API cannot express it. Sent
+    to a local constrained decoder, that reduction produced schema-valid
+    output with empty required lists — the model obeyed the schema it was
+    given, and the constraint it violated had been stripped on the way out.
+    A local decoder enforces it, so it must survive.
+    """
+    import json
+
+    from forge_sage.schemas import ROLE_OUTPUT_SCHEMAS
+
+    provider = _provider(gateway, _ok())
+    _complete(provider)
+
+    sent = provider.handler.payloads[0]["response_format"]["json_schema"]["schema"]
+    assert "minItems" in json.dumps(sent)
+    assert sent == ROLE_OUTPUT_SCHEMAS["planner"].model_json_schema()
+    # And the reduction really would have dropped it — so this is a live
+    # difference, not a restatement of the same object.
+    reduced = gateway.to_api_schema(
+        ROLE_OUTPUT_SCHEMAS["planner"].model_json_schema())
+    assert reduced is None or "minItems" not in json.dumps(reduced)

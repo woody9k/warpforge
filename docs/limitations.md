@@ -303,6 +303,33 @@ S1a. **Hosted provider is wired but unexercised against the live API.** The
     suite passes with no server running, and a single live session is not
     coverage: what is confirmed is that the wire format works at all, not
     that error shapes, streaming, timeouts or usage accounting are right.
+S1g. **A small local model has never completed the governed loop, and the
+    reasons are the deployment's, not the platform's.** Driving a geometry
+    research program against a live LM Studio serving `qwen/qwen3.5-9b`
+    reached planner → hypothesis → human gate → designer → a well-formed
+    four-arm plan (correct metric hash, correct parameter names, grids on
+    every arm) → skeptic, and stopped there every time. Three separate
+    causes, all found live and all worth knowing before blaming a model:
+
+    - **Reasoning models spend the output budget thinking.** Thinking tokens
+      count against `max_tokens`, and the answer only arrives afterwards, so
+      an exhausted budget yields `finish_reason='length'` with **empty
+      content** — reported as a failed run with that exact message rather
+      than as bad output.
+    - **`loaded_context_length` is not `max_context_length`.** The model
+      above supports 262144 tokens and was *loaded* at 8192, which caps
+      prompt + reasoning + answer together and makes any larger
+      `max_output_tokens` meaningless. The skeptic's prompt (role prompt +
+      domain pack + the full plan) plus several thousand reasoning tokens
+      does not fit. Check the served context, not the model card.
+    - **`request_timeout_s` defaults to 120 s.** A designer call on this
+      model took 577 s of thinking; the skeptic then timed out mid-loop.
+
+    The platform's own conduct here was correct throughout — the timeout was
+    classified transient, the empty completion failed loud, and the earlier
+    plan defects were caught by `validate_arm` and by a skeptic veto, both
+    before a human was asked to approve anything. What is unproven is a
+    level-1 claim produced end to end by a local model.
 S1f. **Provider credentials can now be stored, and that is a deliberate
     weakening.** The original stance was that credentials are never
     persisted — read from the environment inside a provider constructor and

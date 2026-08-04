@@ -133,7 +133,9 @@ def test_degradation_is_visible_on_the_persisted_run(env):
     from forge_sage import Role
     prog = _program()
     store.save_program(prog)
+    # Refuse both constrained modes, so the call lands on the last rung.
     _serve(gateway,
+           httpx.Response(400, json={"error": "response_format unsupported"}),
            httpx.Response(400, json={"error": "response_format unsupported"}),
            _completion(_planner_output(), usage={"prompt_tokens": 10,
                                                  "completion_tokens": 5}))
@@ -146,6 +148,27 @@ def test_degradation_is_visible_on_the_persisted_run(env):
     # stays a clean version string (quorum records read model_version).
     assert stored["model_version"] == "llama3.1:8b"
     assert gateway.UNCONSTRAINED_NOTE in stored["routing"]["provider_notes"]
+
+
+def test_a_server_that_only_refuses_json_schema_stays_constrained(env):
+    """LM Studio's actual behaviour is the reverse — it accepts only
+    json_schema — but a server that rejects it must still end up on
+    json_object rather than dropping straight to unconstrained."""
+    store, gateway = env
+    from forge_sage import Role
+    prog = _program()
+    store.save_program(prog)
+    _serve(gateway,
+           httpx.Response(400, json={"error": "json_schema unsupported"}),
+           _completion(_planner_output(), usage={"prompt_tokens": 10,
+                                                 "completion_tokens": 5}))
+
+    run, _ = gateway.invoke_role(prog, Role.PLANNER, {})
+
+    assert run.status.value == "succeeded"
+    notes = store.model_runs_for_program(prog.id)[0]["routing"]["provider_notes"]
+    assert gateway.UNCONSTRAINED_NOTE not in notes
+    assert any("json_object" in note for note in notes)
 
 
 def test_unreachable_server_exhausts_retries_as_a_timeout(env):
