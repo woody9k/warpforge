@@ -130,15 +130,35 @@ silently.
   are still charged, because `model_tokens` limits and loop caps are
   governance controls, not billing estimates; free must not mean unbounded.
 
-  Structured output uses `response_format={"type": "json_object"}` rather than
-  the schema-derived path, because `json_schema` support is inconsistent
-  across local servers. A server that rejects the parameter gets **one**
-  unconstrained retry, and that degradation is *recorded, never silent*: the
-  run's `model_version` carries an explicit `unconstrained: …` note, a warning
-  is logged, and later calls skip the doomed attempt while still recording
-  that they ran unconstrained. Post-validation against the role's pydantic
-  model is unchanged, so this loses steering, never enforcement — expect more
-  failed runs from a weak local model, not looser validation. A server that
+  Structured output walks a ladder of `response_format` modes, strongest
+  first: the role's **full pydantic schema** as `json_schema`, then bare
+  `json_object`, then unconstrained. A server that rejects a mode is demoted
+  one rung, once, and the rung is remembered for the life of the provider so
+  a doomed mode is attempted once rather than on every call. Every demotion
+  is *recorded, never silent*: affected runs carry a note, and a warning is
+  logged. Post-validation against the role's pydantic model is unchanged, so
+  a demotion loses steering, never enforcement.
+
+  It used to send `json_object` only, on the reasoning that `json_schema`
+  support is inconsistent across local servers. That was true in general and
+  wrong in practice for the one server this codebase has ever been driven
+  against: **LM Studio answers `'response_format.type' must be 'json_schema'
+  or 'text'`**, so `json_object` is precisely the mode it always refuses and
+  every call there ran unconstrained. Two consequences worth keeping in mind
+  when adding a provider:
+
+  - a fallback that is never exercised in the deployment you actually run is
+    indistinguishable from a fallback that is always exercised, unless the
+    degradation is visible — which is why the note exists, and how this was
+    found;
+  - the `json_schema` rung sends the **full** schema, not the reduction
+    `to_api_schema()` produces for the hosted API's subset. That reduction
+    strips `minItems` among others, and a constrained local decoder given the
+    reduced schema emitted valid JSON with **empty required lists** that then
+    failed post-validation — the model obeyed the schema it was handed, and
+    the constraint it broke had been removed on the way out.
+
+  A server that
   reports no `usage` block is recorded the same way (`usage-not-reported:` in
   `model_version`, zero charged) rather than billed a fabricated estimate.
   `model_version` carries these notes because a terminal `ModelRun` is
