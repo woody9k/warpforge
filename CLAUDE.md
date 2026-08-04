@@ -71,8 +71,8 @@ python3.12 -m venv .venv
 git clone git@github.com:woody9k/forge-experiments.git ../forge-experiments
 .venv/bin/pip install -e ../forge-experiments
 
-.venv/bin/python -m pytest -q                # platform: expect 522 passing
-cd ../forge-experiments && pytest -q         # plugins: expect 256 passing
+.venv/bin/python -m pytest -q                # platform: expect 529 passing
+cd ../forge-experiments && pytest -q         # plugins: expect 259 passing
 # Run BOTH. No CI runs the second one — see §9.
 ```
 
@@ -82,7 +82,7 @@ The venv lives at `.venv/` in the repo root; all commands below assume
 ## 3. Everyday commands
 
 ```bash
-# platform tests. 522 passing, ~1 min 50 s.  The slow symbolic work left
+# platform tests. 529 passing, ~2 min.  The slow symbolic work left
 # with the geometry plugin, so `-m "not slow"` now deselects nothing here —
 # it is the *plugin* suite (~8 min, or ~3 min with -m "not slow") that
 # carries the warp-metric cost.
@@ -607,12 +607,12 @@ plugin's docs inherit them.
   running UI; capture via CDP `Page.captureScreenshot`, not `--screenshot` —
   see the Web UI gotcha above). Sample bundles in `experiments/sample-*`.
 
-## 9. Current state (as of v0.4, last updated 2026-08-01)
+## 9. Current state (as of v0.4, last updated 2026-08-02)
 
-Done and validated: the four layers above. **The platform is 522 tests
-(~1 min 50 s); with `FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL, six
+Done and validated: the four layers above. **The platform is 529 tests
+(~2 min); with `FORGE_TEST_POSTGRES_URL` pointing at a PostgreSQL, six
 more `postgres`-marked tests run instead of skipping. `forge-experiments`
-adds 256 (~8 min; ~3 min with `-m "not slow"`) against an installed platform** — verified together on
+adds 259 (~8 min; ~3 min with `-m "not slow"`) against an installed platform** — verified together on
 2026-08-01, which is worth stating because they had **not** been run together
 since authentication landed, and the plugin suite was 32-red the whole time
 (see §7's CI gotcha and limitations P11). The full stack runs in Docker; the agent installer works end-to-end on Linux (verified
@@ -622,7 +622,10 @@ and misreporting success, and after the fix a second run on the same host
 confirmed correct enrollment plus a persistently daemonized agent sending
 steady heartbeats. SAGE v0.1 runs its full governed loop
 (the §21 vertical slice) in CI on the deterministic mock model — human-gated,
-matter-path only, level-1 claims only.
+matter-path only, level-1 claims only. **Geometry joined it on 2026-08-01**
+(P-9), and on 2026-08-02 a geometry program was driven against a **live**
+LM Studio: see "The first live model run" below for the four faults that
+found and where it still stops.
 
 The web UI was reorganized on 2026-07-27 (PRs #35–#42) from eight subsystem
 tabs into four task-oriented views — Home | Experiments | SAGE | Admin
@@ -646,6 +649,40 @@ uses a **delegated** click handler and its hidden state is written to beat
 `display:block` explicitly — both are direct lessons from the two UI bugs in
 §7 below, applied rather than rediscovered. `tests/unit/test_spa_contracts.py`
 asserts no domain name appears anywhere in shell code.
+
+**The first live model run (2026-08-02, #99 + forge-experiments #23).** A
+geometry research program was driven against a live LM Studio serving
+`qwen/qwen3.5-9b`. It reached planner → hypothesis → human gate → designer →
+a well-formed four-arm plan (correct metric hash, correct parameter names,
+grids on every arm) → skeptic. Getting that far found **four faults, every
+one of which had been letting the model take the blame**:
+
+1. **The local provider never actually constrained its output.** It sent
+   `response_format={"type":"json_object"}` only — the one mode LM Studio
+   always refuses. Now a `json_schema` → `json_object` → unconstrained
+   ladder.
+2. **The schema it sent was missing the constraint that was failing.**
+   `to_api_schema()` is the *hosted* API's reduction and strips `minItems`;
+   the local decoder then emitted valid JSON with empty required lists.
+3. **`allowed_metric_hashes` never reached the roles** — the model context
+   named matter's two allowlists and nothing else, so the designer refused
+   rather than invent a hash it was never shown. Now enumerated from the
+   policy.
+4. **A hash is not a vocabulary.** Given hashes alone the designer invented
+   parameter names; geometry's SAGE pack now generates a metric catalogue
+   from the library.
+
+Two behaviours worth *not* mistaking for failures: `validate_arm` rejected
+the bad-parameter plan at design time, and the **skeptic vetoed** the next
+one for carrying no grid — quoting the domain pack's own rule. Both fired
+before a human was asked to approve anything.
+
+Where it stops is the deployment, not the platform (limitations **S1g**):
+the model was loaded at `loaded_context_length` 8192 against a
+`max_context_length` of 262144, and reasoning tokens count against that same
+budget, so the skeptic returns `finish_reason='length'` with empty content.
+`request_timeout_s` also defaults to 120 s against designer calls that took
+577 s. **No local model has yet produced a level-1 claim end to end.**
 
 **The model provider is chosen in the UI as of 2026-08-01 (#91, #92).**
 Admin → Providers has an *activate* control and a banner saying which
@@ -749,7 +786,9 @@ plugins (API, fabric baseline selftests, UI shell, store bootstrap, SAGE
 prompts all verified); dependency direction is law in
 `tests/unit/test_dependency_contracts.py` with a TRACKED_DEBT ledger for the
 two remaining core→matter edges (the v0.1 matter-path loop handlers). Suite:
-**590 pass not-slow** (595 with a PostgreSQL for the postgres-marked tests).
+**590 pass not-slow** (595 with a PostgreSQL for the postgres-marked tests) —
+that is the count *at the time*, when both halves were still one suite; see
+§9's opening for what the two suites run today.
 Golden-hash tests pin that the forge_domain split changed no provenance
 hashes — `tests/unit/test_content_hash_stability.py` here and
 `test_metric_hash_stability.py` in the geometry plugin. **That claim was
@@ -799,12 +838,18 @@ no answers yet). **P-9 closed 2026-08-01**: geometry has an
 `compare` should say about two spacetimes — is answered by B-16's three
 measures plus chart sensitivity.
 
-**Known open threads, as of 2026-08-01** — read these before assuming
+**Known open threads, as of 2026-08-02** — read these before assuming
 something is broken:
 
 - **Run both test suites before believing either.** Nothing automatic runs
   the plugin repository's. This is first in the list because it is the one
   that has actually burned us (§9, limitations P11, backlog P-11).
+- **A local model reaches the skeptic and stops.** Not a platform fault —
+  check the *served* context (`GET /api/v0/models` on LM Studio) before
+  anything else, since `loaded_context_length` silently overrides
+  `max_output_tokens` and reasoning tokens come out of the same budget.
+  Full diagnosis in limitations S1g. A level-1 claim produced end to end by
+  a local model is still unproven.
 - **P-9 closed 2026-08-01** — geometry has an `ExperimentProtocol` and runs
   the governed loop end to end. `compare`'s verdict is the three energy
   measures plus chart sensitivity; its two dimensional refusals (no delta

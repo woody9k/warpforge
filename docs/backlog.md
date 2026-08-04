@@ -158,12 +158,18 @@ rules, tool allowlist, model-output schemas) + persistence + Alembic migration
   `FORGE_SAGE_LOCAL_BASE_URL` + `FORGE_SAGE_LOCAL_MODEL`, both required)
   closes the offline path: any OpenAI-compatible server (Ollama, LM Studio,
   llama.cpp, vLLM) over `httpx` — no vendor SDK, no new dependency — with
-  `response_format=json_object` structured output whose degradation is
-  *recorded* on the run, cost fixed at 0.0 while tokens are still charged to
-  the budget, and the credential scrubbed from error text.
-  **Remaining:** a live smoke run of *either* HTTP provider — neither has ever
-  made a real request (limitations S1a for hosted, S1c for local; the local
-  suite runs against `httpx.MockTransport`). Multi-model routing/quorum landed
+  a `json_schema` → `json_object` → unconstrained `response_format` ladder
+  whose every demotion is *recorded* on the run, cost fixed at 0.0 while
+  tokens are still charged to the budget, and the credential scrubbed from
+  error text.
+  **The local provider has now been run for real**, against LM Studio serving
+  a 9B reasoning model, which is what found the ladder (it had sent
+  `json_object` only — the one mode LM Studio always refuses) and the
+  schema-reduction bug beneath it. **Remaining:** a live smoke run of the
+  *hosted* provider, which has still never made a real request
+  (limitations S1a), and a level-1 claim produced end to end by a local
+  model — the loop reaches the skeptic and stops there for deployment
+  reasons catalogued in limitations S1g. Multi-model routing/quorum landed
   separately as S-6.
 * **S-2 Policy engine + read-only copilot** — *shipped*: coordinator-enforced
   autonomy (L0–L4), risk (R0–R5), role tool allowlists, program-status and
