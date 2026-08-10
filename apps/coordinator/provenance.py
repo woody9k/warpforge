@@ -12,7 +12,11 @@ TRACKED_PACKAGES = ("sympy", "numpy", "scipy", "pydantic", "pyyaml", "jsonschema
 
 
 def source_commit() -> str:
-    if env := os.environ.get("FORGE_SOURCE_COMMIT"):
+    # ``unknown`` is the compose build-arg default: it is truthy, so left
+    # unguarded it short-circuits the git fallback and stamps every bundle
+    # ``source_commit: unknown``.  Treat the sentinel (and blank) as unset.
+    env = os.environ.get("FORGE_SOURCE_COMMIT", "").strip()
+    if env and env != "unknown":
         return env
     try:
         out = subprocess.run(

@@ -8,6 +8,8 @@ only goes up, and ``charge`` never mutates in place (returns a new usage).
 
 from __future__ import annotations
 
+import math
+
 from pydantic import BaseModel, Field
 
 
@@ -49,6 +51,15 @@ class Budget(BaseModel):
 
 
 def _over(limit: float | int | None, used: float | int) -> bool:
+    # A non-finite usage (NaN/±Inf) is a data-integrity failure, never a valid
+    # "within budget" state.  Left to the bare comparison, ``NaN > limit`` is
+    # always False, so a single NaN would make a *hard* budget silently
+    # un-enforceable (fail open) — the opposite of what a hard constraint
+    # promises.  Treat it as a breach so ``charge`` raises and ``exceeded``
+    # reports it.  This also catches a NaN *delta*, which reaches here summed
+    # into ``used`` (NaN + anything is NaN).
+    if isinstance(used, float) and not math.isfinite(used):
+        return True
     return limit is not None and used > limit
 
 
