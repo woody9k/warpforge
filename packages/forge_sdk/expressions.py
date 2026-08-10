@@ -146,8 +146,31 @@ def _log2_magnitude(node: sp.Expr) -> float | None:
         if magnitude > MAX_EVAL_RESULT_BITS:
             _too_large()
         return magnitude
-    # Not a power: recurse so a tower buried inside (e.g. ``1 + 9**9**9``) is
-    # still caught, then report this node's own magnitude if it is a rational.
+    if isinstance(node, sp.Mul):
+        # log2 of a product is the sum of its factors' log2 magnitudes.
+        # Bounding it here refuses an oversized coefficient (a long product of
+        # capped powers) without ever materializing the product, and keeps a
+        # product consistent with the single power of the same value.
+        total, seen_number = 0.0, False
+        for arg in node.args:
+            bits = _log2_magnitude(arg)
+            if bits is not None:
+                total += bits
+                seen_number = True
+        if total > MAX_EVAL_RESULT_BITS:
+            _too_large()
+        return total if seen_number else None
+    if isinstance(node, sp.Add):
+        # A sum's magnitude is that of its largest term (plus a lower-order
+        # carry), so it cannot blow up beyond a term the recursion has already
+        # bounded — no separate refusal, and nothing is materialized.
+        mags = [b for b in (_log2_magnitude(a) for a in node.args)
+                if b is not None]
+        return max(mags) if mags else None
+    # An atomic node (or a function call): recurse so a tower buried in an
+    # argument is still caught, then report a concrete rational leaf's own
+    # magnitude.  Mul/Add are handled above, so ``abs(node)`` here only ever
+    # touches an atomic number — never a product it would have to materialize.
     for arg in node.args:
         _log2_magnitude(arg)
     if node.is_number and node.is_rational:

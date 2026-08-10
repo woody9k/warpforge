@@ -80,6 +80,8 @@ def test_comparison_allowed_for_assumptions():
     "r + 9**9**9",             # tower buried in a sum
     "9**9**9 > 0",             # tower inside an assumption comparison
     "x**(9**9**9)",            # symbolic base still materializes the exponent
+    "10**5000 * 10**5000 * 10**5000",   # product of capped powers over the cap
+    "(" + "9**999*" * 2857 + "9)",  # ~20k-char product, bounded without materializing
 ])
 def test_rejects_oversized_integer_magnitude(payload):
     # Must raise quickly rather than hang; a wall-clock ceiling is the point.
@@ -96,6 +98,7 @@ def test_rejects_oversized_integer_magnitude(payload):
     "pi*r**2",
     "sqrt(2)",
     "2**2**2**2",           # 65536 — a legitimate small tower
+    "10**5000 + 10**5000",  # a sum does not multiply, so it stays under the cap
 ])
 def test_allows_reasonable_magnitudes(payload):
     assert parse_expression(payload, SYMS) is not None
