@@ -72,6 +72,40 @@ class RuntimeError_(RuntimeError):
 
 # ------------------------------------------------------------------ utilities
 
+#: Skeptic severities, worst last.  The veto gate keys off "veto".
+_SEVERITY_RANK = {"minor": 1, "major": 2, "veto": 3}
+_RANK_SEVERITY = {0: "none", 1: "minor", 2: "major", 3: "veto"}
+
+
+def _skeptic_critique_fields(out: dict) -> dict:
+    """Critique fields derived from a skeptic output, ranking severity over
+    *every* finding and the verdict — not just the first finding.
+
+    Reading only ``findings[0]`` let a ``veto`` finding that a model listed
+    second slip past the veto gate while ``routing._project_skeptic`` (the
+    quorum path) correctly took the max over all findings — the two paths
+    disagreed about the same output.  Casefolded so an unconstrained local
+    model answering ``"Veto"`` still vetoes.  The representative finding (the
+    worst-severity one) names the recorded critique and its STOP message, so
+    the reason the loop stopped is the finding that actually mattered.
+    """
+    findings = out.get("findings") or []
+
+    def rank(finding: dict) -> int:
+        return _SEVERITY_RANK.get(str(finding.get("severity", "")).casefold(), 0)
+
+    worst = max(findings, key=rank, default=None)
+    worst_rank = max(
+        rank(worst) if worst else 0,
+        _SEVERITY_RANK["veto"] if str(out.get("verdict", "")).casefold() == "veto"
+        else 0)
+    return {
+        "critique_type": worst["category"] if worst else "none",
+        "statement": worst["statement"] if worst else "no findings",
+        "severity": _RANK_SEVERITY[worst_rank],
+        "proposed_counter_test": worst.get("proposed_counter_test", "") if worst else "",
+    }
+
 def policy_allowlists(program: ResearchProgram) -> dict:
     """Every allowlist the program's policy carries, for the model context.
 
@@ -338,14 +372,7 @@ def _h_critique_plan(run: ResearchRun, program: ResearchProgram):
         out = model_run.structured_output
         critique = Critique(
             program_id=program.id, target_type="plan", target_id=plan.id,
-            critique_type=(out["findings"][0]["category"] if out["findings"]
-                           else "none"),
-            statement=(out["findings"][0]["statement"] if out["findings"]
-                       else "no findings"),
-            severity="veto" if out["verdict"] == "veto" else
-                     (out["findings"][0]["severity"] if out["findings"] else "minor"),
-            proposed_counter_test=(out["findings"][0].get("proposed_counter_test", "")
-                                   if out["findings"] else ""),
+            **_skeptic_critique_fields(out),
             creator_model_run_id=model_run.id)
         store.save_critique(critique)
         critique_id = _set_pointer(run, "critique:plan", "critique", critique.id)
@@ -545,7 +572,12 @@ def _h_interpret(run: ResearchRun, program: ResearchProgram):
             program=program, reserved_id="", seed=_plan_seed(plan),
             _reserve=_submit_once, _call_tool=call_tool)
         comparison = protocol.compare(ctx, ids, mode="arms", tolerances=None)
-        baseline_id = ids["baseline:0"]
+        # Arm ids are keyed by spec *position* (``kind:index``), and a plan may
+        # list its candidate before its baseline, so ``baseline:0`` is not a
+        # safe assumption — a candidate-first plan would KeyError here and wedge
+        # the run with an unclassified 500.  Find the baseline by its label.
+        baseline_id = next(aid for label, aid in ids.items()
+                           if label.startswith("baseline"))
         model_run, program = sage_gateway.invoke_role(
             program, Role.ANALYST,
             {"comparison": json.loads(json.dumps(comparison, default=str)),
@@ -582,14 +614,7 @@ def _h_challenge_result(run: ResearchRun, program: ResearchProgram):
             # result under challenge (the skeptic is shown every arm).
             target_id=next(aid for label, aid in ids.items()
                            if not label.startswith("baseline")),
-            critique_type=(out["findings"][0]["category"] if out["findings"]
-                           else "none"),
-            statement=(out["findings"][0]["statement"] if out["findings"]
-                       else "no findings"),
-            severity="veto" if out["verdict"] == "veto" else
-                     (out["findings"][0]["severity"] if out["findings"] else "minor"),
-            proposed_counter_test=(out["findings"][0].get("proposed_counter_test", "")
-                                   if out["findings"] else ""),
+            **_skeptic_critique_fields(out),
             creator_model_run_id=model_run.id)
         store.save_critique(critique)
         _set_pointer(run, "critique:result", "critique", critique.id)

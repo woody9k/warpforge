@@ -221,7 +221,13 @@ def run_repeat(program: ResearchProgram, claim: Claim, plan: ExperimentPlan, *,
         except Exception as exc:  # a domain's comparison refusing to run
             failure = f"comparison could not be performed: {exc}"
 
-    agrees = failure is None and all(c["agrees"] for c in comparisons.values())
+    # An empty comparison set must not promote: ``all([])`` is True, so without
+    # this guard a repeat that compared *no* observables would silently pass
+    # the reproducibility gate (level 1 → 2) on zero evidence.
+    if failure is None and not comparisons:
+        failure = "comparison produced no observables to reproduce"
+    agrees = (failure is None and bool(comparisons)
+              and all(c["agrees"] for c in comparisons.values()))
     mismatches = sorted(
         f"{step}:{m}" for step, c in comparisons.items() for m in c["mismatches"])
 

@@ -7,6 +7,7 @@ schema is identical; Alembic migrations target PostgreSQL).
 
 from __future__ import annotations
 
+import math
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -511,11 +512,14 @@ def _finite_json(obj):
     bundles preserve the raw values, and invalid numbers are already flagged
     semantically (C0 confidence, warnings) before they reach persistence.
     """
-    if isinstance(obj, float) and (obj != obj or obj in (float("inf"), float("-inf"))):
+    if isinstance(obj, float) and not math.isfinite(obj):
         return None
     if isinstance(obj, dict):
         return {k: _finite_json(v) for k, v in obj.items()}
-    if isinstance(obj, list):
+    # tuples and sets serialize to JSON arrays too, so a NaN nested inside one
+    # would otherwise slip past this guard and be rejected by PostgreSQL at
+    # write time — the exact failure this function exists to prevent.
+    if isinstance(obj, (list, tuple, set, frozenset)):
         return [_finite_json(v) for v in obj]
     return obj
 

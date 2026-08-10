@@ -69,7 +69,7 @@ class ModelPolicy(BaseModel):
     #: it does not raise spend. What it does raise is the *worst-case
     #: reservation* taken before each call, which only tightens a program
     #: that set a `model_tokens` budget — the conservative direction.
-    max_output_tokens: int = 16384
+    max_output_tokens: int = Field(default=16384, gt=0)
     #: Raised from 120 s on the same evidence. Observed on a local reasoning
     #: model: planner 315 s, designer 761 s. 120 s timed out mid-loop and was
     #: classified transient, so the loop retried and stopped. Worst case is
@@ -80,8 +80,12 @@ class ModelPolicy(BaseModel):
     #: that a genuinely hung call takes longer to give up. That is the right
     #: trade against silently truncating real reasoning, which is what the
     #: old default did, twice.
-    request_timeout_s: float = 900.0
-    max_retries: int = 2
+    request_timeout_s: float = Field(default=900.0, gt=0.0)
+    #: ``ge=0``: this is an API-settable field (``POST /sage/programs``).  A
+    #: negative value makes the retry loop ``range(max_retries + 1)`` empty, so
+    #: the provider is never called and the run is finalized ``TIMEOUT`` with
+    #: ``error='unknown'`` — a fabricated terminal state, not a real timeout.
+    max_retries: int = Field(default=2, ge=0)
 
 
 class AutonomyPolicy(BaseModel):
